@@ -1,7 +1,8 @@
 <!--
-  24-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.5
+  25-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-14): Allow selecting accounts in any status for Check Live Status and Get Cookies, highlight Variables support on both Change Display Name and Change Password, and display all 25 built-in tools.
   - 1.0.5 (2026-12-14): Add single-column mobile card grid and full-width search bar below 820px.
   - 1.0.4 (2026-12-14): Lock unauthenticated/error/cookie-less accounts in the Target Accounts picker and block all tools when no live authenticated account is selected.
   - 1.0.3 (2026-12-14): Add Batch vs Single capacity filter pills, color-coded Batch/Single badges, auto-dim Single-Only tools when >1 account is selected, and highlight Change Display Name template support.
@@ -23,9 +24,15 @@
   let selectedLiveIds = $derived(
     appStore.selectedAccountIds.filter((id) => liveAccounts.some((a) => a.account_id === id)),
   );
+  let selectedAnyCount = $derived(appStore.selectedAccountIds.length);
   let batchCount = $derived(appStore.toolsCatalog.filter((t) => t.supports_batch).length);
   let singleCount = $derived(appStore.toolsCatalog.filter((t) => !t.supports_batch).length);
   let multiSelected = $derived(selectedLiveIds.length > 1);
+  let multiAnySelected = $derived(selectedAnyCount > 1);
+
+  function isStatusAgnosticTool(toolId: string): boolean {
+    return toolId === 'check_live' || toolId === 'get_cookies';
+  }
 
   let visibleTools = $derived.by(() => {
     return appStore.toolsCatalog.filter((t) => {
@@ -48,7 +55,7 @@
   });
 
   function selectAllAccounts() {
-    appStore.selectedAccountIds = pickerAccounts.filter(isAccountOperational).map((a) => a.account_id);
+    appStore.selectedAccountIds = pickerAccounts.map((a) => a.account_id);
   }
 
   function selectLiveOnly() {
@@ -60,10 +67,23 @@
   }
 
   function launchTool(tool: ToolMetadata) {
+    const allowAnyStatus = isStatusAgnosticTool(tool.id);
+    if (allowAnyStatus) {
+      if (appStore.accounts.length === 0) {
+        appStore.pushToast('warn', 'No accounts in vault yet. Add accounts first.');
+        return;
+      }
+      if (appStore.selectedAccountIds.length === 0) {
+        appStore.selectedAccountIds = appStore.accounts.map((a) => a.account_id);
+      }
+      appStore.openToolModal(tool, false);
+      return;
+    }
+
     if (liveAccounts.length === 0) {
       appStore.pushToast(
         'error',
-        'Tools are locked: no accounts are logged in with a valid cookie. Sign in successfully first.',
+        'Tools are locked: no accounts are logged in with a valid cookie. Run Check Live or Open Browser first.',
       );
       return;
     }
@@ -98,7 +118,7 @@
     <div class="picker-top">
       <div class="picker-title">
         <strong>Target Accounts</strong>
-        <span class="sel-pill">{selectedLiveIds.length} / {liveAccounts.length} live selected</span>
+        <span class="sel-pill">{selectedAnyCount} selected ({selectedLiveIds.length}/{liveAccounts.length} live)</span>
       </div>
       <div class="picker-actions">
         <input class="mini-search" type="search" bind:value={accountQuery} placeholder="Filter accounts…" />
@@ -114,19 +134,18 @@
       <div class="acc-chips">
         {#each pickerAccounts as acc (acc.account_id)}
           {@const ready = isAccountOperational(acc)}
-          {@const checked = ready && appStore.selectedAccountIds.includes(acc.account_id)}
+          {@const checked = appStore.selectedAccountIds.includes(acc.account_id)}
           <button
             type="button"
             class="acc-chip"
             class:checked
-            class:locked-chip={!ready}
-            disabled={!ready}
+            class:non-live-chip={!ready}
             onclick={() => appStore.toggleAccountSelection(acc.account_id)}
-            title={ready ? accountDotTooltip(acc) : `Locked: ${accountDotTooltip(acc)}`}
+            title={ready ? accountDotTooltip(acc) : `${accountDotTooltip(acc)} (Eligible for Check Live & Get Cookies)`}
           >
             <span class="dot {accountDotClass(acc)}"></span>
             <span class="chip-name">@{acc.username || 'unnamed'}</span>
-            <span class="chip-src">{ready ? acc.login_source : `${acc.status} (locked)`}</span>
+            <span class="chip-src">{ready ? acc.login_source : acc.status}</span>
           </button>
         {/each}
       </div>
@@ -177,14 +196,16 @@
 
   <div class="tool-grid">
     {#each visibleTools as tool (tool.id)}
-      {@const noLive = liveAccounts.length === 0}
-      {@const lockedForMulti = !tool.supports_batch && multiSelected}
+      {@const statusAgnostic = isStatusAgnosticTool(tool.id)}
+      {@const noLive = statusAgnostic ? appStore.accounts.length === 0 : liveAccounts.length === 0}
+      {@const activeSelCount = statusAgnostic ? selectedAnyCount : selectedLiveIds.length}
+      {@const lockedForMulti = !tool.supports_batch && (statusAgnostic ? multiAnySelected : multiSelected)}
       {@const cardDisabled = noLive || lockedForMulti}
       <article class="tool-card" class:dimmed={cardDisabled}>
         <div class="tool-top">
           <h3>{tool.name}</h3>
           <div class="badge-group">
-            {#if tool.id === 'change_display_name'}
+            {#if tool.id === 'change_display_name' || tool.id === 'change_password'}
               <span class="req-badge tpl">Variables</span>
             {/if}
             <span class="req-badge" class:pw={tool.credential_requirement === 'requires_user_pass_password'}>
@@ -214,8 +235,8 @@
               Login Required
             {:else if lockedForMulti}
               Select 1 Account
-            {:else if tool.supports_batch && selectedLiveIds.length > 1}
-              Run ({selectedLiveIds.length})
+            {:else if tool.supports_batch && activeSelCount > 1}
+              Run ({activeSelCount})
             {:else}
               {EN.tools.runSelected}
             {/if}
@@ -245,7 +266,8 @@
   .acc-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 112px; overflow-y: auto; }
   .acc-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--sam-border); background: rgba(255, 255, 255, 0.03); color: var(--sam-muted); font-size: 12px; cursor: pointer; }
   .acc-chip.checked { background: rgba(127, 178, 255, 0.16); border-color: rgba(127, 178, 255, 0.5); color: var(--sam-ink); }
-  .acc-chip.locked-chip { opacity: 0.45; border-style: dashed; border-color: rgba(255, 69, 58, 0.4); cursor: not-allowed; }
+  .acc-chip.non-live-chip { border-style: dashed; border-color: rgba(255, 159, 10, 0.42); }
+  .acc-chip.non-live-chip.checked { border-style: solid; border-color: var(--sam-amber); background: rgba(255, 159, 10, 0.14); color: var(--sam-ink); }
   .mode-notice.locked-notice { background: rgba(255, 69, 58, 0.1); border-color: rgba(255, 69, 58, 0.38); color: var(--sam-red); }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   .dot.dot-green { background: var(--sam-green); }

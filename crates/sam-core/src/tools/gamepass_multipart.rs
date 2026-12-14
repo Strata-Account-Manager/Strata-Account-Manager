@@ -1,9 +1,11 @@
-//! RFC 7578 multipart payload builder, neutral default PNG icon, and slug helper for game passes.
+//! RFC 7578 multipart payload builder, valid 150x150 default PNG icon, and slug helper for game passes.
 //!
-//! @version 1.0.1
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Move universe discovery/activation to universe_activator.rs to avoid dead code.
+//! - 1.0.2 (2026-12-14): Upgrade default embedded gamepass icon from 1x1 to a valid 150x150 neutral slate PNG accepted by Roblox Open Cloud.
 //! - 1.0.1 (2026-12-14): Add resolve_default_universe helper using develop/v1/user/universes.
-//! - 1.0.0 (2026-12-14): Extract game pass multipart form builder, embedded 1x1 icon PNG, and URL slugifier from create_gamepass_tool.
+//! - 1.0.0 (2026-12-14): Extract game pass multipart form builder, embedded icon PNG, and URL slugifier from create_gamepass_tool.
 
 use crate::account::AccountRecord;
 use crate::region::RegionLoginGate;
@@ -13,54 +15,119 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
-struct DevelopUniversesEnvelope {
-    #[serde(default)]
-    data: Vec<DevelopUniverseItem>,
+pub(crate) struct PriceInfoNested {
+    #[serde(rename = "defaultPriceInRobux", default)]
+    pub default_price_in_robux: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct DevelopUniverseItem {
-    id: u64,
-    #[serde(rename = "privacyType", default)]
-    privacy_type: String,
-    #[serde(rename = "isActive", default)]
-    is_active: bool,
+pub(crate) struct CreatedGamepassJson {
+    #[serde(rename = "gamePassId", alias = "id")]
+    pub game_pass_id: u64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(rename = "isForSale", default)]
+    pub is_for_sale: Option<bool>,
+    #[serde(default)]
+    pub price: Option<u64>,
+    #[serde(rename = "priceInformation", default)]
+    pub price_information: Option<PriceInfoNested>,
 }
 
-/// Auto-resolves a Public (or fallback Private) Universe ID for `account` via `develop/v1/user/universes`.
-pub(crate) async fn resolve_default_universe<R: RegionLoginGate>(
-    pipeline: &RobloxHttpPipeline<R>,
-    develop_base_url: &str,
-    account: &AccountRecord,
-) -> Option<(u64, bool)> {
-    let mut req = PipelineRequest::new(
-        Method::GET,
-        format!("{develop_base_url}/v1/user/universes?limit=50&sortOrder=Asc"),
-    );
-    req.account_id = Some(account.account_id);
-    req.security_token = account.security_token.clone();
-    let resp = pipeline.execute(&req).await.ok()?;
-    if resp.status != 200 {
-        return None;
-    }
-    let env = serde_json::from_str::<DevelopUniversesEnvelope>(&resp.body).ok()?;
-    if let Some(pub_u) = env
-        .data
-        .iter()
-        .find(|u| u.is_active || u.privacy_type.eq_ignore_ascii_case("Public"))
+#[derive(Debug, Deserialize)]
+struct GamepassProductInfoJson {
+    #[serde(rename = "IsForSale", alias = "isForSale", default)]
+    is_for_sale: bool,
+    #[serde(rename = "PriceInRobux", alias = "priceInRobux", alias = "price", default)]
+    price_in_robux: Option<u64>,
+    #[serde(rename = "priceInformation", default)]
+    price_information: Option<PriceInfoNested>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenCloudErrJson {
+    #[serde(rename = "errorMessage", alias = "message", default)]
+    error_message: String,
+    #[serde(default)]
+    hint: String,
+    #[serde(default)]
+    field: String,
+}
+
+/// Formats an Open Cloud HTTP error body preserving `errorMessage`, `field`, and `hint`.
+pub(crate) fn format_open_cloud_error(prefix: &str, status: u16, body: &str) -> String {
+    if let Ok(err) = serde_json::from_str::<OpenCloudErrJson>(body)
+        && !err.error_message.trim().is_empty()
     {
-        return Some((pub_u.id, false));
+        let mut detail = format!("{prefix} (HTTP {status}): {}", err.error_message.trim());
+        if !err.field.trim().is_empty() {
+            detail.push_str(&format!(" [field: {}]", err.field.trim()));
+        }
+        if !err.hint.trim().is_empty() {
+            detail.push_str(&format!(" ({})", err.hint.trim()));
+        }
+        return detail;
     }
-    env.data.first().map(|u| (u.id, true))
+    format!("{prefix} with HTTP {status}")
 }
 
-/// Minimal valid 1x1 neutral slate PNG embedded for default game pass icon uploads.
+/// Verifies live game pass pricing across `apis/game-passes` and legacy `economy` product-info.
+pub(crate) async fn verify_gamepass_live_sale<R: RegionLoginGate>(
+    pipeline: &RobloxHttpPipeline<R>,
+    apis_base_url: &str,
+    economy_base_url: &str,
+    account: &AccountRecord,
+    game_pass_id: u64,
+    expected_price: u64,
+) -> Result<(), String> {
+    let urls = [
+        format!("{apis_base_url}/game-passes/v1/game-passes/{game_pass_id}/product-info"),
+        format!("{economy_base_url}/v1/game-pass/{game_pass_id}/game-pass-product-info"),
+    ];
+    for url in &urls {
+        let mut req = PipelineRequest::new(Method::GET, url.clone());
+        req.account_id = Some(account.account_id);
+        req.security_token = account.security_token.clone();
+        if let Ok(resp) = pipeline.execute(&req).await
+            && resp.status == 200
+            && let Ok(info) = serde_json::from_str::<GamepassProductInfoJson>(&resp.body)
+        {
+            let observed = info
+                .price_in_robux
+                .or_else(|| info.price_information.as_ref().and_then(|p| p.default_price_in_robux));
+            if info.is_for_sale && observed == Some(expected_price) {
+                return Ok(());
+            }
+            return Err(format!(
+                "Gamepass {game_pass_id} verification mismatch: expected on-sale at {expected_price} Robux, observed isForSale={} price={observed:?}",
+                info.is_for_sale
+            ));
+        }
+    }
+    Err(format!("Gamepass {game_pass_id} sale verification returned non-200 on product-info"))
+}
+
+/// Valid 150x150 neutral dark-slate PNG embedded for default game pass icon uploads.
 const DEFAULT_GAMEPASS_ICON_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-    0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0x60, 0x68, 0x68, 0x00,
-    0x00, 0x00, 0x12, 0x00, 0x05, 0xA2, 0xEA, 0x56, 0x24, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
-    0x44, 0xAE, 0x42, 0x60, 0x82,
+    0x00, 0x00, 0x00, 0x96, 0x00, 0x00, 0x00, 0x96, 0x08, 0x02, 0x00, 0x00, 0x00, 0xB3, 0x63, 0xE6,
+    0xB5, 0x00, 0x00, 0x00, 0xF5, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0xED, 0xD1, 0x41, 0x09, 0x00,
+    0x00, 0x08, 0x04, 0xC1, 0x8B, 0xE1, 0xD3, 0x08, 0xF6, 0x4F, 0x67, 0x0C, 0x11, 0x06, 0x36, 0xC1,
+    0x4E, 0xAA, 0x47, 0xAF, 0x8B, 0x05, 0x08, 0x85, 0x50, 0x08, 0x11, 0xBA, 0x80, 0x50, 0x08, 0x85,
+    0x10, 0xA1, 0x10, 0x0A, 0xA1, 0x10, 0x22, 0x14, 0x42, 0x21, 0x14, 0x42, 0x84, 0x42, 0x28, 0x84,
+    0x42, 0x88, 0x50, 0x08, 0x85, 0x50, 0x08, 0x11, 0x0A, 0xA1, 0x10, 0x0A, 0x21, 0x42, 0x21, 0x14,
+    0x42, 0x21, 0x44, 0x28, 0x84, 0x42, 0x28, 0x84, 0x08, 0x85, 0x50, 0x08, 0x85, 0x10, 0xA1, 0x10,
+    0x0A, 0xA1, 0x10, 0x22, 0x14, 0x42, 0x21, 0x14, 0x42, 0x84, 0x42, 0x28, 0x84, 0x42, 0x88, 0x50,
+    0x08, 0x85, 0x50, 0x08, 0x11, 0x0A, 0xA1, 0x10, 0x0A, 0x21, 0x42, 0x21, 0x14, 0x42, 0x21, 0x44,
+    0x28, 0x84, 0x42, 0x28, 0x84, 0x08, 0x85, 0x50, 0x08, 0x85, 0x10, 0xA1, 0x10, 0x0A, 0xA1, 0x10,
+    0x22, 0x14, 0x42, 0x21, 0x14, 0x42, 0x84, 0x42, 0x28, 0x84, 0x42, 0x88, 0x50, 0x08, 0x85, 0x50,
+    0x08, 0x11, 0x0A, 0xA1, 0x10, 0x0A, 0x21, 0x42, 0x21, 0x14, 0x42, 0x21, 0x44, 0x28, 0x84, 0x42,
+    0x28, 0x84, 0x08, 0x85, 0x50, 0x08, 0x85, 0x10, 0xA1, 0x10, 0x0A, 0xA1, 0x10, 0x22, 0x14, 0x42,
+    0x21, 0x14, 0x42, 0x84, 0x42, 0x28, 0x84, 0x42, 0x88, 0x50, 0x08, 0x85, 0x50, 0x08, 0x11, 0x0A,
+    0xA1, 0x10, 0x0A, 0x21, 0x42, 0x21, 0x14, 0x42, 0x21, 0x44, 0x28, 0x84, 0x42, 0x88, 0xD0, 0x05,
+    0x84, 0x42, 0x28, 0x84, 0x08, 0x85, 0x50, 0x08, 0x85, 0x10, 0xA1, 0x10, 0x0A, 0xA1, 0x10, 0x22,
+    0x14, 0x42, 0x21, 0x14, 0x42, 0x84, 0x42, 0xA8, 0x9B, 0x16, 0x11, 0x58, 0xB6, 0xAE, 0x54, 0x4C,
+    0xD9, 0x53, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
 /// Builds an RFC 7578 `multipart/form-data` payload for Roblox Open Cloud Game Pass create/PATCH.

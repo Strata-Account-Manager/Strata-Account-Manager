@@ -3,8 +3,9 @@
 //! Handles `challengeMetadata` encoded either as a JSON object or as a nested JSON string,
 //! unwraps `chef` generic challenge wrappers, and preserves the original `actionType`.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Expand TwoStepMediaType and ChallengeKind to cover all 7 Roblox verification methods (Authenticator, Email, SMS, RecoveryCodes, CrossDevice, Passkey, SecurityKey) plus Reauthentication and AccountPin.
 //! - 1.0.0 (2026-12-13): Initial ChallengeEnvelopeParser supporting string/object metadata and chef unwrapping.
 
 use crate::error::{SamError, SamResult};
@@ -17,32 +18,65 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChallengeKind {
-    /// Two-step verification (Authenticator, Email, SMS, or RecoveryCode).
+    /// Two-step verification (Authenticator, Email, SMS, RecoveryCode, CrossDevice, Passkey, SecurityKey).
     TwoStepVerification,
     /// Arkose / FunCaptcha interactive verification.
     Captcha,
-    /// Hardware passkey or security key verification.
+    /// Hardware or biometric passkey verification.
     Passkey,
+    /// FIDO2 hardware security key verification.
+    SecurityKey,
     /// Security questions prompt.
     SecurityQuestions,
+    /// Password re-authentication prompt.
+    Reauthentication,
+    /// Account PIN unlock prompt.
+    AccountPin,
     /// Unrecognized challenge type name.
     Other(String),
 }
 
-/// Two-step verification delivery channel extracted from challenge metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Two-step verification delivery channel extracted from challenge metadata or user configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TwoStepMediaType {
     /// RFC 6238 Authenticator app TOTP.
     Authenticator,
-    /// One-time code delivered via email.
+    /// One-time code delivered via verified email.
     Email,
     /// One-time code delivered via SMS.
     Sms,
     /// Account recovery backup code.
     RecoveryCode,
+    /// Trusted cross-device approval prompt.
+    CrossDevice,
+    /// Device passkey (TouchID / FaceID / Windows Hello).
+    Passkey,
+    /// Hardware FIDO2 / WebAuthn security key.
+    SecurityKey,
     /// Unspecified media type.
     Unknown,
+}
+
+impl TwoStepMediaType {
+    /// Parses a Roblox API media type string into a typed [`TwoStepMediaType`].
+    pub fn from_roblox_str(raw: &str) -> Self {
+        parse_media_type(raw)
+    }
+
+    /// Returns the human-readable English display label for UI selection.
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Authenticator => "Authenticator App (TOTP)",
+            Self::Email => "Email Verification Code",
+            Self::Sms => "SMS Text Code",
+            Self::RecoveryCode => "Recovery Backup Code",
+            Self::CrossDevice => "Trusted Device Prompt",
+            Self::Passkey => "Passkey (Biometric / Device)",
+            Self::SecurityKey => "Hardware Security Key",
+            Self::Unknown => "Verification Code",
+        }
+    }
 }
 
 /// Decoded Roblox `rblx-challenge-*` envelope ready for automatic or interactive resolution.
@@ -154,8 +188,11 @@ fn classify_challenge_type(raw: &str) -> ChallengeKind {
     match raw.trim().to_ascii_lowercase().as_str() {
         "twostepverification" => ChallengeKind::TwoStepVerification,
         "captcha" | "arkose" => ChallengeKind::Captcha,
-        "passkey" | "securitykey" => ChallengeKind::Passkey,
-        "securityquestions" => ChallengeKind::SecurityQuestions,
+        "passkey" => ChallengeKind::Passkey,
+        "securitykey" | "security_key" => ChallengeKind::SecurityKey,
+        "securityquestions" | "security_questions" => ChallengeKind::SecurityQuestions,
+        "reauthentication" | "password" => ChallengeKind::Reauthentication,
+        "accountpin" | "account_pin" => ChallengeKind::AccountPin,
         other => ChallengeKind::Other(other.to_owned()),
     }
 }
@@ -165,7 +202,12 @@ fn parse_media_type(raw: &str) -> TwoStepMediaType {
         "authenticator" => TwoStepMediaType::Authenticator,
         "email" => TwoStepMediaType::Email,
         "sms" => TwoStepMediaType::Sms,
-        "recoverycode" | "recovery_code" => TwoStepMediaType::RecoveryCode,
+        "recoverycode" | "recovery_code" | "recoverycodes" | "recovery_codes" => {
+            TwoStepMediaType::RecoveryCode
+        }
+        "crossdevice" | "cross_device" => TwoStepMediaType::CrossDevice,
+        "passkey" => TwoStepMediaType::Passkey,
+        "securitykey" | "security_key" => TwoStepMediaType::SecurityKey,
         _ => TwoStepMediaType::Unknown,
     }
 }

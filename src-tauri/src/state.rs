@@ -1,7 +1,8 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-14): Hold global interactive 2FA pending_challenges queue and maintenance_shutdown token in SamAppState.
 //! - 1.0.5 (2026-12-14): Hold `DeviceSyncRuntimeHandles` (LAN server + Iroh P2P QUIC node + cancellation) cleanly in a single field.
 //! - 1.0.4 (2026-12-14): Add Multi-Device E2E Sync engine, LAN listener handle, cancellation token, and Arc-shared vault handle for background auto-sync.
 //! - 1.0.3 (2026-12-14): Restore persisted Multi-Instance and 773-Fix toggle states from portable SAMData/config.toml on startup.
@@ -10,6 +11,7 @@
 //! - 1.0.0 (2026-12-13): Initial SamAppState wiring ConfigRegistry, AuditLogger, VietnamLoginGuard, ProxyRouter, Pipeline, Vault, and OS PlatformRuntime.
 
 use crate::browser::IsolatedWebviewManager;
+use crate::commands::challenge_commands::PendingChallengeEntry;
 use crate::commands::sync_runtime::DeviceSyncRuntimeHandles;
 use sam_core::config::ConfigRegistry;
 use sam_core::diagnostics::{AuditLogEntry, StructuredAuditLogger};
@@ -122,6 +124,10 @@ pub struct SamAppState {
     pub active_batch_cancel: RwLock<Option<CancellationToken>>,
     /// Active inbound Roblox Quick Login session (holds zeroized `private_key` strictly in Rust).
     pub inbound_quick_login: RwLock<Option<InboundQuickLoginSession>>,
+    /// Global FIFO queue of interactive 2FA/challenge prompts awaiting user verification.
+    pub pending_challenges: Arc<RwLock<Vec<PendingChallengeEntry>>>,
+    /// Cooperative shutdown token for the continuous background cookie refresh loop.
+    pub maintenance_shutdown: CancellationToken,
     /// Native host OS runtime adapter.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub platform_runtime: Arc<HostPlatformRuntime>,
@@ -228,6 +234,8 @@ impl SamAppState {
             loopback_server: RwLock::new(None),
             active_batch_cancel: RwLock::new(None),
             inbound_quick_login: RwLock::new(None),
+            pending_challenges: Arc::new(RwLock::new(Vec::new())),
+            maintenance_shutdown: CancellationToken::new(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             platform_runtime,
         })
@@ -275,14 +283,11 @@ impl SamAppState {
 
     /// Releases native locks, closes isolated WebViews, and stops background servers on exit.
     pub async fn shutdown_cleanly(&self, app: &tauri::AppHandle) {
-        if let Some(cancel) = self.active_batch_cancel.write().await.take() {
-            cancel.cancel();
-        }
+        self.maintenance_shutdown.cancel();
+        if let Some(cancel) = self.active_batch_cancel.write().await.take() { cancel.cancel(); }
         self.webviews.close_all(app).await;
         self.sync_handles.shutdown().await;
-        if let Some(srv) = self.loopback_server.write().await.take() {
-            srv.shutdown().await;
-        }
+        if let Some(srv) = self.loopback_server.write().await.take() { srv.shutdown().await; }
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
             let _ = self.platform_runtime.set_multi_instance(false);

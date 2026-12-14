@@ -1,9 +1,11 @@
 //! Isolated per-account WebView manager and external Chromium + CRX2/CRX3 extension sync.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Wire cookie_capture_watcher for automated Desktop/Mobile `.ROBLOSECURITY` capture and RAM cleanup.
 //! - 1.0.0 (2026-12-13): Re-export IsolatedWebviewManager, CrxExtensionUnpacker, and ExternalChromiumLauncher.
 
+pub mod cookie_capture_watcher;
 pub mod extension_crx_unpacker;
 pub mod external_chromium;
 pub mod isolated_webview;

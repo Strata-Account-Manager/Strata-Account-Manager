@@ -3,8 +3,9 @@
 //! Automatically resolves `twostepverification` Authenticator challenges using stored TOTP or
 //! static 6-digit codes, while delegating CAPTCHA, Passkey, and Email/SMS prompts to UI modals.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Preserve inner_challenge_id, raw_challenge_type, user_id, and remember_device on InteractiveChallengeSignal for interactive multi-method challenge replay.
 //! - 1.0.3 (2026-12-14): Compact chef unwrap block to keep module strictly under 300 lines.
 //! - 1.0.2 (2026-12-14): Compact interactive signal builder to keep two_step_solver concise.
 //! - 1.0.1 (2026-12-14): Unwrap outer chef device-check challenges via /challenge/v1/continue before resolving inner 2FA.
@@ -26,17 +27,25 @@ use uuid::Uuid;
 /// Hard non-recursive upper bound on automatic challenge verification attempts per request.
 pub const MAX_CHALLENGE_ATTEMPTS: usize = 2;
 
-/// Signal returned when a challenge requires manual user intervention (CAPTCHA, Passkey, Email/SMS).
+/// Signal returned when a challenge requires manual user intervention (CAPTCHA, Passkey, Email/SMS, etc.).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractiveChallengeSignal {
-    /// Challenge identifier from Roblox.
+    /// Outer challenge identifier from Roblox (`rblx-challenge-id`).
     pub challenge_id: String,
+    /// Inner two-step verification challenge ID from decoded metadata.
+    pub inner_challenge_id: String,
+    /// Raw Roblox challenge type string (e.g. `"twostepverification"`).
+    pub raw_challenge_type: String,
     /// Classified challenge kind.
     pub kind: ChallengeKind,
     /// Original Roblox `actionType`.
     pub action_type: String,
     /// Two-step verification channel when applicable.
     pub media_type: TwoStepMediaType,
+    /// Optional numeric Roblox user ID extracted from challenge metadata or request.
+    pub user_id: Option<u64>,
+    /// Whether Roblox requested `rememberDevice` support.
+    pub remember_device: bool,
     /// Optional account UUID.
     pub account_id: Option<Uuid>,
     /// English explanation shown in the interactive modal.
@@ -136,6 +145,7 @@ impl TwoStepAutoSolver {
             return Ok(interactive_signal(
                 envelope,
                 account_id,
+                fallback_user_id,
                 format!("Interactive verification is required for challenge type '{}'", envelope.raw_challenge_type),
             ));
         }
@@ -143,13 +153,15 @@ impl TwoStepAutoSolver {
             return Ok(interactive_signal(
                 envelope,
                 account_id,
-                format!("Manual code entry is required for {:?} two-step verification", envelope.media_type),
+                fallback_user_id,
+                format!("Manual verification is required for {}", envelope.media_type.display_label()),
             ));
         }
         let Some(secret) = totp_secret else {
             return Ok(interactive_signal(
                 envelope,
                 account_id,
+                fallback_user_id,
                 "Authenticator 2FA challenge received but account has no saved TOTP secret".to_owned(),
             ));
         };
@@ -169,16 +181,7 @@ impl TwoStepAutoSolver {
             "code": resolved_code.code,
         });
 
-        let verify_resp = send_with_csrf(
-            client,
-            csrf_cache,
-            account_id,
-            security_token,
-            &verify_url,
-            &verify_body,
-        )
-        .await?;
-
+        let verify_resp = send_with_csrf(client, csrf_cache, account_id, security_token, &verify_url, &verify_body).await?;
         if !verify_resp.status().is_success() {
             return Err(SamError::roblox_api(format!(
                 "Two-step authenticator verification rejected with HTTP {}",
@@ -209,15 +212,7 @@ impl TwoStepAutoSolver {
             "challengeMetadata": continue_meta_str,
         });
 
-        let continue_resp = send_with_csrf(
-            client,
-            csrf_cache,
-            account_id,
-            security_token,
-            &continue_url,
-            &continue_body,
-        )
-        .await?;
+        let continue_resp = send_with_csrf(client, csrf_cache, account_id, security_token, &continue_url, &continue_body).await?;
 
         if !continue_resp.status().is_success() {
             return Err(SamError::roblox_api(format!(
@@ -278,13 +273,18 @@ async fn send_with_csrf(
 fn interactive_signal(
     envelope: &ParsedChallengeEnvelope,
     account_id: Option<Uuid>,
+    fallback_user_id: Option<u64>,
     reason: String,
 ) -> ChallengeResolution {
     ChallengeResolution::InteractiveRequired(InteractiveChallengeSignal {
         challenge_id: envelope.challenge_id.clone(),
+        inner_challenge_id: envelope.inner_challenge_id.clone(),
+        raw_challenge_type: envelope.raw_challenge_type.clone(),
         kind: envelope.kind.clone(),
         action_type: envelope.action_type.clone(),
         media_type: envelope.media_type,
+        user_id: envelope.user_id.or(fallback_user_id),
+        remember_device: envelope.remember_device,
         account_id,
         reason,
     })

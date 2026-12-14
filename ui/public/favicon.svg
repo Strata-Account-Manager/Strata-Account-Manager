@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGradB" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0d14" />
+      <stop offset="55%" stop-color="#10131e" />
+      <stop offset="100%" stop-color="#171b2b" />
+    </linearGradient>
+    <radialGradient id="ambientGlowB" cx="50%" cy="10%" r="72%">
+      <stop offset="0%" stop-color="#7fb2ff" stop-opacity="0.28" />
+      <stop offset="48%" stop-color="#c7b8ff" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#050608" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="strataGradTop" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f5f5f7" />
+      <stop offset="55%" stop-color="#cfe2ff" />
+      <stop offset="100%" stop-color="#7fb2ff" />
+    </linearGradient>
+    <linearGradient id="strataGradMid" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7fb2ff" />
+      <stop offset="100%" stop-color="#c7b8ff" />
+    </linearGradient>
+    <linearGradient id="strataGradBot" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7fb2ff" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#c7b8ff" stop-opacity="0.62" />
+    </linearGradient>
+    <linearGradient id="rimGradB" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24" />
+      <stop offset="50%" stop-color="#7fb2ff" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#c7b8ff" stop-opacity="0.20" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="256" ry="256" fill="url(#bgGradB)" />
+  <rect x="0" y="0" width="1024" height="1024" rx="256" ry="256" fill="url(#ambientGlowB)" />
+  <rect x="8" y="8" width="1008" height="1008" rx="248" ry="248" fill="none" stroke="url(#rimGradB)" stroke-width="8" />
+  <circle cx="256" cy="312" r="44" fill="#30d158" />
+  <rect x="336" y="252" width="472" height="120" rx="60" ry="60" fill="url(#strataGradTop)" />
+  <rect x="216" y="452" width="528" height="120" rx="60" ry="60" fill="url(#strataGradMid)" />
+  <rect x="296" y="652" width="512" height="120" rx="60" ry="60" fill="url(#strataGradBot)" />
+</svg>

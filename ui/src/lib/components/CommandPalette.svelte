@@ -1,7 +1,8 @@
 <!--
   Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Update Tools Studio description to reflect all 25 built-in account tools.
   - 1.0.1 (2026-12-14): Add Sign In & Import tab and open ToolExecutionModal directly when picking a tool.
   - 1.0.0 (2026-12-13): Initial CommandPalette overlay.
 -->
@@ -22,7 +23,7 @@
     { id: 'nav-accounts', label: EN.nav.accounts, detail: 'Switch workspace', run: () => go('accounts') },
     { id: 'nav-signin', label: EN.nav.signin, detail: 'Credentials, Cookie, Official Roblox QR, Browser, Migration', run: () => go('signin') },
     { id: 'nav-servers', label: EN.nav.servers, detail: 'Public/VIP servers, Player Finder, Outfits', run: () => go('servers') },
-    { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 24 Account Tools & Batch Runner', run: () => go('tools') },
+    { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 25 Account Tools & Batch Runner', run: () => go('tools') },
     { id: 'nav-proxies', label: EN.nav.proxies, detail: 'Manage Proxy Pool & 6 routing algorithms', run: () => go('proxies') },
     { id: 'nav-remote', label: EN.nav.remote, detail: 'Mobile QR Pairing & Local Loopback API', run: () => go('remote') },
     { id: 'nav-settings', label: EN.nav.settings, detail: 'Client channels, FastFlags, Theme Studio', run: () => go('settings') },

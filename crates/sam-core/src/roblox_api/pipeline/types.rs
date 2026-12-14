@@ -1,7 +1,8 @@
 //! Request and response envelope types for [`crate::roblox_api::pipeline::RobloxHttpPipeline`].
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Add optional extra_cookies on PipelineRequest and response_cookies on PipelineResponse for stateless cross-request session continuity (Quick Login).
 //! - 1.0.1 (2026-12-13): Add optional raw_body field for multipart uploads through RobloxHttpPipeline.
 //! - 1.0.0 (2026-12-13): Extract PipelineRequest, PipelineResponse, and Set-Cookie extractor from http_pipeline.rs.
 
@@ -32,6 +33,8 @@ pub struct PipelineRequest {
     pub raw_body: Option<(String, Vec<u8>)>,
     /// Optional extra request headers (`Content-Type`, `Referer`, etc.).
     pub extra_headers: Vec<(String, String)>,
+    /// Optional extra `name=value` cookie pairs sent alongside `.ROBLOSECURITY`.
+    pub extra_cookies: Vec<String>,
     /// When set, enforces [`crate::region::RegionLoginGate`] check before dispatching the request.
     pub login_touchpoint: Option<LoginTouchpoint>,
     /// Optional single-use override token minted after user clicked `Continue Anyway`.
@@ -51,6 +54,7 @@ impl PipelineRequest {
             json_body: None,
             raw_body: None,
             extra_headers: Vec::new(),
+            extra_cookies: Vec::new(),
             login_touchpoint: None,
             vietnam_override: None,
         }
@@ -68,8 +72,27 @@ pub struct PipelineResponse {
     pub body: String,
     /// Newly rotated `.ROBLOSECURITY` cookie if returned via `Set-Cookie`.
     pub rotated_security_token: Option<SecretString>,
+    /// Non-secret `name=value` session cookies returned via `Set-Cookie` (excludes `.ROBLOSECURITY`).
+    pub response_cookies: Vec<String>,
     /// Proxy ID used to execute this request (`None` when Direct).
     pub resolved_proxy_id: Option<String>,
+}
+
+/// Extracts non-secret `name=value` cookie pairs from `Set-Cookie` headers (excluding `.ROBLOSECURITY`).
+pub(crate) fn extract_non_secret_cookies(headers: &reqwest::header::HeaderMap) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in headers.get_all(reqwest::header::SET_COOKIE) {
+        let Ok(raw) = value.to_str() else { continue };
+        let first_pair = raw.split(';').next().unwrap_or(raw).trim();
+        if first_pair.is_empty()
+            || first_pair.starts_with(".ROBLOSECURITY=")
+            || !first_pair.contains('=')
+        {
+            continue;
+        }
+        out.push(first_pair.to_owned());
+    }
+    out
 }
 
 /// Extracts a freshly rotated `.ROBLOSECURITY` cookie from HTTP `Set-Cookie` headers.

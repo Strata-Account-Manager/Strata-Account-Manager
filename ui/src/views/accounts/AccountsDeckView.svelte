@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-14): Unlock Open Browser for all account states (CAPTCHA/expired recovery), unlock Check Live across all selected/filtered accounts, and add multi-account batch copy actions (User:Pass, Full Credentials, Password) 1-per-line.
   - 1.0.5 (2026-12-14): Add full mobile responsive layout below 820px (single-column account grid, wrapped Quick Launch Dock, touch-friendly spacing, zero horizontal overflow).
   - 1.0.4 (2026-12-14): Strictly lock Open Browser, Copy Password, Copy User:Pass, Check Live, Check Robux, and Join Game for accounts that are not authenticated with a valid cookie.
   - 1.0.3 (2026-12-14): Auto-detect pasted Roblox VIP/Private Server share URLs in Quick Launch Dock and launch directly in private_server mode.
@@ -60,23 +61,8 @@
     }
   }
 
-  async function openIsolatedBrowser(acc: AccountViewDto, overrideTokenId?: string) {
-    if (!isAccountOperational(acc)) {
-      appStore.pushToast('warn', `@${acc.username} has no valid session cookie (${acc.status}). Sign in first.`);
-      return;
-    }
-    const res = await samApi.authOpenIsolatedWebview(acc.account_id, undefined, undefined, overrideTokenId);
-    if (!res.ok) {
-      appStore.pushToast('error', res.error?.message ?? 'Failed opening isolated browser.');
-      return;
-    }
-    const payload = res.data as { status?: string; advisory?: typeof appStore.vietnamAdvisory } | null;
-    if (payload?.status === 'vietnam_warning' && payload.advisory) {
-      appStore.vietnamAdvisory = payload.advisory;
-      appStore.vietnamPendingCallback = async (tokenId?: string) => openIsolatedBrowser(acc, tokenId);
-      return;
-    }
-    appStore.pushToast('success', `Opened isolated browser for @${acc.username}.`);
+  async function openIsolatedBrowser(acc: AccountViewDto) {
+    await appStore.openAccountBrowser(acc.account_id, acc.username || acc.account_id.slice(0, 8));
   }
 
   async function launchSelected() {
@@ -148,12 +134,25 @@
     const toolId = kind === 'live' ? 'check_live' : 'check_robux';
     const meta = appStore.toolsCatalog.find((t) => t.id === toolId);
     if (!meta) return;
+    if (kind === 'live') {
+      const targetIds =
+        appStore.selectedAccountIds.length > 0
+          ? [...appStore.selectedAccountIds]
+          : appStore.filteredAccounts.map((a) => a.account_id);
+      if (targetIds.length === 0) {
+        appStore.pushToast('warn', 'No accounts available to check.');
+        return;
+      }
+      appStore.selectedAccountIds = targetIds;
+      appStore.openToolModal(meta, true);
+      return;
+    }
     const liveIds =
       selectedOperationalIds.length > 0
         ? selectedOperationalIds
         : appStore.filteredAccounts.filter(isAccountOperational).map((a) => a.account_id);
     if (liveIds.length === 0) {
-      appStore.pushToast('error', 'No logged-in accounts with valid cookies are available for this tool.');
+      appStore.pushToast('error', 'No logged-in accounts with valid cookies are available for Check Robux.');
       return;
     }
     appStore.selectedAccountIds = liveIds;
@@ -213,6 +212,22 @@
         {EN.accounts.checkRobux}
       </button>
       {#if appStore.selectedAccountIds.length > 0}
+        <button
+          type="button"
+          class="btn ghost"
+          onclick={() => appStore.copyBatchWithGuard('copy_credentials', appStore.selectedAccountIds)}
+          title="Copy selected UserPass accounts as user:pass[:totp] (1 per line)"
+        >
+          Copy User:Pass ({appStore.selectedAccountIds.length})
+        </button>
+        <button
+          type="button"
+          class="btn ghost"
+          onclick={() => appStore.copyBatchWithGuard('copy_full_credentials', appStore.selectedAccountIds)}
+          title="Copy selected UserPass accounts as user:pass:totp:cookie (1 per line)"
+        >
+          Copy Full ({appStore.selectedAccountIds.length})
+        </button>
         <button type="button" class="btn danger" onclick={deleteSelected}>
           {EN.accounts.deleteSelected} ({appStore.selectedAccountIds.length})
         </button>
@@ -282,8 +297,8 @@
               <button
                 type="button"
                 class="mini-btn"
-                disabled={!ready}
-                title={ready ? 'Open isolated native browser' : 'Blocked: account is not logged in with a valid cookie'}
+                class:browser-rescue={!ready}
+                title={ready ? 'Open isolated native browser' : 'Open isolated browser to sign in or solve CAPTCHA and auto-capture cookie'}
                 onclick={() => openIsolatedBrowser(acc)}
               >
                 {EN.accounts.openBrowser}
@@ -443,6 +458,7 @@
     cursor: pointer;
   }
   .mini-btn:hover { background: var(--sam-surface-hover); }
+  .mini-btn.browser-rescue { border-color: rgba(127, 178, 255, 0.55); background: rgba(127, 178, 255, 0.14); color: var(--sam-blue); font-weight: 600; }
 
   .launch-dock {
     display: flex;

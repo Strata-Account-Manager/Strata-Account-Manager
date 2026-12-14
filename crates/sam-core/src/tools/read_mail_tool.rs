@@ -1,7 +1,8 @@
 //! `ReadMailTool`: fetches masked email address and verification status from Roblox.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Format output and clipboard payload as `username:mail` for clean multi-account Copy All export.
 //! - 1.0.0 (2026-12-13): Initial ReadMailTool querying accountsettings/v1/email and updating VaultRepository.
 
 use crate::account::AccountRecord;
@@ -105,15 +106,26 @@ impl ReadMailTool {
             };
         }
 
+        let mail_display = parsed
+            .email_address
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("None");
+        let user_mail_line = format!("{}:{mail_display}", account.username);
+        let verified_badge = if parsed.verified {
+            "Verified"
+        } else {
+            "Unverified"
+        };
+
         ToolOutcome::Success {
-            summary: format!(
-                "Email: {} (Verified: {})",
-                parsed.email_address.as_deref().unwrap_or("None"),
-                parsed.verified
-            ),
+            summary: format!("{user_mail_line} ({verified_badge})"),
             data: Some(json!({
+                "username": account.username,
                 "email_masked": parsed.email_address,
                 "verified": parsed.verified,
+                "clipboard_text": user_mail_line,
             })),
         }
     }

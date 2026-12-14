@@ -1,7 +1,8 @@
 //! Per-account isolated native Tauri WebView manager with `VietnamLoginGuard` and loopback proxy binding.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Support optional login prefill script, auto-capture outcome variant, and clean window/proxy RAM teardown.
 //! - 1.0.3 (2026-12-14): Gate desktop-only WebviewWindowBuilder methods behind #[cfg(desktop)] for clean Android/iOS mobile compilation.
 //! - 1.0.2 (2026-12-13): Use LocalAuthRelayHandle returned by LocalLoopbackProxyBridge::start.
 //! - 1.0.1 (2026-12-13): Align ProbeTransport::Proxy and VietnamLoginAdvisory payload fields with sam-core.
@@ -35,6 +36,13 @@ pub enum OpenWebviewOutcome {
         data_directory: String,
         /// Optional loopback proxy URL bound to this WebView.
         proxy_url: Option<String>,
+    },
+    /// Mobile native browser captured a fresh cookie and released WebView RAM.
+    MobileCaptured {
+        /// Whether a live `.ROBLOSECURITY` cookie was captured and saved.
+        captured: bool,
+        /// Username associated with the captured session.
+        username: String,
     },
     /// Blocked before navigation because the exit IP belongs to Vietnam (`VN`).
     VietnamWarning {
@@ -80,6 +88,8 @@ impl IsolatedWebviewManager {
         target_url: &str,
         proxy: Option<&ProxyProfile>,
         one_time_override: Option<&ContinueAnywayOnceToken>,
+        prefill_username: Option<&str>,
+        prefill_password: Option<&str>,
     ) -> SamResult<OpenWebviewOutcome> {
         let probe_transport = match proxy {
             Some(p) => ProbeTransport::Proxy {
@@ -108,9 +118,9 @@ impl IsolatedWebviewManager {
 
         #[cfg(not(desktop))]
         {
-            let _ = (app, username, parsed_url);
+            let _ = (app, username, parsed_url, prefill_username, prefill_password);
             return Err(SamError::platform_unsupported(
-                "Multi-window isolated WebView is only available on desktop platforms",
+                "Use native mobile browser sheet on Android/iOS",
             ));
         }
 
@@ -140,6 +150,10 @@ impl IsolatedWebviewManager {
                     .title(format!("SAM Browser — @{username}"))
                     .inner_size(1040.0, 720.0)
                     .data_directory(data_dir.clone());
+
+            if let Some(script) = build_login_prefill_script(prefill_username, prefill_password) {
+                builder = builder.initialization_script(&script);
+            }
 
             if let Some(ref p_url) = proxy_url_opt {
                 let parsed_proxy = Url::parse(p_url).map_err(|err| {
@@ -208,4 +222,31 @@ impl IsolatedWebviewManager {
             }
         }
     }
+}
+
+#[cfg(desktop)]
+fn build_login_prefill_script(
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Option<String> {
+    let u = username.unwrap_or("").trim();
+    let p = password.unwrap_or("");
+    if u.is_empty() && p.is_empty() {
+        return None;
+    }
+    let u_lit = serde_json::to_string(u).ok()?;
+    let p_lit = serde_json::to_string(p).ok()?;
+    Some(format!(
+        r#"(function(){{
+  var u={u_lit}, p={p_lit};
+  function fill(){{
+    if (!location.pathname.includes('login')) return;
+    var ue=document.getElementById('login-username');
+    var pe=document.getElementById('login-password');
+    if (ue && u && !ue.value){{ ue.value=u; ue.dispatchEvent(new Event('input',{{bubbles:true}})); }}
+    if (pe && p && !pe.value){{ pe.value=p; pe.dispatchEvent(new Event('input',{{bubbles:true}})); }}
+  }}
+  window.addEventListener('DOMContentLoaded', function(){{ setTimeout(fill, 400); setTimeout(fill, 1500); }});
+}})();"#
+    ))
 }

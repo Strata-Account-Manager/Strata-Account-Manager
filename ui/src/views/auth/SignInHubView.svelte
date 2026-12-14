@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-14): Bind Quick Login to persistent appStore controller (survives tab/app switches with auto-refresh & retry), unlock Browser account selector for all account states, and document 4-column user:pass:totp:cookie import.
   - 1.0.4 (2026-12-14): Collapse multi-column auth grids to single column below 820px for clean mobile usability without horizontal overflow.
   - 1.0.3 (2026-12-14): Filter Outbound Quick Login and Browser account selectors strictly to authenticated live accounts with valid cookies.
   - 1.0.2 (2026-12-14): Prevent overlapping Quick Login poll/redemption races and surface redemption errors directly in UI and toast instead of silently swallowing failures.
@@ -9,7 +10,6 @@
   - 1.0.0 (2026-12-13): Initial dedicated SignInHubView with Password+2FA, Cookie, 2-Way Quick Login, Browser+CRX Extensions, and Bulk/Legacy Migration.
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
   import { samApi } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { isAccountOperational } from '../../lib/utils/clipboard';
@@ -32,30 +32,9 @@
   let cookieAlias = $state('');
   let cookieGroup = $state('002 Cookies');
 
-  // Quick Login
-  let inboundCode = $state('');
-  let inboundExpires = $state('');
-  let inboundQrB64 = $state<string | null>(null);
-  let inboundStatusText = $state('');
-  let inboundErrorText = $state('');
-  let inboundPollTimer: ReturnType<typeof setInterval> | null = null;
-  let inboundPollBusy = false;
+  // Outbound Quick Login
   let outboundCode = $state('');
   let outboundAccountId = $state('');
-
-  onDestroy(() => {
-    stopQuickLoginPolling(true);
-  });
-
-  function stopQuickLoginPolling(cancelOnServer = false) {
-    if (inboundPollTimer) {
-      clearInterval(inboundPollTimer);
-      inboundPollTimer = null;
-    }
-    if (cancelOnServer && inboundCode) {
-      void samApi.authCancelQuickLogin();
-    }
-  }
 
   // Browser & Extensions
   let browserAccountId = $state('');
@@ -150,73 +129,13 @@
     appStore.pushToast('success', `Verified cookie for @${res.data?.account.username}.`);
   }
 
-  async function startInboundQuickLogin(overrideTokenId?: string) {
+  async function startInboundQuickLogin() {
     if (!(await ensureUnlocked())) return;
-    stopQuickLoginPolling(true);
-    busy = true;
-    const res = await samApi.authStartQuickLogin(overrideTokenId);
-    busy = false;
-    if (!res.ok || !res.data) {
-      if (res.error?.code === 'vietnam_region_blocked') {
-        const vn = await samApi.authCheckVietnamGuard('quick_login_inbound');
-        if (vn.ok && vn.data?.verdict === 'vietnam_warning') {
-          appStore.vietnamAdvisory = vn.data;
-          appStore.vietnamPendingCallback = async (tok?: string) => startInboundQuickLogin(tok);
-          return;
-        }
-      }
-      appStore.pushToast('error', res.error?.message ?? 'Failed generating Quick Login QR.');
-      return;
-    }
-
-    inboundCode = res.data.code;
-    inboundExpires = res.data.expiration_time ?? '';
-    inboundQrB64 = res.data.qr_png_base64;
-    inboundErrorText = '';
-    inboundStatusText = 'Scan the official Roblox QR code or enter the code on another device, then tap Confirm…';
-    appStore.pushToast('success', `Official Roblox Quick Login QR ready (${res.data.code}).`);
-
-    inboundPollBusy = false;
-    inboundPollTimer = setInterval(async () => {
-      if (inboundPollBusy) return;
-      inboundPollBusy = true;
-      try {
-        const poll = await samApi.authPollQuickLogin(credGroup, undefined);
-        if (!poll.ok || !poll.data) {
-          const errMsg = poll.error?.message ?? 'Quick Login redemption failed.';
-          inboundErrorText = errMsg;
-          inboundStatusText = 'Quick Login could not complete. Click Refresh QR Code to try again.';
-          stopQuickLoginPolling(false);
-          inboundCode = '';
-          inboundQrB64 = null;
-          appStore.pushToast('error', errMsg);
-          await appStore.refreshLogs();
-          return;
-        }
-        inboundStatusText = poll.data.detail;
-        if (poll.data.status === 'Redeemed' && poll.data.account) {
-          stopQuickLoginPolling(false);
-          inboundCode = '';
-          inboundQrB64 = null;
-          inboundErrorText = '';
-          await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
-          appStore.pushToast('success', `Quick Login signed in @${poll.data.account.username} and saved to vault!`);
-        } else if (poll.data.status === 'Expired' || poll.data.status === 'Cancelled' || poll.data.status === 'Idle') {
-          stopQuickLoginPolling(false);
-          inboundCode = '';
-          inboundQrB64 = null;
-        }
-      } finally {
-        inboundPollBusy = false;
-      }
-    }, 2500);
+    await appStore.startInboundQuickLogin(credGroup);
   }
 
   async function cancelInboundQuickLogin() {
-    stopQuickLoginPolling(true);
-    inboundCode = '';
-    inboundQrB64 = null;
-    inboundStatusText = 'Quick Login session cancelled.';
+    await appStore.cancelInboundQuickLogin();
   }
 
   async function approveOutboundQuickLogin(overrideTokenId?: string) {
@@ -243,26 +162,17 @@
     }
   }
 
-  async function launchNativeWebview(overrideTokenId?: string) {
+  async function launchNativeWebview() {
     if (!(await ensureUnlocked())) return;
-    const targetId = browserAccountId || appStore.accounts[0]?.account_id || crypto.randomUUID();
-    const res = await samApi.authOpenIsolatedWebview(
+    const chosen = appStore.accounts.find((a) => a.account_id === browserAccountId);
+    const targetId = chosen?.account_id || crypto.randomUUID();
+    const label = chosen?.username || 'new-account';
+    await appStore.openAccountBrowser(
       targetId,
-      'https://www.roblox.com/login',
+      label,
+      chosen && isAccountOperational(chosen) ? 'https://www.roblox.com/home' : 'https://www.roblox.com/login',
       browserProxyId || undefined,
-      overrideTokenId,
     );
-    if (!res.ok) {
-      appStore.pushToast('error', res.error?.message ?? 'Failed opening isolated WebView.');
-      return;
-    }
-    const payload = res.data as { status?: string; advisory?: typeof appStore.vietnamAdvisory } | null;
-    if (payload?.status === 'vietnam_warning' && payload.advisory) {
-      appStore.vietnamAdvisory = payload.advisory;
-      appStore.vietnamPendingCallback = async (tok?: string) => launchNativeWebview(tok);
-      return;
-    }
-    appStore.pushToast('success', 'Opened isolated native WebView login window.');
   }
 
   async function launchExternalBrowser() {
@@ -436,29 +346,32 @@
           <h2>Inbound Quick Login (Official Roblox QR)</h2>
           <p class="sub">Fetches Roblox's live QR code from <code>apis.roblox.com/auth-token-service</code>, polls approval automatically, and redeems a real <code>.ROBLOSECURITY</code> cookie via <code>auth.roblox.com/v2/login</code>.</p>
           <div class="btn-row">
-            <button type="button" class="btn primary" disabled={busy} onclick={() => startInboundQuickLogin()}>
-              {inboundCode ? 'Refresh QR Code' : 'Generate Official Roblox QR'}
+            <button type="button" class="btn primary" disabled={appStore.quickLoginBusy} onclick={() => startInboundQuickLogin()}>
+              {appStore.quickLoginCode ? 'Refresh QR Code' : 'Generate Official Roblox QR'}
             </button>
-            {#if inboundCode}
+            {#if appStore.quickLoginCode}
+              <button type="button" class="btn ghost" onclick={() => appStore.pollQuickLoginOnce()}>
+                Check Status Now
+              </button>
               <button type="button" class="btn ghost" onclick={cancelInboundQuickLogin}>Cancel</button>
             {/if}
           </div>
-          {#if inboundCode}
+          {#if appStore.quickLoginCode}
             <div class="code-box">
-              {#if inboundQrB64}
-                <img class="qr-img" src="data:image/png;base64,{inboundQrB64}" alt="Official Roblox Quick Login QR" />
+              {#if appStore.quickLoginQrB64}
+                <img class="qr-img" src="data:image/png;base64,{appStore.quickLoginQrB64}" alt="Official Roblox Quick Login QR" />
               {/if}
-              <span class="big-code">{inboundCode}</span>
-              {#if inboundStatusText}<span class="exp">{inboundStatusText}</span>{/if}
-              {#if inboundExpires}<span class="exp">Expires: {inboundExpires}</span>{/if}
+              <span class="big-code">{appStore.quickLoginCode}</span>
+              {#if appStore.quickLoginStatus}<span class="exp">{appStore.quickLoginStatus}</span>{/if}
+              {#if appStore.quickLoginExpires}<span class="exp">Expires: {appStore.quickLoginExpires}</span>{/if}
             </div>
-          {:else if inboundErrorText}
+          {:else if appStore.quickLoginError}
             <div class="code-box err-box">
-              <span class="exp err-txt">{inboundErrorText}</span>
+              <span class="exp err-txt">{appStore.quickLoginError}</span>
             </div>
-          {:else if inboundStatusText}
+          {:else if appStore.quickLoginStatus}
             <div class="code-box">
-              <span class="exp">{inboundStatusText}</span>
+              <span class="exp">{appStore.quickLoginStatus}</span>
             </div>
           {/if}
         </div>
@@ -486,8 +399,10 @@
           <p class="sub">Each account gets a completely isolated cookie directory + optional per-account SOCKS5/HTTP loopback proxy relay.</p>
           <select class="input" bind:value={browserAccountId}>
             <option value="">Fresh temporary profile / New account</option>
-            {#each liveAccounts as acc}
-              <option value={acc.account_id}>@{acc.username}</option>
+            {#each appStore.accounts as acc}
+              <option value={acc.account_id}>
+                @{acc.username || acc.account_id.slice(0, 8)} ({acc.status})
+              </option>
             {/each}
           </select>
           <select class="input" bind:value={browserProxyId}>
@@ -521,7 +436,7 @@
       <div class="split-cards">
         <div class="sub-card">
           <h2>Multi-Format Bulk Paste</h2>
-          <p class="sub">Automatically recognizes <code>user:pass</code>, <code>user:pass:totp</code>, <code>user:cookie</code>, and raw cookies (1 per line).</p>
+          <p class="sub">Automatically recognizes <code>user:pass</code>, <code>user:pass:totp</code>, <code>user:pass:totp:cookie</code>, <code>user:pass::cookie</code>, <code>user:cookie</code>, and raw cookies (1 per line).</p>
           <input class="input" type="text" bind:value={bulkGroup} placeholder="Group (e.g. 001 Main)" />
           <textarea class="area" rows="5" bind:value={bulkLines} placeholder="Paste lines here…"></textarea>
           <button type="button" class="btn primary" onclick={importBulk}>Parse &amp; Save Accounts</button>

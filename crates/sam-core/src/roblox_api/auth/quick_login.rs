@@ -1,7 +1,9 @@
 //! Bidirectional Roblox Quick Login client (Inbound QR/code redemption and Outbound device approval).
 //!
-//! @version 1.0.5
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-14): Reuse session.session_key in redeem_inbound_cookie to preserve per-session CSRF token alignment with create/status.
+//! - 1.0.6 (2026-12-14): Isolate per-session CSRF key, carry Origin/Referer and non-secret session cookies across create/status/redeem, and handle Roblox AuthToken redemption retries cleanly.
 //! - 1.0.5 (2026-12-14): Avoid double VietnamLoginGuard re-block on outbound validateCode Step 2 after enterCode Step 1 already passed region validation.
 //! - 1.0.4 (2026-12-14): Capture direct Set-Cookie on /login/status, avoid double VietnamLoginGuard re-block during same-session redemption, and include diagnostic details on error.
 //! - 1.0.3 (2026-12-14): Add fetch_qr_code_base64 helper encoding Roblox's official QR PNG directly for frontend display.
@@ -24,6 +26,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use reqwest::Method;
 use serde_json::json;
+use uuid::Uuid;
 
 /// Executes both Inbound (sign into SAM) and Outbound (approve another device) Quick Login flows.
 pub struct QuickLoginService {
@@ -46,14 +49,12 @@ impl QuickLoginService {
         pipeline: &RobloxHttpPipeline<R>,
         vn_override: Option<ContinueAnywayOnceToken>,
     ) -> SamResult<InboundQuickLoginSession> {
-        let mut req = PipelineRequest::new(
-            Method::POST,
-            format!("{}/auth-token-service/v1/login/create", self.apis_base_url),
-        );
+        let session_key = Uuid::new_v4();
+        let mut req = PipelineRequest::new(Method::POST, format!("{}/auth-token-service/v1/login/create", self.apis_base_url));
+        req.account_id = Some(session_key);
         req.login_touchpoint = Some(LoginTouchpoint::QuickLoginInbound);
         req.vietnam_override = vn_override;
-        req.extra_headers
-            .push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
+        push_roblox_login_headers(&mut req);
         req.json_body = Some(json!({}));
 
         let resp = pipeline.execute(&req).await?;
@@ -68,11 +69,13 @@ impl QuickLoginService {
             SamError::roblox_api(format!("Failed to parse Quick Login create JSON: {err}"))
         })?;
         Ok(InboundQuickLoginSession {
+            session_key,
             code: created.code,
             private_key: SecretString::new(created.private_key),
             expiration_time: created.expiration_time,
             image_path: created.image_path,
             status: created.status,
+            session_cookies: resp.response_cookies,
         })
     }
 
@@ -118,14 +121,11 @@ impl QuickLoginService {
         pipeline: &RobloxHttpPipeline<R>,
         session: &InboundQuickLoginSession,
     ) -> SamResult<InboundQuickLoginStatus> {
-        let mut req = PipelineRequest::new(
-            Method::POST,
-            format!("{}/auth-token-service/v1/login/status", self.apis_base_url),
-        );
-        req.json_body = Some(json!({
-            "code": session.code,
-            "privateKey": session.private_key.expose_secret(),
-        }));
+        let mut req = PipelineRequest::new(Method::POST, format!("{}/auth-token-service/v1/login/status", self.apis_base_url));
+        req.account_id = Some(session.session_key);
+        req.extra_cookies = session.session_cookies.clone();
+        push_roblox_login_headers(&mut req);
+        req.json_body = Some(json!({ "code": session.code, "privateKey": session.private_key.expose_secret() }));
 
         let resp = pipeline.execute(&req).await?;
         if resp.status != 200 {
@@ -155,11 +155,10 @@ impl QuickLoginService {
         vn_override: Option<ContinueAnywayOnceToken>,
     ) -> SamResult<SecretString> {
         let mut req = PipelineRequest::new(Method::POST, format!("{}/v2/login", self.auth_base_url));
+        req.account_id = Some(session.session_key);
         req.vietnam_override = vn_override;
-        req.extra_headers
-            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-        req.extra_headers
-            .push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
+        req.extra_cookies = session.session_cookies.clone();
+        push_roblox_login_headers(&mut req);
         req.json_body = Some(json!({
             "ctype": "AuthToken",
             "cvalue": session.code,
@@ -188,10 +187,10 @@ impl QuickLoginService {
         pipeline: &RobloxHttpPipeline<R>,
         session: &InboundQuickLoginSession,
     ) -> SamResult<()> {
-        let mut req = PipelineRequest::new(
-            Method::POST,
-            format!("{}/auth-token-service/v1/login/cancel", self.apis_base_url),
-        );
+        let mut req = PipelineRequest::new(Method::POST, format!("{}/auth-token-service/v1/login/cancel", self.apis_base_url));
+        req.account_id = Some(session.session_key);
+        req.extra_cookies = session.session_cookies.clone();
+        push_roblox_login_headers(&mut req);
         req.json_body = Some(json!({ "code": session.code }));
         let _ = pipeline.execute(&req).await?;
         Ok(())
@@ -278,6 +277,11 @@ impl QuickLoginService {
         }
         Ok(())
     }
+}
+
+fn push_roblox_login_headers(req: &mut PipelineRequest) {
+    req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+    req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
 }
 
 #[cfg(test)]

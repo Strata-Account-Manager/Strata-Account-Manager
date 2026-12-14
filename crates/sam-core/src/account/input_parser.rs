@@ -1,7 +1,9 @@
-//! Multi-format account line parser (`user:pass`, `user:pass:totp`, `user:cookie`, raw cookie).
+//! Multi-format account line parser (`user:pass`, `user:pass:totp`, `user:pass:totp:cookie`, `user:pass::cookie`, `user:cookie`, raw cookie).
 //!
-//! @version 1.0.2
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Use exact suffix stripping (`::` / `:`) in parse_cookie_line so passwords ending with a literal colon round-trip cleanly.
+//! - 1.0.3 (2026-12-14): Support 4-column `username:pass:totp:cookie` and `username:pass::cookie` imports (preserving colons in passwords and restoring UserPass login source).
 //! - 1.0.2 (2026-12-13): Check .ROBLOSECURITY= header snippets before raw token matching and strip trailing cookie attributes.
 //! - 1.0.1 (2026-12-13): Remove internal task and cross-project tags from doc comments.
 //! - 1.0.0 (2026-12-13): Initial AccountInputParser handling colons in passwords, TOTP/6-digit codes, and cookies.
@@ -111,18 +113,37 @@ fn parse_cookie_line(line: &str, cookie_idx: usize) -> Result<AccountRecord, Str
         return Err("Incomplete .ROBLOSECURITY token".to_owned());
     }
 
-    let prefix = line[..cookie_idx].trim().trim_end_matches(':').trim();
+    let raw_prefix = line[..cookie_idx].trim();
+    let has_empty_totp_column = raw_prefix.ends_with("::");
+    let prefix = if let Some(stripped) = raw_prefix.strip_suffix("::") {
+        stripped.trim()
+    } else if let Some(stripped) = raw_prefix.strip_suffix(':') {
+        stripped.trim()
+    } else {
+        raw_prefix
+    };
     let mut record = AccountRecord::new(String::new(), AccountLoginSource::Cookie);
     record.security_token = Some(SecretString::new(cookie));
 
     if !prefix.is_empty() {
-        if let Some((user, pass)) = prefix.split_once(':') {
+        if let Some((user, remainder)) = prefix.split_once(':') {
             let user_trimmed = user.trim();
             if !user_trimmed.is_empty() {
                 record.username = user_trimmed.to_owned();
             }
-            if !pass.is_empty() {
-                record.password = Some(SecretString::new(pass));
+            if !remainder.is_empty() {
+                if has_empty_totp_column {
+                    record.password = Some(SecretString::new(remainder));
+                } else {
+                    let (pass, totp) = split_password_and_optional_totp(remainder);
+                    if !pass.is_empty() {
+                        record.password = Some(SecretString::new(pass));
+                    }
+                    record.totp_secret = totp.map(SecretString::new);
+                }
+                if !record.username.is_empty() && record.password.is_some() {
+                    record.login_source = AccountLoginSource::UserPass;
+                }
             }
         } else {
             record.username = prefix.to_owned();
@@ -263,5 +284,18 @@ mod tests {
             batch.records[9].security_token.as_ref().map(SecretString::expose_secret),
             Some(cookie_body)
         );
+
+        // 4-column round-trip formats: user:pass:totp:cookie and user:pass::cookie (with ':' inside password).
+        let four_col = format!(
+            "kate:P@ss:2026:JBSWY3DPEHPK3PXP:{cookie_body}\nliam:Col:onPass::{cookie_body}\n"
+        );
+        let parsed4 = AccountInputParser::parse_lines(&four_col);
+        assert_eq!(parsed4.records.len(), 2);
+        assert_eq!(parsed4.records[0].login_source, AccountLoginSource::UserPass);
+        assert_eq!(parsed4.records[0].password.as_ref().map(SecretString::expose_secret), Some("P@ss:2026"));
+        assert_eq!(parsed4.records[0].totp_secret.as_ref().map(SecretString::expose_secret), Some("JBSWY3DPEHPK3PXP"));
+        assert_eq!(parsed4.records[1].login_source, AccountLoginSource::UserPass);
+        assert_eq!(parsed4.records[1].password.as_ref().map(SecretString::expose_secret), Some("Col:onPass"));
+        assert!(parsed4.records[1].totp_secret.is_none());
     }
 }

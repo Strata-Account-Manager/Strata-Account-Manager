@@ -1,7 +1,8 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Register background continuous cookie refresh defaults (6h interval, 20-day threshold, enabled by default).
 //! - 1.0.4 (2026-12-14): Register launch.multi_instance_enabled and launch.cookies_773_lock_enabled for persistent desktop state in SAMData/config.toml.
 //! - 1.0.3 (2026-12-14): Register roblox.inventory_base_url and launcher log-watcher persistence flags.
 //! - 1.0.2 (2026-12-13): Register remaining Roblox service base URLs for account tools.
@@ -128,6 +129,25 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             "account.auto_refresh_expired_cookies",
             "Automatically attempts re-login with stored credentials when a cookie returns HTTP 401.",
             true,
+        ),
+        bool_desc(
+            "maintenance.cookie_refresh_enabled",
+            "Continuously refreshes aging or expired session cookies in the background while the vault is unlocked.",
+            true,
+        ),
+        int_desc(
+            "maintenance.cookie_refresh_interval_hours",
+            "Interval in hours between automatic background cookie refresh cycles.",
+            6,
+            1,
+            168,
+        ),
+        int_desc(
+            "maintenance.cookie_refresh_age_days",
+            "Cookie age in days after which background maintenance proactively refreshes the session.",
+            20,
+            1,
+            180,
         ),
         bool_desc(
             "account.save_passwords",

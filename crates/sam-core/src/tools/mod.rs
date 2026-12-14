@@ -1,7 +1,8 @@
 //! Account tools, batch execution engine, maintenance scheduler, and `ToolRegistry` exports.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Wire password_template, full_credentials_copy_tool, cookie_refresh_service, and universe_activator modules.
 //! - 1.0.4 (2026-12-14): Re-export enforce_authenticated_live_account guard from tools::contract.
 //! - 1.0.3 (2026-12-14): Wire display_name_template module and re-export DisplayNameTemplate.
 //! - 1.0.2 (2026-12-14): Wire avatar_inspector_tool and gamepass_multipart modules.
@@ -21,13 +22,17 @@ mod check_live_tool;
 mod check_robux_tool;
 mod contract;
 mod cookie_and_text_export_tools;
+mod cookie_refresh_service;
 mod create_gamepass_tool;
 mod credential_copy_tools;
 mod display_name_template;
 mod display_name_tool;
+mod full_credentials_copy_tool;
 mod gamepass_multipart;
+mod gamepass_purchase_resolver;
 mod maintenance_scheduler;
 mod outfit_equip_tool;
+mod password_template;
 mod privacy_social_tool;
 mod publish_game_tool;
 mod read_mail_tool;
@@ -35,6 +40,7 @@ mod registry;
 mod signout_sessions_tool;
 mod two_factor_config_tool;
 mod two_factor_models;
+mod universe_activator;
 mod universe_places_tool;
 mod user_games_tool;
 
@@ -61,6 +67,7 @@ pub use cookie_and_text_export_tools::{
     CookieExportFormat, FORMATTED_TEXT_EXPORT_META, FormattedTextExportTool, GET_COOKIES_META,
     GetCookiesTool, TextExportFormat, TextExportOutput,
 };
+pub use cookie_refresh_service::{CookieRefreshReport, CookieRefreshService};
 pub use create_gamepass_tool::{CREATE_GAMEPASS_META, CreateGamepassTool};
 pub use credential_copy_tools::{
     COPY_CREDENTIALS_META, COPY_PASSWORD_META, COPY_USERNAME_META, CopyCredentialsTool,
@@ -68,6 +75,7 @@ pub use credential_copy_tools::{
 };
 pub use display_name_template::DisplayNameTemplate;
 pub use display_name_tool::{CHANGE_DISPLAY_NAME_META, ChangeDisplayNameTool};
+pub use full_credentials_copy_tool::{COPY_FULL_CREDENTIALS_META, CopyFullCredentialsTool};
 pub use maintenance_scheduler::{
     BackgroundMaintenanceScheduler, BanCleanupPolicy, MaintenanceEvent,
 };
@@ -75,6 +83,7 @@ pub use outfit_equip_tool::{
     MissingAssetItem, OUTFIT_EQUIP_META, OutfitEquipReport, OutfitViewerAndEquipTool,
     UserOutfitSummary,
 };
+pub use password_template::PasswordTemplate;
 pub use privacy_social_tool::{PRIVACY_SOCIAL_META, PrivacyAndSocialTool};
 pub use publish_game_tool::{PUBLISH_GAME_META, PublishGameTool};
 pub use read_mail_tool::{READ_MAIL_META, ReadMailTool};

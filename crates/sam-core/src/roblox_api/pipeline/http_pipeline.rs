@@ -1,7 +1,8 @@
 //! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, CSRF, and 2FA replay.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Store last InteractiveChallengeSignal and support staged one-shot ChallengeReplayHeaders per account for global interactive 2FA replay, plus forward extra_cookies / capture non-secret response_cookies.
 //! - 1.0.3 (2026-12-14): Reset CSRF retry budget after challenge resolution and add execute_bytes for binary downloads through ProxyRouter.
 //! - 1.0.2 (2026-12-13): Support raw binary/multipart bodies in PipelineRequest::raw_body.
 //! - 1.0.1 (2026-12-13): Extract PipelineRequest, PipelineResponse, and cookie extractor into pipeline/types.rs.
@@ -10,14 +11,15 @@
 use crate::error::{ErrorCode, SamError, SamResult};
 use crate::proxy::{ProxyRouter, ReqwestTransportFactory};
 use crate::region::{RegionLoginGate, RegionVerdict};
-use crate::roblox_api::pipeline::types::extract_rotated_roblosecurity;
+use crate::roblox_api::pipeline::types::{extract_non_secret_cookies, extract_rotated_roblosecurity};
 use crate::roblox_api::pipeline::{
     ChallengeEnvelopeParser, ChallengeReplayHeaders, ChallengeResolution, CsrfTokenCache,
-    MAX_CHALLENGE_ATTEMPTS, PipelineRequest, PipelineResponse, RateLimitBackoffPolicy,
-    TwoStepAutoSolver,
+    InteractiveChallengeSignal, MAX_CHALLENGE_ATTEMPTS, PipelineRequest, PipelineResponse,
+    RateLimitBackoffPolicy, TwoStepAutoSolver,
 };
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use uuid::Uuid;
 
 /// Unified HTTP execution pipeline enforcing proxy routing, region checks, CSRF, and 2FA replay.
 pub struct RobloxHttpPipeline<R: RegionLoginGate> {
@@ -27,6 +29,8 @@ pub struct RobloxHttpPipeline<R: RegionLoginGate> {
     csrf_cache: Arc<CsrfTokenCache>,
     rate_limit: RateLimitBackoffPolicy,
     two_step_solver: TwoStepAutoSolver,
+    last_interactive_challenges: RwLock<HashMap<Uuid, InteractiveChallengeSignal>>,
+    staged_replay_headers: RwLock<HashMap<Uuid, ChallengeReplayHeaders>>,
 }
 
 impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
@@ -45,7 +49,30 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             csrf_cache: Arc::new(CsrfTokenCache::new()),
             rate_limit: RateLimitBackoffPolicy::default(),
             two_step_solver: TwoStepAutoSolver::new(twostep_base_url, apis_base_url),
+            last_interactive_challenges: RwLock::new(HashMap::new()),
+            staged_replay_headers: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Stages one-shot challenge continuation headers for the next request of `account_id`.
+    pub fn stage_replay_headers(&self, account_id: Uuid, headers: ChallengeReplayHeaders) {
+        if let Ok(mut map) = self.staged_replay_headers.write() { map.insert(account_id, headers); }
+    }
+
+    /// Pops the latest interactive challenge signal recorded for `account_id`, if any.
+    pub fn take_last_interactive_challenge(&self, account_id: Option<Uuid>) -> Option<InteractiveChallengeSignal> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        self.last_interactive_challenges.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    fn take_staged_replay(&self, account_id: Option<Uuid>) -> Option<ChallengeReplayHeaders> {
+        let key = account_id?;
+        self.staged_replay_headers.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    fn record_interactive_challenge(&self, account_id: Option<Uuid>, signal: InteractiveChallengeSignal) {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        if let Ok(mut map) = self.last_interactive_challenges.write() { map.insert(key, signal); }
     }
 
     /// Overrides the HTTP 429 retry/backoff policy (useful for tuning or fast tests).
@@ -83,17 +110,9 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         }
 
         let client = self.transport_factory.client_for(&transport)?;
-        if let Some(pid) = resolved_proxy_id.as_deref() {
-            self.proxy_router.acquire_lease(pid);
-        }
-
-        let result = self
-            .execute_with_client(&client, request, resolved_proxy_id.clone())
-            .await;
-
-        if let Some(pid) = resolved_proxy_id.as_deref() {
-            self.proxy_router.release_lease(pid);
-        }
+        if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.acquire_lease(pid); }
+        let result = self.execute_with_client(&client, request, resolved_proxy_id.clone()).await;
+        if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.release_lease(pid); }
         self.proxy_router.record_request_dispatched();
         result
     }
@@ -103,9 +122,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let transport = self.proxy_router.resolve_for_account(request.account_id)?;
         let resolved_proxy_id = transport.proxy_id().map(str::to_owned);
         let client = self.transport_factory.client_for(&transport)?;
-        if let Some(pid) = resolved_proxy_id.as_deref() {
-            self.proxy_router.acquire_lease(pid);
-        }
+        if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.acquire_lease(pid); }
 
         let res = match self.send_single(&client, request, None).await {
             Ok(resp) => {
@@ -118,9 +135,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             Err(err) => Err(err),
         };
 
-        if let Some(pid) = resolved_proxy_id.as_deref() {
-            self.proxy_router.release_lease(pid);
-        }
+        if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.release_lease(pid); }
         self.proxy_router.record_request_dispatched();
         res
     }
@@ -134,7 +149,8 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let mut csrf_retried = false;
         let mut rate_limit_attempt = 0usize;
         let mut challenge_attempts = 0usize;
-        let mut replay_headers: Option<ChallengeReplayHeaders> = None;
+        let mut replay_headers: Option<ChallengeReplayHeaders> =
+            self.take_staged_replay(request.account_id);
 
         loop {
             let resp = self
@@ -188,7 +204,9 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
                         continue;
                     }
                     ChallengeResolution::InteractiveRequired(signal) => {
-                        return Err(SamError::interactive_challenge(signal.reason));
+                        let reason = signal.reason.clone();
+                        self.record_interactive_challenge(request.account_id, signal);
+                        return Err(SamError::interactive_challenge(reason));
                     }
                 }
             }
@@ -203,6 +221,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             }
 
             let rotated_security_token = extract_rotated_roblosecurity(resp.headers());
+            let response_cookies = extract_non_secret_cookies(resp.headers());
             let mut headers_map = HashMap::new();
             for (k, v) in resp.headers() {
                 if let Ok(val) = v.to_str() {
@@ -219,6 +238,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
                 headers: headers_map,
                 body,
                 rotated_security_token,
+                response_cookies,
                 resolved_proxy_id,
             });
         }
@@ -231,11 +251,17 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         replay: Option<&ChallengeReplayHeaders>,
     ) -> SamResult<reqwest::Response> {
         let mut builder = client.request(request.method.clone(), &request.url);
+        let mut cookie_parts: Vec<String> = Vec::new();
         if let Some(cookie) = &request.security_token {
-            builder = builder.header(
-                reqwest::header::COOKIE,
-                format!(".ROBLOSECURITY={}", cookie.expose_secret()),
-            );
+            cookie_parts.push(format!(".ROBLOSECURITY={}", cookie.expose_secret()));
+        }
+        for extra in &request.extra_cookies {
+            if !extra.trim().is_empty() {
+                cookie_parts.push(extra.trim().to_owned());
+            }
+        }
+        if !cookie_parts.is_empty() {
+            builder = builder.header(reqwest::header::COOKIE, cookie_parts.join("; "));
         }
         if let Some(csrf) = self.csrf_cache.get(request.account_id) {
             builder = builder.header("x-csrf-token", csrf);
@@ -283,7 +309,6 @@ mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD as BASE64_STD;
     use reqwest::Method;
-    use uuid::Uuid;
     use wiremock::matchers::{header, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

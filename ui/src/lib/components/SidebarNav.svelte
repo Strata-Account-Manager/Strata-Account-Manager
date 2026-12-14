@@ -1,7 +1,8 @@
 <!--
   Minimalist vertical workspace navigation rail.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-14): Show live dynamic Tools Studio count (25 tools) instead of hardcoded 24.
   - 1.0.3 (2026-12-14): Add concise mobile tab labels, touch momentum horizontal scrolling, hidden scrollbar, and safe-area bottom padding on iOS/Android.
   - 1.0.2 (2026-12-14): Transform SidebarNav into a touch-friendly horizontal bottom navigation dock on viewports <= 820px for Android & iOS.
   - 1.0.1 (2026-12-13): Add dedicated Sign In & Import workspace tab to SidebarNav.
@@ -15,7 +16,7 @@
     { id: 'accounts', label: EN.nav.accounts, mobileLabel: 'Accounts', tag: 'ACC' },
     { id: 'signin', label: EN.nav.signin, mobileLabel: 'Sign In', tag: 'NEW' },
     { id: 'servers', label: EN.nav.servers, mobileLabel: 'Servers', tag: 'SRV' },
-    { id: 'tools', label: EN.nav.tools, mobileLabel: 'Tools', tag: '24' },
+    { id: 'tools', label: EN.nav.tools, mobileLabel: 'Tools', tag: '25' },
     { id: 'proxies', label: EN.nav.proxies, mobileLabel: 'Proxies', tag: 'PRX' },
     { id: 'remote', label: EN.nav.remote, mobileLabel: 'Sync', tag: 'P2P' },
     { id: 'settings', label: EN.nav.settings, mobileLabel: 'Settings', tag: 'CFG' },
@@ -41,6 +42,8 @@
         <span class="nav-tag">
           {#if item.id === 'accounts'}
             {appStore.accounts.length}
+          {:else if item.id === 'tools'}
+            {appStore.toolsCatalog.length || item.tag}
           {:else if item.id === 'proxies'}
             {appStore.proxies.length}
           {:else}

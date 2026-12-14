@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
   inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Add unlocked Open Browser button (native iOS/Android WebView auto-capture + RAM cleanup), unlock multi-account Check Live across all account states, and add batch User:Pass / Full Credentials copy buttons.
   - 1.0.1 (2026-12-14): Use `cookie_aging_stage` from `AccountViewDto` for account status dot coloring.
   - 1.0.0 (2026-12-14): Initial MobileAccountsView optimized for iPhone, Android phones, and Tablets.
 -->
@@ -76,6 +77,20 @@
   }
 
   function runTool(toolId: string) {
+    if (toolId === 'check_live') {
+      const targetIds =
+        appStore.selectedAccountIds.length > 0
+          ? [...appStore.selectedAccountIds]
+          : appStore.filteredAccounts.map((a) => a.account_id);
+      if (targetIds.length === 0) {
+        appStore.pushToast('warn', 'No accounts available to check.');
+        return;
+      }
+      appStore.selectedAccountIds = targetIds;
+      const tool = appStore.toolsCatalog.find((t) => t.id === toolId);
+      if (tool) appStore.openToolModal(tool, true);
+      return;
+    }
     if (operationalSelectedIds.length === 0) {
       appStore.pushToast('warn', 'Select at least one live authenticated account first.');
       return;
@@ -153,13 +168,19 @@
         ? 'Clear'
         : 'Select All'}
     </button>
-    <button type="button" class="act" disabled={operationalSelectedIds.length === 0} onclick={() => runTool('check_live')}>
-      Check Live
+    <button type="button" class="act" disabled={appStore.filteredAccounts.length === 0} onclick={() => runTool('check_live')}>
+      Check Live ({appStore.selectedAccountIds.length || appStore.filteredAccounts.length})
     </button>
     <button type="button" class="act" disabled={operationalSelectedIds.length === 0} onclick={() => runTool('check_robux')}>
       Check R$
     </button>
     {#if appStore.selectedAccountIds.length > 0}
+      <button type="button" class="act" onclick={() => appStore.copyBatchWithGuard('copy_credentials', appStore.selectedAccountIds)}>
+        Copy User:Pass ({appStore.selectedAccountIds.length})
+      </button>
+      <button type="button" class="act" onclick={() => appStore.copyBatchWithGuard('copy_full_credentials', appStore.selectedAccountIds)}>
+        Copy Full ({appStore.selectedAccountIds.length})
+      </button>
       <button type="button" class="act danger span-2" onclick={deleteSelected}>
         Delete Selected ({appStore.selectedAccountIds.length})
       </button>
@@ -224,6 +245,14 @@
           {/if}
 
           <div class="card-btns">
+            <button
+              type="button"
+              class="mini"
+              class:browser-rescue={!live}
+              onclick={() => appStore.openAccountBrowser(acc.account_id, acc.username || acc.account_id.slice(0, 8))}
+            >
+              Open Browser
+            </button>
             <button type="button" class="mini" disabled={!live} onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}>
               Copy Pass
             </button>
@@ -387,6 +416,7 @@
     cursor: pointer;
   }
   .mini:disabled { opacity: 0.4; }
+  .mini.browser-rescue { border-color: rgba(127, 178, 255, 0.55); background: rgba(127, 178, 255, 0.16); color: var(--sam-blue); }
 
   .field-in {
     width: 100%;

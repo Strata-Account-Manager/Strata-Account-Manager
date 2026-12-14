@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.11
+ * @version 1.0.12
  * Changelog:
+ * - 1.0.12 (2026-12-14): Add typed bindings for multi-account batch copy (tools_run_copy_batch) and global 7-method interactive 2FA challenge queue (challenge_list_pending, challenge_send_code, challenge_submit_and_replay, challenge_dismiss).
  * - 1.0.11 (2026-12-14): Add `policy_updated_utc` and `last_sync_error` to `PairedPeerView` and make `pin` optional in `syncJoinPairingOffer` for automatic PIN extraction.
  * - 1.0.10 (2026-12-14): Add Android Multi-Instance package slot & mobile deep-link IPC bindings (`mobileListAndroidSlots`, `mobileUpsertAndroidSlot`, `mobileDeleteAndroidSlot`, `mobileBuildLaunchUri`).
  * - 1.0.9 (2026-12-14): Add `iroh_node_id`, `host_iroh_id`, `p2p_ready`, and `p2p_endpoint_id` to Multi-Device Sync DTOs.
@@ -221,6 +222,51 @@ export interface QuickLoginPollDto {
 export type ClipboardToolResultDto =
   | { kind: 'copied'; clipboard_text: string; summary: string }
   | { kind: 'warning_popup'; popup: ToolWarningPopup };
+
+export interface BatchCopyResultDto {
+  clipboard_text: string;
+  copied_count: number;
+  warnings: ToolWarningPopup[];
+  summary: string;
+}
+
+export type TwoStepMediaType =
+  | 'authenticator'
+  | 'email'
+  | 'sms'
+  | 'recovery_code'
+  | 'cross_device'
+  | 'passkey'
+  | 'security_key'
+  | 'unknown';
+
+export interface ChallengeMethodOption {
+  media_type: TwoStepMediaType;
+  label: string;
+  requires_code_input: boolean;
+  supports_send_code: boolean;
+  requires_browser: boolean;
+  is_primary: boolean;
+}
+
+export interface PendingChallengeDto {
+  pending_id: string;
+  account_id: string;
+  username: string;
+  display_name: string;
+  tool_id: string;
+  reason: string;
+  action_type: string;
+  fallback_url: string | null;
+  available_methods: ChallengeMethodOption[];
+}
+
+export interface ChallengeReplayResultDto {
+  account_id: string;
+  username: string;
+  tool_id: string;
+  outcome: ToolOutcome;
+}
 
 export interface ProxyViewDto {
   id: string;
@@ -633,7 +679,7 @@ export const samApi = {
       preferredExecutable: preferredExecutable ?? null,
     }),
 
-  // 24 Account Tools & Batch
+  // 25 Account Tools, Batch Copy & Interactive 2FA Challenge Queue
   toolsListCatalog: () => callCommand<ToolMetadata[]>('tools_list_catalog'),
   toolsRunCopyPassword: (accountId: string) =>
     callCommand<ClipboardToolResultDto>('tools_run_copy_password', { accountId }),
@@ -641,6 +687,8 @@ export const samApi = {
     callCommand<ClipboardToolResultDto>('tools_run_copy_credentials', { accountId }),
   toolsRunCopyUsername: (accountId: string) =>
     callCommand<ClipboardToolResultDto>('tools_run_copy_username', { accountId }),
+  toolsRunCopyBatch: (toolId: string, accountIds: string[]) =>
+    callCommand<BatchCopyResultDto>('tools_run_copy_batch', { toolId, accountIds }),
   toolsRunCheckLiveBatch: (accountIds: string[], overrideTokenId?: string) =>
     callCommand<BatchExecutionReport>('tools_run_check_live_batch', {
       accountIds,
@@ -663,6 +711,17 @@ export const samApi = {
   toolsCancelActiveBatch: () => callCommand<boolean>('tools_cancel_active_batch'),
   toolsExecuteSingle: (toolId: string, accountId: string, params: Record<string, unknown>) =>
     callCommand<ToolOutcome>('tools_execute_single', { toolId, accountId, params }),
+  challengeListPending: () => callCommand<PendingChallengeDto[]>('challenge_list_pending'),
+  challengeSendCode: (pendingId: string, mediaType: TwoStepMediaType) =>
+    callCommand<string>('challenge_send_code', { pendingId, mediaType }),
+  challengeSubmitAndReplay: (pendingId: string, mediaType: TwoStepMediaType, code: string) =>
+    callCommand<ChallengeReplayResultDto>('challenge_submit_and_replay', {
+      pendingId,
+      mediaType,
+      code,
+    }),
+  challengeDismiss: (pendingId: string) =>
+    callCommand<boolean>('challenge_dismiss', { pendingId }),
 
   // System, Pairing, Loopback API, Autostart, Notch & Logs
   systemGetRuntimeSummary: () => callCommand<RuntimeSummaryDto>('system_get_runtime_summary'),

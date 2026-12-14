@@ -1,7 +1,8 @@
-//! Typed Tauri commands for the 24 built-in account tools and password-only warning popup enforcement.
+//! Typed Tauri commands for the 25 built-in account tools and multi-account credential copy with warning popups.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Add tools_run_copy_batch supporting multi-account copy_password, copy_credentials (user:pass[:totp]), copy_full_credentials (user:pass:totp:cookie), and copy_username (1 account per line).
 //! - 1.0.3 (2026-12-14): Enforce enforce_authenticated_live_account on Copy Password, Copy Credentials, Copy Username, and Formatted Export commands.
 //! - 1.0.2 (2026-12-13): Align ToolRegistry::list_all, SensitiveClipboardExport::value, ToolWarningPopup error type, and FormattedTextExportTool::export.
 //! - 1.0.1 (2026-12-13): Extract batch execution commands to tools_batch_commands.
@@ -10,8 +11,9 @@ use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::error::SamError;
 use sam_core::storage::VaultRepository;
 use sam_core::tools::{
-    CopyCredentialsTool, CopyPasswordTool, CopyUsernameTool, FormattedTextExportTool,
-    TextExportFormat, ToolMetadata, ToolWarningPopup, enforce_authenticated_live_account,
+    CopyCredentialsTool, CopyFullCredentialsTool, CopyPasswordTool, CopyUsernameTool,
+    FormattedTextExportTool, TextExportFormat, ToolMetadata, ToolWarningPopup,
+    enforce_authenticated_live_account,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -205,4 +207,83 @@ pub async fn tools_run_export_text(
         "text": output.payload.expose_secret(),
         "warning_popups": output.warnings,
     })))
+}
+
+/// Multi-account copy result joining valid accounts 1-per-line alongside any warning popups.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchCopyResultDto {
+    /// Joined multi-line clipboard text (1 account per line).
+    pub clipboard_text: String,
+    /// Number of accounts included in `clipboard_text`.
+    pub copied_count: usize,
+    /// Warning popups for accounts skipped due to login source or missing live cookie.
+    pub warnings: Vec<ToolWarningPopup>,
+    /// Safe English confirmation summary.
+    pub summary: String,
+}
+
+/// Copies credentials, passwords, full credentials (`user:pass:totp:cookie`), or usernames across
+/// multiple accounts (1 line per account), returning structured `WARN + Popup` alerts for skipped accounts.
+#[tauri::command]
+pub async fn tools_run_copy_batch(
+    state: State<'_, SamAppState>,
+    tool_id: String,
+    account_ids: Vec<Uuid>,
+) -> Result<SamCommandResponse<BatchCopyResultDto>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let all = match store.list().await {
+        Ok(v) => v,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let targets: Vec<_> = all
+        .into_iter()
+        .filter(|a| account_ids.is_empty() || account_ids.contains(&a.account_id))
+        .collect();
+    if targets.is_empty() {
+        return Ok(SamCommandResponse::failure(SamError::invalid_input(
+            "Select at least one account first",
+        )));
+    }
+
+    let audit = Some(state.audit_logger.as_ref());
+    let mut lines: Vec<String> = Vec::new();
+    let mut warnings: Vec<ToolWarningPopup> = Vec::new();
+
+    for rec in &targets {
+        if let Err(popup) = enforce_authenticated_live_account(tool_id.trim(), tool_id.trim(), rec, audit) {
+            warnings.push(popup);
+            continue;
+        }
+        let item = match tool_id.trim() {
+            "copy_password" => CopyPasswordTool::execute(rec, audit).map(|e| e.value.expose_secret().to_owned()),
+            "copy_credentials" => CopyCredentialsTool::execute(rec, audit).map(|e| e.value.expose_secret().to_owned()),
+            "copy_full_credentials" => CopyFullCredentialsTool::execute(rec, audit).map(|e| e.value.expose_secret().to_owned()),
+            "copy_username" => CopyUsernameTool::execute(rec),
+            other => {
+                return Ok(SamCommandResponse::failure(SamError::invalid_input(format!(
+                    "Unsupported batch copy tool '{other}'"
+                ))));
+            }
+        };
+        match item {
+            Ok(line) => lines.push(line),
+            Err(popup) => warnings.push(popup),
+        }
+    }
+
+    let copied_count = lines.len();
+    let summary = if warnings.is_empty() {
+        format!("Copied {copied_count} account(s) (1 per line)")
+    } else {
+        format!("Copied {copied_count} account(s); skipped {} account(s)", warnings.len())
+    };
+    Ok(SamCommandResponse::success(BatchCopyResultDto {
+        clipboard_text: lines.join("\n"),
+        copied_count,
+        warnings,
+        summary,
+    }))
 }

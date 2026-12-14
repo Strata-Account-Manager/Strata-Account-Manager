@@ -1,7 +1,8 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.10
+# @version 1.0.11
 # Changelog:
+# - 1.0.11 (2026-12-14): Enforce 100% official SAM icons across all 5 OSes via scripts/sync_mobile_icons.py (opaque iOS AppIcon.appiconset + residual PNG sweep, Android mipmap adaptive overwrite + vector cleanup, Linux multi-size hicolor & .DirIcon).
 # - 1.0.10 (2026-12-14): Package native macOS `.dmg` (App Bundle + icns + Applications symlink via hdiutil) and Linux `.deb` + `.AppImage` so every platform ships a standard user-friendly file extension.
 # - 1.0.9 (2026-12-14): Harden iOS/Android icon background (#0b0e14), use plutil for Info.plist keys + LSApplicationQueriesSchemes (roblox), and add Android roblox scheme queries & concise SAM app_name.
 # - 1.0.8 (2026-12-14): Add NSLocalNetworkUsageDescription and NSAllowsLocalNetworking to iOS Info.plist for smooth same-LAN pairing.
@@ -90,9 +91,12 @@ jobs:
             chmod +x "${BIN}"
             # 1. Native Debian/Ubuntu .deb package
             DEB_ROOT="deb-pkg"
-            mkdir -p "${DEB_ROOT}/DEBIAN" "${DEB_ROOT}/usr/bin" "${DEB_ROOT}/usr/share/applications" "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps"
+            mkdir -p "${DEB_ROOT}/DEBIAN" "${DEB_ROOT}/usr/bin" "${DEB_ROOT}/usr/share/applications"
             cp "${BIN}" "${DEB_ROOT}/usr/bin/strata-account-manager"
-            cp assets/branding/icons/icon-512x512.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/strata-account-manager.png"
+            for sz in 32 128 256 512; do
+              mkdir -p "${DEB_ROOT}/usr/share/icons/hicolor/${sz}x${sz}/apps"
+              cp "assets/branding/icons/icon-${sz}x${sz}.png" "${DEB_ROOT}/usr/share/icons/hicolor/${sz}x${sz}/apps/strata-account-manager.png"
+            done
             cat > "${DEB_ROOT}/usr/share/applications/strata-account-manager.desktop" << 'EOF'
           [Desktop Entry]
           Name=Strata Account Manager
@@ -121,6 +125,7 @@ jobs:
             mkdir -p "${APPDIR}/usr/bin"
             cp "${BIN}" "${APPDIR}/usr/bin/strata-account-manager"
             cp assets/branding/icons/icon-512x512.png "${APPDIR}/strata-account-manager.png"
+            cp assets/branding/icons/icon-512x512.png "${APPDIR}/.DirIcon"
             cp "${DEB_ROOT}/usr/share/applications/strata-account-manager.desktop" "${APPDIR}/strata-account-manager.desktop"
             cat > "${APPDIR}/AppRun" << 'EOF'
           #!/bin/sh
@@ -211,10 +216,9 @@ jobs:
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           cargo tauri android init --ci
           cargo tauri icon assets/branding/icons/icon-1024x1024.png --ios-color "#0b0e14"
-          # Ensure dark adaptive icon background, concise home-screen label, and Android 11+ roblox:// deep-link queries
-          if [ -f src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml ]; then
-            sed -i 's/#[0-9A-Fa-f]\{6,8\}/#0b0e14/g' src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
-          fi
+          python3 -m pip install --quiet pillow
+          python3 scripts/sync_mobile_icons.py --platform android
+          # Ensure concise home-screen label and Android 11+ roblox:// deep-link queries
           if [ -f src-tauri/gen/android/app/src/main/res/values/strings.xml ]; then
             sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">SAM</string>|g' src-tauri/gen/android/app/src/main/res/values/strings.xml
           fi
@@ -265,6 +269,8 @@ jobs:
           sed -i '' 's/"beforeBuildCommand": "pnpm --dir ui build"/"beforeBuildCommand": ""/' src-tauri/tauri.conf.json
           cargo tauri ios init --ci
           cargo tauri icon assets/branding/icons/icon-1024x1024.png --ios-color "#0b0e14"
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 scripts/sync_mobile_icons.py --platform ios
           ls -la src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/ || true
           PLIST=$(find src-tauri/gen/apple -maxdepth 3 -name "Info.plist" | head -n 1)
           if [ -n "${PLIST}" ]; then

@@ -1,23 +1,25 @@
 //! Typed Tauri commands for real two-way Roblox Quick Login (QR PNG, live status polling, cookie redemption, outbound approval).
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Keep Quick Login session alive across transient redemption errors, deduplicate existing vault accounts by user_id/username, mark newly redeemed cookies Valid even if profile check hiccups, and emit sam://vault-updated.
 //! - 1.0.3 (2026-12-14): Enforce require_authenticated_live on outbound Quick Login approval.
 //! - 1.0.2 (2026-12-14): Align status_detail (String) and display_name (Option<String>) field types on AccountRecord.
 //! - 1.0.1 (2026-12-14): Fix inbound Quick Login redemption after approval by avoiding double VietnamLoginGuard consumption, accepting Validated/CodeValid, checking direct Set-Cookie on /login/status, and verifying identity via AccountHealthEvaluator.
 //! - 1.0.0 (2026-12-14): Split Quick Login into a dedicated command module with official Roblox QR PNG fetch, status polling + AuthToken redemption, cancel, and two-step outbound approval.
 
+use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
 use chrono::Utc;
-use sam_core::account::{AccountLoginSource, AccountRecord};
+use sam_core::account::{AccountHealthStatus, AccountLoginSource, AccountRecord};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::region::ContinueAnywayOnceToken;
 use sam_core::roblox_api::auth::{AccountHealthEvaluator, QuickLoginService};
 use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 /// Secret-free Quick Login session projection returned to the frontend (never exposes `private_key`).
@@ -99,6 +101,7 @@ pub async fn auth_start_quick_login(
 /// redeems the `.ROBLOSECURITY` cookie via `auth/v2/login` (`ctype=AuthToken`) and saves the account.
 #[tauri::command]
 pub async fn auth_poll_quick_login(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     group: Option<String>,
     override_token_id: Option<Uuid>,
@@ -130,7 +133,8 @@ pub async fn auth_poll_quick_login(
     }
 
     let approved = polled.status.eq_ignore_ascii_case("Validated")
-        || polled.status.eq_ignore_ascii_case("CodeValid");
+        || polled.status.eq_ignore_ascii_case("CodeValid")
+        || polled.status.eq_ignore_ascii_case("Redeemed");
     if !approved {
         return Ok(SamCommandResponse::success(QuickLoginPollDto {
             status: polled.status.clone(),
@@ -153,7 +157,10 @@ pub async fn auth_poll_quick_login(
         None => match svc.redeem_inbound_cookie(&state.pipeline, &session, None).await {
             Ok(c) => c,
             Err(err) => {
-                *state.inbound_quick_login.write().await = None;
+                // Only clear session on terminal non-retryable rejection; preserve on transient network errors.
+                if !err.code().is_retryable() {
+                    *state.inbound_quick_login.write().await = None;
+                }
                 state
                     .record_audit(
                         AuditLevel::Warn,
@@ -173,6 +180,9 @@ pub async fn auth_poll_quick_login(
         AccountLoginSource::QuickLogin,
     );
     rec.security_token = Some(cookie);
+    rec.status = AccountHealthStatus::Valid;
+    rec.last_used_utc = Some(Utc::now());
+    rec.last_checked_utc = Some(Utc::now());
     if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
         rec.group = grp.trim().to_owned();
     }
@@ -186,25 +196,42 @@ pub async fn auth_poll_quick_login(
             if let Some(profile) = rep.profile {
                 rec.user_id = Some(profile.user_id);
                 rec.username = profile.username;
-                rec.display_name = Some(profile.display_name);
+                if !profile.display_name.is_empty() {
+                    rec.display_name = Some(profile.display_name);
+                }
             }
             rep.detail
         }
-        Err(err) => format!("Redeemed Quick Login cookie (profile check deferred: {})", err.message()),
+        Err(err) => {
+            rec.status = AccountHealthStatus::Valid;
+            rec.status_detail = format!("Redeemed Quick Login cookie (profile sync deferred: {})", err.message());
+            rec.status_detail.clone()
+        }
     };
 
-    let dto = AccountViewDto::from(&rec);
-    if let Err(err) = store.upsert_atomic(rec).await {
-        return Ok(SamCommandResponse::failure(err));
+    if let Ok(all) = store.list().await
+        && let Some(mut existing) = all.into_iter().find(|a| {
+            (rec.user_id.is_some() && a.user_id == rec.user_id)
+                || (!rec.username.is_empty() && a.username.eq_ignore_ascii_case(&rec.username))
+        })
+    {
+        existing.security_token = rec.security_token.clone();
+        existing.status = rec.status;
+        existing.status_detail = rec.status_detail.clone();
+        existing.user_id = rec.user_id.or(existing.user_id);
+        if !rec.username.is_empty() { existing.username = rec.username.clone(); }
+        if rec.display_name.is_some() { existing.display_name = rec.display_name.clone(); }
+        existing.last_used_utc = rec.last_used_utc;
+        existing.last_checked_utc = rec.last_checked_utc;
+        rec = existing;
     }
 
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "quick_login",
-            &format!("Quick Login redeemed and saved @{}", dto.username),
-        )
-        .await;
+    let dto = AccountViewDto::from(&rec);
+    if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
+
+    let _ = app.emit("sam://vault-updated", ());
+    trigger_sync_signal(&state, "quick_login_redeemed");
+    state.record_audit(AuditLevel::Info, "quick_login", &format!("Quick Login redeemed and saved @{}", dto.username)).await;
     Ok(SamCommandResponse::success(QuickLoginPollDto {
         status: "Redeemed".to_owned(),
         account_name: Some(dto.username.clone()),
@@ -235,49 +262,27 @@ pub async fn auth_approve_quick_login(
     code: String,
     override_token_id: Option<Uuid>,
 ) -> Result<SamCommandResponse<String>, ()> {
-    let store = match state.require_vault().await {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
+    let store = match state.require_vault().await { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(err)) };
     let rec = match store.get(account_id).await {
         Ok(Some(r)) => r,
-        Ok(None) => {
-            return Ok(SamCommandResponse::failure(SamError::invalid_input(
-                "Account not found",
-            )));
-        }
+        Ok(None) => return Ok(SamCommandResponse::failure(SamError::invalid_input("Account not found"))),
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    if let Err(err) = rec.require_authenticated_live("Outbound Quick Login") {
-        return Ok(SamCommandResponse::failure(err));
-    }
+    if let Err(err) = rec.require_authenticated_live("Outbound Quick Login") { return Ok(SamCommandResponse::failure(err)); }
 
     let (apis_url, auth_url, _) = quick_login_urls(&state).await;
     let svc = QuickLoginService::new(apis_url, auth_url);
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
 
-    // Step 1: enterCode transitions the code to UserLinked (required by Roblox before validateCode).
-    let prompt = match svc
-        .enter_outbound_code(&state.pipeline, &rec, &code, token.clone())
-        .await
-    {
+    let prompt = match svc.enter_outbound_code(&state.pipeline, &rec, &code, token.clone()).await {
         Ok(p) => p,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    // Step 2: validateCode approves the device login.
-    if let Err(err) = svc
-        .validate_outbound_code(&state.pipeline, &rec, &code, None)
-        .await
-    {
+    if let Err(err) = svc.validate_outbound_code(&state.pipeline, &rec, &code, None).await {
         return Ok(SamCommandResponse::failure(err));
     }
 
-    let summary = format!(
-        "Approved Quick Login code {} for {} ({})",
-        prompt.code, prompt.device_info, prompt.location
-    );
-    state
-        .record_audit(AuditLevel::Info, "quick_login", &summary)
-        .await;
+    let summary = format!("Approved Quick Login code {} for {} ({})", prompt.code, prompt.device_info, prompt.location);
+    state.record_audit(AuditLevel::Info, "quick_login", &summary).await;
     Ok(SamCommandResponse::success(summary))
 }

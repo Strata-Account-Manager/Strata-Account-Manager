@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.5
+ * @version 1.0.6
  * Changelog:
+ * - 1.0.6 (2026-12-14): Add persistent Quick Login controller (survives tab/app switches with auto-refresh & retry), global 2FA challengeQueue, unlocked openAccountBrowser helper, multi-account copyBatchWithGuard, and sam://browser-cookie-captured listener.
  * - 1.0.5 (2026-12-14): Persist `searchQuery`, `selectedGroup`, and `activeTab` across sessions in localStorage on all OSes.
  * - 1.0.4 (2026-12-14): Subscribe to real-time Tauri sync events (`sam://sync-state-changed`, `sam://vault-updated`) so both paired devices refresh live and surface offline sync errors.
  * - 1.0.3 (2026-12-14): Hydrate persisted 773-Fix lock state from ConfigRegistry alongside Multi-Instance status on startup.
@@ -16,9 +17,11 @@ import {
   samApi,
   type AccountViewDto,
   type AuditEntry,
+  type ChallengeReplayResultDto,
   type ClientChannelInfo,
   type ConfigItemDto,
   type MultiInstanceStatus,
+  type PendingChallengeDto,
   type ProxyViewDto,
   type RuntimeSummaryDto,
   type ToolMetadata,
@@ -129,8 +132,22 @@ class SamAppStore {
   vietnamPendingCallback = $state<((overrideTokenId?: string) => Promise<void>) | null>(null);
   toolWarning = $state<ToolWarningPopup | null>(null);
   interactiveChallenge = $state<InteractiveChallengePrompt | null>(null);
+  challengeQueue = $state<PendingChallengeDto[]>([]);
+  challengeReplayListener: ((res: ChallengeReplayResultDto) => void) | null = null;
   toasts = $state<ToastNotice[]>([]);
   syncEventTick = $state(0);
+
+  // Persistent Quick Login session state (survives tab/app switches on Desktop & Mobile)
+  quickLoginCode = $state('');
+  quickLoginExpires = $state('');
+  quickLoginQrB64 = $state<string | null>(null);
+  quickLoginStatus = $state('');
+  quickLoginError = $state('');
+  quickLoginBusy = $state(false);
+  private quickLoginTimer: ReturnType<typeof setInterval> | null = null;
+  private quickLoginPollBusy = false;
+  private quickLoginFailStreak = 0;
+  private quickLoginGroup = '001 Main';
 
   private syncEventsAttached = false;
   private lastOfflineToastAt = 0;
@@ -251,8 +268,24 @@ class SamAppStore {
           void this.refreshAccounts();
         }
       });
+      await listen<{ account_id: string; username: string }>(
+        'sam://browser-cookie-captured',
+        (event) => {
+          const uname = event.payload?.username || 'account';
+          this.pushToast('success', `Captured live cookie for @${uname} and released browser memory.`);
+          void this.refreshAccounts();
+          void this.refreshLogs();
+        },
+      );
     } catch {
       // Browser preview without Tauri event runtime.
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.quickLoginCode) {
+          void this.pollQuickLoginOnce();
+        }
+      });
     }
   }
 
@@ -294,6 +327,171 @@ class SamAppStore {
 
   openToolModal(tool: ToolMetadata, autoRun = false): void {
     this.activeToolModal = { tool, autoRun };
+  }
+
+  async refreshPendingChallenges(): Promise<void> {
+    const res = await samApi.challengeListPending();
+    if (res.ok && res.data) {
+      this.challengeQueue = res.data;
+    }
+  }
+
+  async openAccountBrowser(
+    accountId: string,
+    label: string,
+    targetUrl?: string,
+    proxyId?: string,
+    overrideTokenId?: string,
+  ): Promise<void> {
+    const res = await samApi.authOpenIsolatedWebview(accountId, targetUrl, proxyId, overrideTokenId);
+    if (!res.ok) {
+      this.pushToast('error', res.error?.message ?? 'Failed opening isolated browser.');
+      return;
+    }
+    const payload = res.data as {
+      status?: string;
+      advisory?: VietnamLoginAdvisory;
+      captured?: boolean;
+      username?: string;
+    } | null;
+    if (payload?.status === 'vietnam_warning' && payload.advisory) {
+      this.vietnamAdvisory = payload.advisory;
+      this.vietnamPendingCallback = async (tok?: string) =>
+        this.openAccountBrowser(accountId, label, targetUrl, proxyId, tok);
+      return;
+    }
+    if (payload?.status === 'mobile_captured') {
+      await Promise.all([this.refreshAccounts(), this.refreshLogs()]);
+      if (payload.captured) {
+        this.pushToast('success', `Captured live cookie for @${payload.username || label} and freed browser RAM.`);
+      } else {
+        this.pushToast('info', 'Browser closed without capturing a new cookie.');
+      }
+      return;
+    }
+    this.pushToast('success', `Opened isolated browser for @${label}. Sign in to capture cookie automatically.`);
+  }
+
+  async startInboundQuickLogin(group = '001 Main', overrideTokenId?: string): Promise<void> {
+    this.stopQuickLoginPolling(true);
+    this.quickLoginGroup = group.trim() || '001 Main';
+    this.quickLoginBusy = true;
+    const res = await samApi.authStartQuickLogin(overrideTokenId);
+    this.quickLoginBusy = false;
+    if (!res.ok || !res.data) {
+      if (res.error?.code === 'vietnam_region_blocked') {
+        const vn = await samApi.authCheckVietnamGuard('quick_login_inbound');
+        if (vn.ok && vn.data?.verdict === 'vietnam_warning') {
+          this.vietnamAdvisory = vn.data;
+          this.vietnamPendingCallback = async (tok?: string) =>
+            this.startInboundQuickLogin(this.quickLoginGroup, tok);
+          return;
+        }
+      }
+      this.pushToast('error', res.error?.message ?? 'Failed generating Quick Login QR.');
+      return;
+    }
+
+    this.quickLoginCode = res.data.code;
+    this.quickLoginExpires = res.data.expiration_time ?? '';
+    this.quickLoginQrB64 = res.data.qr_png_base64;
+    this.quickLoginError = '';
+    this.quickLoginFailStreak = 0;
+    this.quickLoginStatus =
+      'Scan the official Roblox QR code or enter the code on your signed-in device, then tap Confirm…';
+    this.pushToast('success', `Official Roblox Quick Login QR ready (${res.data.code}).`);
+
+    this.quickLoginPollBusy = false;
+    this.quickLoginTimer = setInterval(() => {
+      void this.pollQuickLoginOnce();
+    }, 2500);
+  }
+
+  async pollQuickLoginOnce(): Promise<void> {
+    if (this.quickLoginPollBusy || !this.quickLoginCode) return;
+    this.quickLoginPollBusy = true;
+    try {
+      const poll = await samApi.authPollQuickLogin(this.quickLoginGroup, undefined);
+      if (!poll.ok || !poll.data) {
+        this.quickLoginFailStreak += 1;
+        const retryable = poll.error?.retryable ?? false;
+        const errMsg = poll.error?.message ?? 'Quick Login poll error.';
+        if (retryable && this.quickLoginFailStreak < 5) {
+          this.quickLoginStatus = `Temporary network hiccup (${this.quickLoginFailStreak}/5) — retrying automatically…`;
+          return;
+        }
+        this.quickLoginError = errMsg;
+        this.quickLoginStatus = 'Quick Login could not complete. Tap Refresh QR Code to try again.';
+        this.stopQuickLoginPolling(false);
+        this.quickLoginCode = '';
+        this.quickLoginQrB64 = null;
+        this.pushToast('error', errMsg);
+        await this.refreshLogs();
+        return;
+      }
+
+      this.quickLoginFailStreak = 0;
+      this.quickLoginStatus = poll.data.detail;
+      if (poll.data.status === 'Redeemed' && poll.data.account) {
+        this.stopQuickLoginPolling(false);
+        this.quickLoginCode = '';
+        this.quickLoginQrB64 = null;
+        this.quickLoginError = '';
+        await Promise.all([this.refreshAccounts(), this.refreshLogs()]);
+        this.pushToast(
+          'success',
+          `Quick Login signed in @${poll.data.account.username} and saved live cookie to vault!`,
+        );
+      } else if (poll.data.status === 'Expired') {
+        this.stopQuickLoginPolling(false);
+        this.quickLoginStatus = 'Code expired — generating a fresh Roblox QR code automatically…';
+        void this.startInboundQuickLogin(this.quickLoginGroup);
+      } else if (poll.data.status === 'Cancelled' || poll.data.status === 'Idle') {
+        this.stopQuickLoginPolling(false);
+        this.quickLoginCode = '';
+        this.quickLoginQrB64 = null;
+      }
+    } finally {
+      this.quickLoginPollBusy = false;
+    }
+  }
+
+  stopQuickLoginPolling(cancelOnServer = false): void {
+    if (this.quickLoginTimer) {
+      clearInterval(this.quickLoginTimer);
+      this.quickLoginTimer = null;
+    }
+    if (cancelOnServer && this.quickLoginCode) {
+      void samApi.authCancelQuickLogin();
+    }
+  }
+
+  async cancelInboundQuickLogin(): Promise<void> {
+    this.stopQuickLoginPolling(true);
+    this.quickLoginCode = '';
+    this.quickLoginQrB64 = null;
+    this.quickLoginError = '';
+    this.quickLoginStatus = 'Quick Login session cancelled.';
+  }
+
+  async copyBatchWithGuard(toolId: string, accountIds: string[]): Promise<void> {
+    if (accountIds.length === 0) {
+      this.pushToast('warn', 'Select at least one account first.');
+      return;
+    }
+    const res = await samApi.toolsRunCopyBatch(toolId, accountIds);
+    if (!res.ok || !res.data) {
+      this.pushToast('error', res.error?.message ?? 'Batch copy failed.');
+      return;
+    }
+    if (res.data.copied_count > 0 && res.data.clipboard_text) {
+      await copyTextToClipboard(res.data.clipboard_text);
+    }
+    if (res.data.warnings.length > 0) {
+      this.toolWarning = res.data.warnings[0];
+      await this.refreshLogs();
+    }
+    this.pushToast(res.data.copied_count > 0 ? 'success' : 'warn', res.data.summary);
   }
 
   async copyPasswordWithGuard(accountId: string): Promise<void> {

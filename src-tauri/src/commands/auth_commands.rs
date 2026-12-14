@@ -1,20 +1,33 @@
-//! Typed Tauri commands for `VietnamLoginGuard` and isolated WebView login.
+//! Typed Tauri commands for `VietnamLoginGuard` and unlocked cross-platform isolated Browser login.
 //!
-//! @version 1.0.3
+//! `Open Browser` is intentionally NEVER locked by missing/expired cookies or CAPTCHA states so
+//! operators can sign in, solve CAPTCHAs, and automatically capture fresh `.ROBLOSECURITY` cookies
+//! across Windows, macOS, Linux, Android, and iOS with automatic window closure and RAM cleanup.
+//!
+//! @version 1.0.5
 //! Changelog:
-//! - 1.0.3 (2026-12-14): Block opening an existing unauthenticated/error vault account in isolated WebView while still permitting fresh temporary sign-in profiles.
+//! - 1.0.5 (2026-12-14): Gate desktop-only AuditLevel import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
+//! - 1.0.4 (2026-12-14): Unlock Open Browser for all account states, wire desktop cookie capture watcher + auto-close, and wire native iOS/Android mobile browser plugin.
+//! - 1.0.3 (2026-12-14): Block opening an existing unauthenticated/error vault account in isolated WebView.
 //! - 1.0.2 (2026-12-14): Move Quick Login commands to dedicated quick_login_commands.rs module.
-//! - 1.0.1 (2026-12-13): Align QuickLoginService inbound/outbound signatures and RwLock ConfigRegistry access.
-//! - 1.0.0 (2026-12-13): Initial auth_commands exposing Vietnam region checks, one-time overrides, isolated WebView sessions, and Quick Login.
 
 use crate::browser::OpenWebviewOutcome;
+#[cfg(desktop)]
+use crate::browser::cookie_capture_watcher::spawn_desktop_cookie_watcher;
+#[cfg(mobile)]
+use crate::browser::cookie_capture_watcher::persist_captured_cookie;
 use crate::state::{SamAppState, SamCommandResponse};
+#[cfg(desktop)]
 use sam_core::diagnostics::AuditLevel;
+#[cfg(mobile)]
+use sam_core::error::SamError;
 use sam_core::region::{
     ContinueAnywayOnceToken, LoginTouchpoint, ProbeTransport, RegionLoginGate, RegionVerdict,
 };
 use sam_core::storage::VaultRepository;
 use tauri::{AppHandle, State};
+#[cfg(mobile)]
+use tauri_plugin_sam_mobile_browser::{SamMobileBrowserExt, models::OpenMobileBrowserRequest};
 use uuid::Uuid;
 
 async fn resolve_probe_transport(state: &SamAppState, proxy_id: Option<&str>) -> ProbeTransport {
@@ -74,7 +87,8 @@ pub async fn auth_issue_vn_continue_once(
     Ok(SamCommandResponse::from_result(res))
 }
 
-/// Opens an isolated per-account native WebView window, enforcing `VietnamLoginGuard` first.
+/// Opens an isolated per-account browser session (Desktop WebView or Mobile native sheet) on ANY
+/// account state, enforces `VietnamLoginGuard`, captures `.ROBLOSECURITY`, and frees RAM on close.
 #[tauri::command]
 pub async fn auth_open_isolated_webview(
     app: AppHandle,
@@ -88,56 +102,150 @@ pub async fn auth_open_isolated_webview(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let username = match store.get(account_id).await {
-        Ok(Some(rec)) => {
-            if let Err(err) = rec.require_authenticated_live("Open Browser") {
-                return Ok(SamCommandResponse::failure(err));
-            }
-            rec.username
-        }
-        Ok(None) => "account".to_owned(),
+    let existing_rec = match store.get(account_id).await {
+        Ok(opt) => opt,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
 
-    let proxy = if let Some(ref pid) = proxy_id {
-        state
-            .proxies
-            .read()
-            .await
-            .iter()
-            .find(|p| &p.id == pid)
-            .cloned()
-    } else {
-        None
-    };
+    let username = existing_rec
+        .as_ref()
+        .map(|r| r.username.clone())
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| "account".to_owned());
+    let is_live = existing_rec.as_ref().is_some_and(|r| r.is_authenticated_live());
+    let capture_and_close = !is_live;
+    let initial_cookie = existing_rec
+        .as_ref()
+        .and_then(|r| r.security_token.as_ref())
+        .map(|s| s.expose_secret().to_owned());
+    let prefill_username = existing_rec
+        .as_ref()
+        .map(|r| r.username.clone())
+        .filter(|u| !u.trim().is_empty());
+    let prefill_password = existing_rec
+        .as_ref()
+        .and_then(|r| r.password.as_ref())
+        .map(|p| p.expose_secret().to_owned());
 
+    let url = target_url.unwrap_or_else(|| {
+        if is_live {
+            "https://www.roblox.com/home".to_owned()
+        } else {
+            "https://www.roblox.com/login".to_owned()
+        }
+    });
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
-    let url = target_url.unwrap_or_else(|| "https://www.roblox.com/login".to_owned());
 
-    let outcome = state
-        .webviews
-        .open_for_account(
-            &app,
-            &state.vietnam_guard,
-            account_id,
-            &username,
-            &url,
-            proxy.as_ref(),
-            token.as_ref(),
-        )
+    #[cfg(mobile)]
+    {
+        let transport = resolve_probe_transport(&state, proxy_id.as_deref()).await;
+        match state
+            .vietnam_guard
+            .evaluate_before_login(
+                LoginTouchpoint::BrowserInteractiveLogin,
+                &transport,
+                token.as_ref(),
+            )
+            .await
+        {
+            Ok(RegionVerdict::VietnamWarning(advisory)) => {
+                return Ok(SamCommandResponse::success(OpenWebviewOutcome::VietnamWarning {
+                    advisory,
+                }));
+            }
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+            Ok(RegionVerdict::Allowed { .. }) => {}
+        }
+
+        let payload = OpenMobileBrowserRequest {
+            url,
+            account_title: format!("SAM Browser — @{username}"),
+            existing_cookie: if is_live { initial_cookie } else { None },
+            prefill_username: if capture_and_close { prefill_username } else { None },
+            prefill_password: if capture_and_close { prefill_password } else { None },
+            capture_and_close,
+        };
+        let app_for_mobile = app.clone();
+        let mobile_res = tokio::task::spawn_blocking(move || {
+            app_for_mobile.sam_mobile_browser().open_browser(payload)
+        })
         .await;
 
-    if outcome.is_ok() {
-        state
-            .record_audit(
-                AuditLevel::Info,
-                "webview",
-                &format!("Requested isolated browser session for @{username}"),
-            )
-            .await;
+        let outcome = match mobile_res {
+            Ok(Ok(res)) => res,
+            Ok(Err(msg)) => return Ok(SamCommandResponse::failure(SamError::process_launch(msg))),
+            Err(err) => {
+                return Ok(SamCommandResponse::failure(SamError::internal(format!(
+                    "Mobile browser task panicked: {err}"
+                ))));
+            }
+        };
+
+        if let Some(raw_cookie) = outcome.cookie.filter(|c| c.len() > 20) {
+            match persist_captured_cookie(&app, &state, account_id, raw_cookie).await {
+                Ok(saved_user) => {
+                    return Ok(SamCommandResponse::success(OpenWebviewOutcome::MobileCaptured {
+                        captured: true,
+                        username: saved_user,
+                    }));
+                }
+                Err(err) => return Ok(SamCommandResponse::failure(err)),
+            }
+        }
+        return Ok(SamCommandResponse::success(OpenWebviewOutcome::MobileCaptured {
+            captured: false,
+            username,
+        }));
     }
 
-    Ok(SamCommandResponse::from_result(outcome))
+    #[cfg(desktop)]
+    {
+        let proxy = if let Some(ref pid) = proxy_id {
+            state
+                .proxies
+                .read()
+                .await
+                .iter()
+                .find(|p| &p.id == pid)
+                .cloned()
+        } else {
+            None
+        };
+
+        let outcome = state
+            .webviews
+            .open_for_account(
+                &app,
+                &state.vietnam_guard,
+                account_id,
+                &username,
+                &url,
+                proxy.as_ref(),
+                token.as_ref(),
+                if capture_and_close { prefill_username.as_deref() } else { None },
+                if capture_and_close { prefill_password.as_deref() } else { None },
+            )
+            .await;
+
+        if let Ok(OpenWebviewOutcome::Opened { ref window_label, .. }) = outcome {
+            spawn_desktop_cookie_watcher(
+                app.clone(),
+                account_id,
+                window_label.clone(),
+                if is_live { initial_cookie } else { None },
+                capture_and_close,
+            );
+            state
+                .record_audit(
+                    AuditLevel::Info,
+                    "webview",
+                    &format!("Opened isolated browser for @{username} (auto-capture: {capture_and_close})"),
+                )
+                .await;
+        }
+
+        Ok(SamCommandResponse::from_result(outcome))
+    }
 }
 
 /// Closes an isolated WebView window and stops its loopback proxy bridge.

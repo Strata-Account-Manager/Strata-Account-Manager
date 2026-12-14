@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.14
+//! @version 1.0.15
 //! Changelog:
+//! - 1.0.15 (2026-12-14): Register native mobile browser plugin on iOS/Android, spawn continuous 6h cookie refresh runtime, and register challenge queue + batch copy commands.
 //! - 1.0.14 (2026-12-14): Pass `AppHandle` to `sync_runtime::spawn_device_sync_runtime` for live frontend pairing & vault merge event emission.
 //! - 1.0.13 (2026-12-14): Register Android Multi-Instance package slot & mobile deep-link launch commands (`mobile_list_android_slots`, `mobile_upsert_android_slot`, `mobile_delete_android_slot`, `mobile_build_launch_uri`).
 //! - 1.0.12 (2026-12-14): Invoke `sync_runtime::spawn_device_sync_runtime` after splitting background sync runtime from `sync_commands`.
@@ -25,10 +26,11 @@ pub mod commands;
 pub mod state;
 
 use crate::commands::{
-    auth_commands, auth_login_commands, desktop_integration_commands, launcher_commands,
-    mobile_launch_commands, outfit_commands, proxy_commands, quick_login_commands,
-    servers_commands, sync_commands, sync_runtime, system_commands, tools_batch_commands,
-    tools_commands, tools_dispatch_commands, transfer_commands, vault_commands,
+    auth_commands, auth_login_commands, challenge_commands, desktop_integration_commands,
+    launcher_commands, maintenance_runtime, mobile_launch_commands, outfit_commands,
+    proxy_commands, quick_login_commands, servers_commands, sync_commands, sync_runtime,
+    system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
+    transfer_commands, vault_commands,
 };
 use crate::state::SamAppState;
 use std::path::PathBuf;
@@ -59,13 +61,23 @@ fn resolve_portable_data_dir(app: &tauri::App) -> PathBuf {
 /// Launches the Tauri v2 application runtime with clean exit teardown.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        builder = builder.plugin(tauri_plugin_sam_mobile_browser::init());
+    }
+    let builder = builder
         .setup(|app| {
             let data_dir = resolve_portable_data_dir(app);
             let app_state = SamAppState::initialize(data_dir)
                 .map_err(|err| std::io::Error::other(err.message().to_owned()))?;
             app_state.spawn_audit_mirror();
             sync_runtime::spawn_device_sync_runtime(app.handle().clone(), &app_state);
+            maintenance_runtime::spawn_cookie_refresh_runtime(
+                app.handle().clone(),
+                app_state.maintenance_shutdown.clone(),
+            );
             app.manage(app_state);
             Ok(())
         })
@@ -123,17 +135,22 @@ pub fn run() {
             launcher_commands::launcher_arrange_windows,
             launcher_commands::launcher_patch_fast_flags,
             launcher_commands::launcher_launch_account,
-            // 24 Account Tools & Batch Runner
+            // 25 Account Tools, Batch Runner & Interactive 2FA Challenge Queue
             tools_commands::tools_list_catalog,
             tools_commands::tools_run_copy_password,
             tools_commands::tools_run_copy_credentials,
             tools_commands::tools_run_copy_username,
+            tools_commands::tools_run_copy_batch,
             tools_commands::tools_run_export_text,
             tools_batch_commands::tools_run_check_live_batch,
             tools_batch_commands::tools_run_check_robux_batch,
             tools_batch_commands::tools_run_batch_generic,
             tools_batch_commands::tools_cancel_active_batch,
             tools_dispatch_commands::tools_execute_single,
+            challenge_commands::challenge_list_pending,
+            challenge_commands::challenge_send_code,
+            challenge_commands::challenge_submit_and_replay,
+            challenge_commands::challenge_dismiss,
             // System, Config, Mobile QR Pairing, Loopback API, Notch, Autostart & Console
             system_commands::system_get_runtime_summary,
             system_commands::system_get_config_entries,

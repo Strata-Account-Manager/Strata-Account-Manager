@@ -1,5 +1,6 @@
-# @version 1.0.7
+# @version 1.0.8
 # Changelog:
+# - 1.0.8 (2026-12-14): Enable Tauri unstable feature for desktop cookies_for_url capture and add tauri-plugin-sam-mobile-browser for native iOS/Android WebView cookie capture.
 # - 1.0.7 (2026-12-14): Replace placeholder .local author email with verified maintainer contact and add official repository/homepage metadata.
 # - 1.0.6 (2026-12-14): Add desktop native file dialog dependency (rfd) for Save As / Open File account export and import.
 # - 1.0.5 (2026-12-13): Enable custom-protocol feature by default so standalone desktop builds embed ui/dist without requiring a localhost dev server.
@@ -35,7 +36,7 @@ chrono = { version = "0.4", default-features = false, features = ["serde", "cloc
 sam-core = { path = "../crates/sam-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 url = "2"
@@ -60,6 +61,7 @@ sam-platform-linux = { path = "../crates/sam-platform-linux" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 sam-platform-mobile = { path = "../crates/sam-platform-mobile" }
+tauri-plugin-sam-mobile-browser = { path = "../crates/sam-mobile-browser" }
 
 [profile.release]
 opt-level = "z"

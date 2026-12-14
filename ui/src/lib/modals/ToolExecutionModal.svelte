@@ -1,12 +1,9 @@
 <!--
-  Centered Tool Configuration, Live Batch Progress, and Result Popup Modal for all 24 SAM tools.
-  @version 1.0.5
+  Centered Tool Configuration, Live Batch Progress, Status Summary, and Result Popup Modal for all 25 SAM tools.
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-14): Add batch Change Password variable builder + shared/per-account old-password inputs for cookie accounts, auto-open global 2FA Challenge Queue with live row updates on replay, Check Live status summary/filter chips, 1-line-per-account Copy All for copy/cookies/read_mail tools, and mobile/desktop responsive polish.
   - 1.0.5 (2026-12-14): Optimize ToolExecutionModal for mobile touch scrolling (`max-height: 90dvh`, single-column params, wrapped footer).
-  - 1.0.4 (2026-12-14): Restrict ToolExecutionModal targets strictly to authenticated live accounts with valid cookies.
-  - 1.0.3 (2026-12-14): Add interactive Change Display Name template variable chips, live 3-sample preview with Roblox rule validation, usage guide notes, and single-account capacity guard.
-  - 1.0.2 (2026-12-14): Allow Username or User ID in outfit_viewer_and_equip modal parameter.
-  - 1.0.1 (2026-12-14): Add tabindex="-1" to dialog container for full WCAG/Svelte a11y compliance.
   - 1.0.0 (2026-12-14): Initial ToolExecutionModal streaming live batch progress, structured per-account results, Copy All, WarningPopup, and VietnamLoginGuard handoff.
 -->
 <script lang="ts">
@@ -16,6 +13,7 @@
     samApi,
     type BatchAccountResult,
     type BatchProgressEvent,
+    type ChallengeReplayResultDto,
     type ToolMetadata,
     type ToolOutcome,
   } from '../api/tauri-client';
@@ -23,6 +21,7 @@
   import { copyTextToClipboard, isAccountOperational } from '../utils/clipboard';
 
   interface RowView {
+    accountId?: string;
     label: string;
     status: 'success' | 'warning' | 'challenge' | 'failed' | 'cancelled';
     detail: string;
@@ -37,6 +36,10 @@
   let paramNum2 = $state('');
   let paramBool1 = $state(false);
   let paramBool2 = $state(false);
+  let sharedOldPassword = $state('');
+  let perAccountOldPasswords = $state<Record<string, string>>({});
+  let showPerAccountOld = $state(false);
+  let rowFilter = $state<'all' | 'success' | 'challenge' | 'warning' | 'failed'>('all');
 
   let running = $state(false);
   let totalCount = $state(0);
@@ -57,7 +60,71 @@
     { tag: '[username]', label: 'Account username' },
   ];
 
+  const PASSWORD_VARS = [
+    ...RENAME_VARS,
+    { tag: '[random_symbol:2]', label: 'Symbols (!@#$…)' },
+  ];
+
   const PREVIEW_WORDS = ['Nova', 'Vex', 'Kiro', 'Zyn', 'Lux', 'Aero', 'Nyx', 'Echo', 'Flux', 'Kaze', 'Sora', 'Volt'];
+
+  const TOOLS_WITHOUT_INPUT = new Set([
+    'check_live',
+    'check_robux',
+    'read_mail',
+    'signout_other_sessions',
+    'avatar_inspector',
+    'user_games_listing',
+    'copy_password',
+    'copy_credentials',
+    'copy_full_credentials',
+    'copy_username',
+  ]);
+
+  const SINGLE_LINE_COPY_TOOLS = new Set([
+    'copy_password',
+    'copy_credentials',
+    'copy_full_credentials',
+    'copy_username',
+    'get_cookies',
+    'read_mail',
+  ]);
+
+  let modal = $derived(appStore.activeToolModal);
+
+  let targetIds = $derived.by(() => {
+    const statusAgnostic = modal?.tool.id === 'check_live' || modal?.tool.id === 'get_cookies';
+    if (statusAgnostic) {
+      if (appStore.selectedAccountIds.length > 0) return [...appStore.selectedAccountIds];
+      return appStore.accounts.map((a) => a.account_id);
+    }
+    const liveSet = new Set(appStore.accounts.filter(isAccountOperational).map((a) => a.account_id));
+    const picked = appStore.selectedAccountIds.filter((id) => liveSet.has(id));
+    if (picked.length > 0) return picked;
+    const firstLive = appStore.accounts.find(isAccountOperational);
+    return firstLive ? [firstLive.account_id] : [];
+  });
+
+  let accountsNeedingOldPassword = $derived.by(() => {
+    if (modal?.tool.id !== 'change_password') return [];
+    const set = new Set(targetIds);
+    return appStore.accounts.filter(
+      (a) => set.has(a.account_id) && a.login_source !== 'user_pass',
+    );
+  });
+
+  let rowStats = $derived.by(() => ({
+    all: rows.length,
+    success: rows.filter((r) => r.status === 'success').length,
+    challenge: rows.filter((r) => r.status === 'challenge').length,
+    warning: rows.filter((r) => r.status === 'warning').length,
+    failed: rows.filter((r) => r.status === 'failed' || r.status === 'cancelled').length,
+  }));
+
+  let visibleRows = $derived.by(() => {
+    if (rowFilter === 'all') return rows;
+    if (rowFilter === 'failed') return rows.filter((r) => r.status === 'failed' || r.status === 'cancelled');
+    return rows.filter((r) => r.status === rowFilter);
+  });
 
   function sampleFrom(alphabet: string, len: number): string {
     let out = '';
@@ -67,14 +134,14 @@
     return out;
   }
 
-  function renderDisplayPreview(template: string, idx: number, fallbackUser: string): string {
-    const raw = template.trim();
+  function expandTemplate(template: string, idx: number, fallbackUser: string, sanitizeDisplayName: boolean): string {
+    const raw = sanitizeDisplayName ? template.trim() : template;
     if (!raw) return '';
     const hasVar = /\[[^\]]+\]/.test(raw);
     const expanded = raw.replace(/\[([^\]]+)\]/g, (whole, inner: string) => {
       const [namePart, argPart] = inner.split(':');
       const norm = namePart.trim().toLowerCase().replace(/[-\s]+/g, '_');
-      const count = argPart ? Math.min(16, Math.max(1, Number(argPart.trim()) || 4)) : undefined;
+      const count = argPart ? Math.min(24, Math.max(1, Number(argPart.trim()) || 4)) : undefined;
       if (['random_char', 'random_character', 'random_characters', 'rand_char', 'letter', 'letters', 'a_z'].includes(norm)) {
         return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', count ?? 4);
       }
@@ -90,6 +157,9 @@
       if (['random_alnum', 'random_alphanumeric', 'rand_alnum', 'random', 'rand'].includes(norm)) {
         return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', count ?? 4);
       }
+      if (['random_symbol', 'rand_symbol', 'symbol', 'sym'].includes(norm)) {
+        return sampleFrom('!@#$%^&*_-+=?', count ?? 2);
+      }
       if (['random_word', 'rand_word', 'word'].includes(norm)) {
         return PREVIEW_WORDS[Math.floor(Math.random() * PREVIEW_WORDS.length)];
       }
@@ -101,6 +171,8 @@
       }
       return whole;
     });
+    if (!sanitizeDisplayName) return expanded;
+
     let out = '';
     let usedUnderscore = false;
     for (const ch of expanded) {
@@ -116,45 +188,41 @@
     return out;
   }
 
-  function insertRenameVar(tag: string) {
+  function insertVar(tag: string) {
     paramText1 = `${paramText1}${tag}`;
     previewSeed += 1;
   }
 
-  let renamePreviews = $derived.by(() => {
+  let templatePreviews = $derived.by(() => {
     void previewSeed;
-    if (modal?.tool.id !== 'change_display_name' || !paramText1.trim()) return [];
+    if (!paramText1.trim()) return [];
+    const isDisplay = modal?.tool.id === 'change_display_name';
+    const isPassword = modal?.tool.id === 'change_password';
+    if (!isDisplay && !isPassword) return [];
     const sampleUser = appStore.accounts.find((a) => a.account_id === targetIds[0])?.username || 'PlayerOne';
-    return [1, 2, 3].map((idx) => renderDisplayPreview(paramText1, idx, sampleUser));
-  });
-
-  const TOOLS_WITHOUT_INPUT = new Set([
-    'check_live',
-    'check_robux',
-    'read_mail',
-    'signout_other_sessions',
-    'avatar_inspector',
-    'user_games_listing',
-    'copy_password',
-    'copy_credentials',
-    'copy_username',
-  ]);
-
-  let modal = $derived(appStore.activeToolModal);
-  let targetIds = $derived.by(() => {
-    const liveSet = new Set(appStore.accounts.filter(isAccountOperational).map((a) => a.account_id));
-    const picked = appStore.selectedAccountIds.filter((id) => liveSet.has(id));
-    if (picked.length > 0) return picked;
-    const firstLive = appStore.accounts.find(isAccountOperational);
-    return firstLive ? [firstLive.account_id] : [];
+    return [1, 2, 3].map((idx) => expandTemplate(paramText1, idx, sampleUser, isDisplay));
   });
 
   $effect(() => {
     const current = appStore.activeToolModal;
     if (!current) {
       lastToolId = null;
+      appStore.challengeReplayListener = null;
       return;
     }
+    appStore.challengeReplayListener = (replay: ChallengeReplayResultDto) => {
+      if (modal && replay.tool_id === modal.tool.id) {
+        const updated = mapOutcomeRow(replay.username, replay.outcome, replay.account_id);
+        const idx = rows.findIndex(
+          (r) => r.accountId === replay.account_id || r.label === replay.username,
+        );
+        if (idx >= 0) {
+          rows = rows.map((r, i) => (i === idx ? updated : r));
+        } else {
+          rows = [...rows, updated];
+        }
+      }
+    };
     if (current.tool.id !== lastToolId) {
       lastToolId = current.tool.id;
       paramText1 = defaultText1(current.tool.id);
@@ -163,6 +231,10 @@
       paramNum2 = '';
       paramBool1 = false;
       paramBool2 = false;
+      sharedOldPassword = '';
+      perAccountOldPasswords = {};
+      showPerAccountOld = false;
+      rowFilter = 'all';
       rows = [];
       totalCount = 0;
       doneCount = 0;
@@ -191,6 +263,10 @@
         break;
       case 'change_password':
         p.new_password = paramText1;
+        if (sharedOldPassword) p.current_password = sharedOldPassword;
+        if (Object.keys(perAccountOldPasswords).length > 0) {
+          p.current_passwords = perAccountOldPasswords;
+        }
         break;
       case 'change_display_name':
         p.display_name = paramText1.trim();
@@ -247,24 +323,24 @@
     return p;
   }
 
-  function mapOutcomeRow(label: string, outcome: ToolOutcome): RowView {
+  function mapOutcomeRow(label: string, outcome: ToolOutcome, accountId?: string): RowView {
     if (outcome.kind === 'success') {
       const data = outcome.data ?? {};
       const clip = typeof data.clipboard_text === 'string' ? data.clipboard_text : undefined;
       const headshot = typeof data.headshot_url === 'string' ? data.headshot_url : undefined;
       const url = typeof data.url === 'string' ? data.url : undefined;
-      return { label, status: 'success', detail: outcome.summary, copyValue: clip ?? outcome.summary, fallbackUrl: url, headshotUrl: headshot };
+      return { accountId, label, status: 'success', detail: outcome.summary, copyValue: clip ?? outcome.summary, fallbackUrl: url, headshotUrl: headshot };
     }
     if (outcome.kind === 'warning_popup') {
-      return { label, status: 'warning', detail: `${outcome.title}: ${outcome.message}` };
+      return { accountId, label, status: 'warning', detail: `${outcome.title}: ${outcome.message}` };
     }
     if (outcome.kind === 'interactive_challenge_required') {
-      return { label, status: 'challenge', detail: outcome.reason, fallbackUrl: outcome.fallback_url ?? undefined };
+      return { accountId, label, status: 'challenge', detail: outcome.reason, fallbackUrl: outcome.fallback_url ?? undefined };
     }
     if (outcome.kind === 'cancelled') {
-      return { label, status: 'cancelled', detail: 'Cancelled by user' };
+      return { accountId, label, status: 'cancelled', detail: 'Cancelled by user' };
     }
-    return { label, status: 'failed', detail: outcome.reason };
+    return { accountId, label, status: 'failed', detail: outcome.reason };
   }
 
   function isVietnamBlockedReason(text: string): boolean {
@@ -293,6 +369,7 @@
 
     running = true;
     rows = [];
+    rowFilter = 'all';
     const useBatch = tool.supports_batch && ids.length > 1;
     totalCount = useBatch ? ids.length : 1;
     doneCount = 0;
@@ -305,7 +382,14 @@
         if (ev.payload.tool_id === tool.id) {
           doneCount = ev.payload.completed;
           totalCount = ev.payload.total;
-          rows = [...rows, mapOutcomeRow(ev.payload.latest.account_label, ev.payload.latest.outcome)];
+          rows = [
+            ...rows,
+            mapOutcomeRow(
+              ev.payload.latest.account_label,
+              ev.payload.latest.outcome,
+              ev.payload.latest.account_id,
+            ),
+          ];
         }
       });
     }
@@ -320,12 +404,24 @@
         const report = res.data;
         doneCount = report.results.length;
         totalCount = report.total;
-        rows = report.results.map((r: BatchAccountResult) => mapOutcomeRow(r.account_label, r.outcome));
+        rows = report.results.map((r: BatchAccountResult) =>
+          mapOutcomeRow(r.account_label, r.outcome, r.account_id),
+        );
 
         if (report.warning_popup_summary && report.warning_popup_summary.warnings.length > 0) {
           appStore.toolWarning = report.warning_popup_summary.warnings[0];
         } else if (rows.some((r) => r.status === 'failed' && isVietnamBlockedReason(r.detail))) {
           await promptVietnamGuardAndRetry(tool);
+        }
+
+        if (rows.some((r) => r.status === 'challenge')) {
+          await appStore.refreshPendingChallenges();
+        }
+        if (SINGLE_LINE_COPY_TOOLS.has(tool.id)) {
+          const validLines = rows.filter((r) => r.status === 'success' && r.copyValue).map((r) => r.copyValue!);
+          if (validLines.length > 0 && tool.id !== 'read_mail') {
+            await copyTextToClipboard(validLines.join('\n'));
+          }
         }
         await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
         appStore.pushToast(
@@ -340,12 +436,12 @@
         doneCount = 1;
         if (!res.ok || !res.data) {
           const msg = res.error?.message ?? 'Tool execution failed.';
-          rows = [{ label, status: 'failed', detail: msg }];
+          rows = [{ accountId: aid, label, status: 'failed', detail: msg }];
           appStore.pushToast('error', msg);
           return;
         }
         const outcome = res.data;
-        rows = [mapOutcomeRow(label, outcome)];
+        rows = [mapOutcomeRow(label, outcome, aid)];
         if (outcome.kind === 'warning_popup') {
           appStore.toolWarning = {
             tool_id: outcome.tool_id,
@@ -355,9 +451,11 @@
             account_label: outcome.account_label,
             actual_login_source: outcome.actual_login_source,
           };
+        } else if (outcome.kind === 'interactive_challenge_required') {
+          await appStore.refreshPendingChallenges();
         } else if (outcome.kind === 'failed' && isVietnamBlockedReason(outcome.reason)) {
           await promptVietnamGuardAndRetry(tool);
-        } else if (outcome.kind === 'success' && typeof outcome.data?.clipboard_text === 'string') {
+        } else if (outcome.kind === 'success' && typeof outcome.data?.clipboard_text === 'string' && tool.id !== 'read_mail') {
           await copyTextToClipboard(outcome.data.clipboard_text);
         }
         await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
@@ -373,16 +471,25 @@
   }
 
   async function copyAllResults() {
-    const lines = rows
+    const isSingleLine = modal ? SINGLE_LINE_COPY_TOOLS.has(modal.tool.id) : false;
+    const sourceRows = isSingleLine ? rows.filter((r) => r.status === 'success' && r.copyValue) : rows;
+    const lines = sourceRows
       .filter((r) => r.copyValue || r.detail)
-      .map((r) => (r.copyValue && r.copyValue !== r.detail ? r.copyValue : `${r.label}: ${r.detail}`));
-    if (lines.length === 0) return;
-    const ok = await copyTextToClipboard(lines.join('\n\n'));
-    appStore.pushToast(ok ? 'success' : 'error', ok ? `Copied ${lines.length} result(s) to clipboard.` : 'Clipboard copy failed.');
+      .map((r) => (r.copyValue && (isSingleLine || r.copyValue !== r.detail) ? r.copyValue : `${r.label}: ${r.detail}`));
+    if (lines.length === 0) {
+      appStore.pushToast('warn', 'No successful values available to copy.');
+      return;
+    }
+    const ok = await copyTextToClipboard(lines.join(isSingleLine ? '\n' : '\n\n'));
+    appStore.pushToast(
+      ok ? 'success' : 'error',
+      ok ? `Copied ${lines.length} line(s) to clipboard.` : 'Clipboard copy failed.',
+    );
   }
 
   async function closeModal() {
     if (running) await samApi.toolsCancelActiveBatch();
+    appStore.challengeReplayListener = null;
     appStore.activeToolModal = null;
   }
 </script>
@@ -424,7 +531,83 @@
             <input class="input" bind:value={paramText1} placeholder="New email address" />
             <label class="chk"><input type="checkbox" bind:checked={paramBool1} /> Skip verification email</label>
           {:else if modal.tool.id === 'change_password'}
-            <input class="input" type="password" bind:value={paramText1} placeholder="New password (min 8 chars)" />
+            <div class="rename-builder">
+              <input
+                class="input"
+                type="text"
+                bind:value={paramText1}
+                placeholder="New password or template (e.g. Strata![random_char:4][random_num:3])"
+              />
+              <div class="var-guide">
+                <div class="guide-head">
+                  <strong>Password Variables (click to insert)</strong>
+                  <button type="button" class="tiny-btn" onclick={() => (previewSeed += 1)}>Shuffle Preview</button>
+                </div>
+                <div class="var-chips">
+                  {#each PASSWORD_VARS as v}
+                    <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
+                      <code class="v-tag">{v.tag}</code>
+                      <span class="v-desc">{v.label}</span>
+                    </button>
+                  {/each}
+                </div>
+                <p class="guide-note">
+                  Supports batch multi-account updates. Minimum <strong>8 characters</strong>, cannot equal username. If Roblox prompts 2FA, the verification queue opens sequentially per account.
+                </p>
+              </div>
+              {#if templatePreviews.length > 0}
+                {@const firstLen = templatePreviews[0].length}
+                <div class="preview-strip">
+                  <span class="pv-label">Live Preview:</span>
+                  <div class="pv-pills">
+                    {#each templatePreviews as sample}
+                      <span class="pv-pill mono">{sample}</span>
+                    {/each}
+                  </div>
+                  <span class="len-pill" class:bad={firstLen < 8}>{firstLen} chars</span>
+                </div>
+              {/if}
+
+              {#if accountsNeedingOldPassword.length > 0}
+                <div class="old-pw-box">
+                  <div class="guide-head">
+                    <strong>Current Password Required ({accountsNeedingOldPassword.length} non-password account(s))</strong>
+                    {#if accountsNeedingOldPassword.length > 1}
+                      <button type="button" class="tiny-btn" onclick={() => (showPerAccountOld = !showPerAccountOld)}>
+                        {showPerAccountOld ? 'Hide Per-Account' : 'Per-Account Overrides'}
+                      </button>
+                    {/if}
+                  </div>
+                  <input
+                    class="input"
+                    type="password"
+                    bind:value={sharedOldPassword}
+                    placeholder="Shared current password for cookie/session accounts"
+                  />
+                  {#if showPerAccountOld}
+                    <div class="per-acc-old">
+                      {#each accountsNeedingOldPassword as acc (acc.account_id)}
+                        <label class="old-row">
+                          <span class="old-user">@{acc.username}</span>
+                          <input
+                            class="input compact-in"
+                            type="password"
+                            value={perAccountOldPasswords[acc.account_id] ?? ''}
+                            oninput={(e) => {
+                              perAccountOldPasswords = {
+                                ...perAccountOldPasswords,
+                                [acc.account_id]: (e.currentTarget as HTMLInputElement).value,
+                              };
+                            }}
+                            placeholder="Custom old password (optional)"
+                          />
+                        </label>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
           {:else if modal.tool.id === 'change_display_name'}
             <div class="rename-builder">
               <input
@@ -439,23 +622,22 @@
                 </div>
                 <div class="var-chips">
                   {#each RENAME_VARS as v}
-                    <button type="button" class="var-chip" onclick={() => insertRenameVar(v.tag)} title={v.label}>
+                    <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
                       <code class="v-tag">{v.tag}</code>
                       <span class="v-desc">{v.label}</span>
                     </button>
                   {/each}
                 </div>
                 <p class="guide-note">
-                  Aliases <code>[random character]</code> and <code>[random number]</code> also work, with optional length <code>:N</code> (e.g. <code>[random_num:5]</code>).
                   Roblox rules: <strong>3–20 chars</strong>, letters/digits + max 1 underscore <code>_</code>, <strong>7-day cooldown</strong> per account.
                 </p>
               </div>
-              {#if renamePreviews.length > 0}
-                {@const firstLen = renamePreviews[0].length}
+              {#if templatePreviews.length > 0}
+                {@const firstLen = templatePreviews[0].length}
                 <div class="preview-strip">
                   <span class="pv-label">Live Preview:</span>
                   <div class="pv-pills">
-                    {#each renamePreviews as sample}
+                    {#each templatePreviews as sample}
                       <span class="pv-pill mono">{sample}</span>
                     {/each}
                   </div>
@@ -501,7 +683,7 @@
           {:else if modal.tool.id === 'universe_places' || modal.tool.id === 'publish_game'}
             <input class="input" bind:value={paramNum1} placeholder="Universe ID" />
           {:else if modal.tool.id === 'create_gamepass'}
-            <input class="input" bind:value={paramNum1} placeholder="Universe ID (0 = auto pick Public/Starter)" />
+            <input class="input" bind:value={paramNum1} placeholder="Universe ID or Place ID (0 = auto pick & activate Public)" />
             <input class="input" bind:value={paramText1} placeholder="Gamepass Name" />
             <input class="input" bind:value={paramNum2} placeholder="Price in Robux (e.g. 10)" />
             <input class="input" bind:value={paramText2} placeholder="Description (optional)" />
@@ -513,8 +695,8 @@
             <input class="input" bind:value={paramNum2} placeholder="Max Price cap in Robux (optional)" />
           {:else if modal.tool.id === 'get_cookies'}
             <select class="input" bind:value={paramText1}>
-              <option value="raw">Cookie Only (.ROBLOSECURITY)</option>
-              <option value="user_cookie">Username : Cookie</option>
+              <option value="raw">Cookie Only (1 cookie per line)</option>
+              <option value="user_cookie">Username : Cookie (1 per line)</option>
             </select>
           {:else if modal.tool.id === 'formatted_text_export'}
             <select class="input" bind:value={paramText1}>
@@ -534,13 +716,41 @@
         </div>
       {/if}
 
+      {#if rows.length > 1 || modal.tool.id === 'check_live' || modal.tool.id === 'read_mail'}
+        <div class="stats-bar">
+          <button type="button" class="stat-chip" class:active={rowFilter === 'all'} onclick={() => (rowFilter = 'all')}>
+            All ({rowStats.all})
+          </button>
+          <button type="button" class="stat-chip ok" class:active={rowFilter === 'success'} onclick={() => (rowFilter = 'success')}>
+            Success ({rowStats.success})
+          </button>
+          {#if rowStats.challenge > 0}
+            <button type="button" class="stat-chip warn" class:active={rowFilter === 'challenge'} onclick={() => (rowFilter = 'challenge')}>
+              2FA / Captcha ({rowStats.challenge})
+            </button>
+          {/if}
+          {#if rowStats.warning > 0}
+            <button type="button" class="stat-chip warn" class:active={rowFilter === 'warning'} onclick={() => (rowFilter = 'warning')}>
+              Warn ({rowStats.warning})
+            </button>
+          {/if}
+          {#if rowStats.failed > 0}
+            <button type="button" class="stat-chip bad" class:active={rowFilter === 'failed'} onclick={() => (rowFilter = 'failed')}>
+              Failed ({rowStats.failed})
+            </button>
+          {/if}
+        </div>
+      {/if}
+
       <div class="results-box">
         {#if running && rows.length === 0}
           <div class="empty-msg">Executing {modal.tool.name} via ProxyRouter &amp; RobloxHttpPipeline…</div>
-        {:else if rows.length === 0}
-          <div class="empty-msg">Configure parameters above and click <strong>Execute</strong> to run.</div>
+        {:else if visibleRows.length === 0}
+          <div class="empty-msg">
+            {rows.length === 0 ? 'Configure parameters above and click Execute to run.' : 'No results match the selected filter.'}
+          </div>
         {:else}
-          {#each rows as r}
+          {#each visibleRows as r}
             <div class="res-row">
               {#if r.headshotUrl}
                 <img class="headshot" src={r.headshotUrl} alt={r.label} />
@@ -550,6 +760,9 @@
                   <strong>@{r.label}</strong>
                   <span class="st-pill {r.status}">{r.status.toUpperCase()}</span>
                 </div>
+                {#if modal.tool.id === 'read_mail' && r.status === 'success' && r.copyValue}
+                  <div class="mail-line mono">{r.copyValue}</div>
+                {/if}
                 <p class="res-detail">{r.detail}</p>
                 {#if r.fallbackUrl}
                   <div class="res-link mono">{r.fallbackUrl}</div>
@@ -562,9 +775,18 @@
 
       <footer class="foot">
         <button type="button" class="btn ghost" disabled={rows.length === 0} onclick={copyAllResults}>
-          Copy All Results
+          {modal.tool.id === 'read_mail'
+            ? 'Copy All (username:mail)'
+            : SINGLE_LINE_COPY_TOOLS.has(modal.tool.id)
+              ? 'Copy All (1 per line)'
+              : 'Copy All Results'}
         </button>
         <div class="foot-right">
+          {#if appStore.challengeQueue.length > 0}
+            <button type="button" class="btn warn-btn" onclick={() => void appStore.refreshPendingChallenges()}>
+              Verify 2FA ({appStore.challengeQueue.length})
+            </button>
+          {/if}
           {#if running}
             <button type="button" class="btn danger" onclick={() => samApi.toolsCancelActiveBatch()}>
               Stop
@@ -588,12 +810,12 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; background: rgba(5, 6, 8, 0.78); backdrop-filter: blur(10px); display: grid; place-items: center; padding: 20px; z-index: 80; }
-  .dialog { width: 100%; max-width: 680px; max-height: 86vh; background: var(--sam-surface-elevated); border: 1px solid var(--sam-border-strong); border-radius: var(--sam-radius-lg); padding: 22px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65); }
+  .dialog { width: 100%; max-width: 720px; max-height: 88vh; background: var(--sam-surface-elevated); border: 1px solid var(--sam-border-strong); border-radius: var(--sam-radius-lg); padding: 22px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65); }
   .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   .head h2 { margin: 0 0 4px; font-size: 18px; }
   .head p { margin: 0; color: var(--sam-muted); font-size: 12.5px; }
-  .close-x { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--sam-border); background: transparent; color: var(--sam-muted); cursor: pointer; }
-  .target-strip { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--sam-muted); padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
+  .close-x { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--sam-border); background: transparent; color: var(--sam-muted); cursor: pointer; flex-shrink: 0; }
+  .target-strip { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--sam-muted); padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
   .mode-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 4px; }
   .mode-tag.batch { background: rgba(48, 209, 88, 0.14); color: var(--sam-green); }
   .mode-tag.single { background: rgba(255, 159, 10, 0.14); color: var(--sam-amber); }
@@ -601,9 +823,10 @@
   .prog-text { color: var(--sam-blue); font-weight: 600; }
   .params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
   .rename-builder { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
-  .var-guide { padding: 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.06); border: 1px solid rgba(127, 178, 255, 0.24); display: flex; flex-direction: column; gap: 8px; }
-  .guide-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--sam-ink); }
-  .tiny-btn { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--sam-border-strong); background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
+  .var-guide, .old-pw-box { padding: 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.06); border: 1px solid rgba(127, 178, 255, 0.24); display: flex; flex-direction: column; gap: 8px; }
+  .old-pw-box { background: rgba(255, 159, 10, 0.07); border-color: rgba(255, 159, 10, 0.3); }
+  .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--sam-ink); }
+  .tiny-btn { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--sam-border-strong); background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
   .var-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .var-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--sam-border-strong); background: rgba(8, 10, 15, 0.85); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
   .var-chip:hover { border-color: var(--sam-blue); background: rgba(127, 178, 255, 0.14); }
@@ -611,6 +834,10 @@
   .v-desc { color: var(--sam-muted); font-size: 10.5px; }
   .guide-note { margin: 0; font-size: 11.5px; color: var(--sam-muted); line-height: 1.45; }
   .guide-note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--sam-blue); font-size: 11px; }
+  .per-acc-old { display: flex; flex-direction: column; gap: 6px; max-height: 130px; overflow-y: auto; }
+  .old-row { display: flex; align-items: center; gap: 8px; }
+  .old-user { min-width: 110px; font-size: 12px; font-weight: 600; color: var(--sam-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact-in { flex: 1; height: 32px; font-size: 12px; }
   .preview-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(48, 209, 88, 0.08); border: 1px solid rgba(48, 209, 88, 0.28); font-size: 12px; }
   .pv-label { font-weight: 600; color: var(--sam-green); }
   .pv-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
@@ -621,13 +848,22 @@
   .chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sam-muted); }
   .progress-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
   .progress-fill { height: 100%; background: linear-gradient(90deg, var(--sam-blue), var(--sam-green)); transition: width 0.2s ease; }
+
+  .stats-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stat-chip { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--sam-border); background: rgba(255, 255, 255, 0.04); color: var(--sam-muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  .stat-chip.active { border-color: var(--sam-blue); background: rgba(127, 178, 255, 0.16); color: var(--sam-ink); }
+  .stat-chip.ok.active { border-color: var(--sam-green); background: rgba(48, 209, 88, 0.16); color: var(--sam-green); }
+  .stat-chip.warn.active { border-color: var(--sam-amber); background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); }
+  .stat-chip.bad.active { border-color: var(--sam-red); background: rgba(255, 69, 58, 0.16); color: var(--sam-red); }
+
   .results-box { flex: 1; min-height: 150px; max-height: 320px; overflow-y: auto; border: 1px solid var(--sam-border); border-radius: 12px; background: #080a0f; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .empty-msg { color: var(--sam-dim); font-size: 13px; text-align: center; padding: 36px 12px; }
   .res-row { display: flex; gap: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--sam-border); }
-  .headshot { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; border: 1px solid var(--sam-border); }
+  .headshot { width: 58px; height: 58px; border-radius: 10px; object-fit: cover; border: 1px solid var(--sam-border); }
   .res-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .res-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
-  .st-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .mail-line { font-size: 12.5px; font-weight: 600; color: var(--sam-blue); word-break: break-all; }
+  .st-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; flex-shrink: 0; }
   .st-pill.success { background: rgba(48, 209, 88, 0.16); color: var(--sam-green); }
   .st-pill.warning, .st-pill.challenge { background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); }
   .st-pill.failed { background: rgba(255, 69, 58, 0.16); color: var(--sam-red); }
@@ -636,18 +872,22 @@
   .res-link { font-size: 11.5px; color: var(--sam-blue); word-break: break-all; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-  .foot-right { display: flex; gap: 8px; }
-  .btn { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--sam-border); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .foot-right { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--sam-border); font-size: 13px; font-weight: 600; cursor: pointer; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
   .btn.ghost { background: rgba(255, 255, 255, 0.05); color: var(--sam-ink); }
+  .btn.warn-btn { background: rgba(255, 159, 10, 0.16); border-color: rgba(255, 159, 10, 0.45); color: var(--sam-amber); }
   .btn.danger { background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.45); color: var(--sam-red); }
 
   @media (max-width: 820px) {
-    .backdrop { padding: 10px; }
-    .dialog { max-height: 90dvh; padding: 16px; border-radius: 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .backdrop { padding: 8px; }
+    .dialog { max-height: 92dvh; padding: 14px; border-radius: 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; gap: 10px; }
     .params-grid { grid-template-columns: 1fr; }
-    .foot { flex-wrap: wrap; }
-    .foot-right { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+    .old-row { flex-direction: column; align-items: stretch; gap: 4px; }
+    .results-box { max-height: 260px; padding: 10px; }
+    .foot { flex-direction: column; align-items: stretch; gap: 8px; }
+    .foot-right { width: 100%; justify-content: stretch; }
+    .foot .btn { flex: 1; min-height: 42px; }
   }
 </style>

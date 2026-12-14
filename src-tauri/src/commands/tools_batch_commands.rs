@@ -1,12 +1,14 @@
 //! Batch account tool execution Tauri commands with real-time progress events and cancellation.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Queue per-account interactive 2FA challenges during batch execution via capture_pending_challenge_if_any.
 //! - 1.0.4 (2026-12-14): Enforce single-account tool capacity guard on backend and pass per-account 1-based `_batch_index` for dynamic display name templates.
 //! - 1.0.3 (2026-12-14): Fix swapped (auth_url, users_url) order in CheckLiveTool, wire CheckRobuxTool users_url, and add generic tools_run_batch_generic supporting all 24 tools.
 //! - 1.0.2 (2026-12-13): Align CheckLiveTool::execute arguments with sam-core.
 //! - 1.0.1 (2026-12-13): Align BatchToolRunner::run and broadcast subscribe() event streaming with sam-core.
 
+use crate::commands::challenge_commands::capture_pending_challenge_if_any;
 use crate::commands::tool_executor::{ToolEndpoints, execute_tool_for_account, extract_override_token};
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::error::SamError;
@@ -71,6 +73,7 @@ async fn dispatch_batch(
 
     let pipeline = Arc::clone(&state.pipeline);
     let audit = Arc::clone(&state.audit_logger);
+    let pending_q = Arc::clone(&state.pending_challenges);
     let params_arc = Arc::new(params);
     let seq_counter = Arc::new(AtomicUsize::new(1));
     let tid = tool_id.clone();
@@ -80,6 +83,7 @@ async fn dispatch_batch(
             let pipe = Arc::clone(&pipeline);
             let store_c = Arc::clone(&store);
             let audit_c = Arc::clone(&audit);
+            let pending_c = Arc::clone(&pending_q);
             let ep_c = Arc::clone(&ep);
             let mut per_params = (*params_arc).clone();
             let batch_idx = seq_counter.fetch_add(1, Ordering::Relaxed);
@@ -89,7 +93,7 @@ async fn dispatch_batch(
             let tid_c = tid.clone();
             let ov = vn_override.clone();
             async move {
-                execute_tool_for_account(
+                let outcome = execute_tool_for_account(
                     &tid_c,
                     &pipe,
                     &store_c,
@@ -98,6 +102,16 @@ async fn dispatch_batch(
                     &mut acc,
                     &per_params,
                     ov,
+                )
+                .await;
+                capture_pending_challenge_if_any(
+                    &tid_c,
+                    &pipe,
+                    &ep_c,
+                    &acc,
+                    &per_params,
+                    &pending_c,
+                    outcome,
                 )
                 .await
             }

@@ -1,8 +1,9 @@
-//! Unified 24-tool executor shared by single-account and batch Tauri commands.
+//! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
-//! - 1.0.4 (2026-12-14): Enforce enforce_authenticated_live_account across all 24 tools so unauthenticated, error, or cookie-less accounts are automatically blocked.
+//! - 1.0.5 (2026-12-14): Register copy_full_credentials (25th tool), unlock check_live/get_cookies for any account status, wire batch Change Password with template & old-password overrides, wire BuyGamepass users_url, and add capture_pending_challenge helper.
+//! - 1.0.4 (2026-12-14): Enforce enforce_authenticated_live_account across live-session tools.
 //! - 1.0.3 (2026-12-14): Pass per-account `_batch_index` into ChangeDisplayNameTool::execute_with_index for template variable expansion.
 //! - 1.0.2 (2026-12-14): Allow outfit_viewer_and_equip tool to resolve either username or numeric user ID via UsernameResolver.
 //! - 1.0.1 (2026-12-14): Delegate ToolEndpoints and parameter/URL parsing to tool_params.rs.
@@ -20,11 +21,12 @@ use sam_core::storage::AtomicVaultStore;
 use sam_core::tools::{
     AddOrChangeMailTool, AutoAvatarBundleTool, AvatarInspectorTool, BuyGamepassTool,
     BuyPaidGameTool, ChangeBirthdayTool, ChangeDisplayNameTool, ChangePasswordTool, CheckLiveTool,
-    CheckRobuxTool, CookieExportFormat, CopyCredentialsTool, CopyPasswordTool, CopyUsernameTool,
-    CreateGamepassTool, FormattedTextExportTool, GameAccessFilter, GetCookiesTool,
-    OutfitViewerAndEquipTool, PrivacyAndSocialTool, PublishGameTool, ReadMailTool,
-    SignOutOtherSessionsTool, TextExportFormat, ToolOutcome, TwoFactorConfigTool,
-    UniversePlacesTool, UserGamesListingTool, enforce_authenticated_live_account,
+    CheckRobuxTool, CookieExportFormat, CopyCredentialsTool, CopyFullCredentialsTool,
+    CopyPasswordTool, CopyUsernameTool, CreateGamepassTool, FormattedTextExportTool,
+    GameAccessFilter, GetCookiesTool, OutfitViewerAndEquipTool, PrivacyAndSocialTool,
+    PublishGameTool, ReadMailTool, SignOutOtherSessionsTool, TextExportFormat, ToolOutcome,
+    TwoFactorConfigTool, UniversePlacesTool, UserGamesListingTool,
+    enforce_authenticated_live_account,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -32,14 +34,14 @@ use std::sync::Arc;
 /// Canonical list of every tool ID implemented by [`execute_tool_for_account`].
 pub const SUPPORTED_TOOL_IDS: &[&str] = &[
     "check_live", "check_robux", "get_cookies", "copy_password", "copy_credentials",
-    "copy_username", "formatted_text_export", "read_mail", "add_or_change_mail",
-    "change_password", "signout_other_sessions", "change_birthday", "change_display_name",
-    "two_factor_config", "privacy_and_social", "avatar_inspector", "auto_avatar_bundle",
-    "outfit_viewer_and_equip", "universe_places", "user_games_listing", "publish_game",
-    "create_gamepass", "buy_gamepass", "buy_paid_game",
+    "copy_full_credentials", "copy_username", "formatted_text_export", "read_mail",
+    "add_or_change_mail", "change_password", "signout_other_sessions", "change_birthday",
+    "change_display_name", "two_factor_config", "privacy_and_social", "avatar_inspector",
+    "auto_avatar_bundle", "outfit_viewer_and_equip", "universe_places", "user_games_listing",
+    "publish_game", "create_gamepass", "buy_gamepass", "buy_paid_game",
 ];
 
-/// Executes any of the 24 built-in `ToolRegistry` tools for a single `AccountRecord`.
+/// Executes any of the 25 built-in `ToolRegistry` tools for a single `AccountRecord`.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_tool_for_account(
     tool_id: &str,
@@ -51,7 +53,10 @@ pub async fn execute_tool_for_account(
     params: &Value,
     vn_override: Option<ContinueAnywayOnceToken>,
 ) -> ToolOutcome {
-    if let Err(popup) = enforce_authenticated_live_account(tool_id, tool_id, rec, audit) {
+    let bypass_live_guard = matches!(tool_id, "check_live" | "get_cookies");
+    if !bypass_live_guard
+        && let Err(popup) = enforce_authenticated_live_account(tool_id, tool_id, rec, audit)
+    {
         return ToolOutcome::WarningPopup(popup);
     }
     match tool_id {
@@ -66,25 +71,11 @@ pub async fn execute_tool_for_account(
                 .execute(pipeline, Some(store.as_ref()), audit, rec)
                 .await
         }
-        "copy_password" => match CopyPasswordTool::execute(rec, audit) {
-            Ok(exp) => ToolOutcome::Success {
-                summary: exp.summary,
-                data: Some(json!({ "clipboard_text": exp.value.expose_secret() })),
-            },
-            Err(popup) => ToolOutcome::WarningPopup(popup),
-        },
-        "copy_credentials" => match CopyCredentialsTool::execute(rec, audit) {
-            Ok(exp) => ToolOutcome::Success {
-                summary: exp.summary,
-                data: Some(json!({ "clipboard_text": exp.value.expose_secret() })),
-            },
-            Err(popup) => ToolOutcome::WarningPopup(popup),
-        },
+        "copy_password" => map_clip_copy(CopyPasswordTool::execute(rec, audit)),
+        "copy_credentials" => map_clip_copy(CopyCredentialsTool::execute(rec, audit)),
+        "copy_full_credentials" => map_clip_copy(CopyFullCredentialsTool::execute(rec, audit)),
         "copy_username" => match CopyUsernameTool::execute(rec) {
-            Ok(u) => ToolOutcome::Success {
-                summary: format!("Copied username @{u}"),
-                data: Some(json!({ "clipboard_text": u })),
-            },
+            Ok(u) => ToolOutcome::Success { summary: format!("Copied username @{u}"), data: Some(json!({ "clipboard_text": u })) },
             Err(popup) => ToolOutcome::WarningPopup(popup),
         },
         "formatted_text_export" => {
@@ -130,9 +121,19 @@ pub async fn execute_tool_for_account(
                 .await
         }
         "change_password" => {
-            let new_pw = SecretString::new(str_param(params, "new_password"));
+            let new_pw_tpl = str_param(params, "new_password");
+            let idx = opt_u64_param(params, "_batch_index").unwrap_or(1) as usize;
+            let acc_key = rec.account_id.to_string();
+            let old_override = params
+                .get("current_passwords")
+                .and_then(Value::as_object)
+                .and_then(|m| m.get(&acc_key))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| params.get("current_password").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .map(SecretString::new);
             ChangePasswordTool::new(&ep.auth)
-                .execute(pipeline, Some(store.as_ref()), audit, rec, &new_pw)
+                .execute_with_options(pipeline, Some(store.as_ref()), audit, rec, &new_pw_tpl, old_override.as_ref(), idx)
                 .await
         }
         "signout_other_sessions" => {
@@ -237,29 +238,18 @@ pub async fn execute_tool_for_account(
         "create_gamepass" => {
             CreateGamepassTool::new(&ep.users, &ep.apis, &ep.economy)
                 .with_develop_url(&ep.develop)
-                .execute(
-                    pipeline, audit, rec,
-                    parse_id_param(params, &["universe_id"]),
-                    &str_param(params, "name"),
-                    &str_param(params, "description"),
-                    opt_u64_param(params, "price").unwrap_or(10),
-                )
+                .execute(pipeline, audit, rec, parse_id_param(params, &["universe_id"]), &str_param(params, "name"), &str_param(params, "description"), opt_u64_param(params, "price").unwrap_or(10))
                 .await
         }
         "buy_gamepass" => {
             let gid = parse_id_param(params, &["gamepass_id", "gamepass_url", "product_id"]);
             let max_price = opt_u64_param(params, "max_price").or_else(|| opt_u64_param(params, "expected_price")).filter(|&v| v > 0);
-            BuyGamepassTool::new(&ep.economy)
-                .with_apis_and_inventory(&ep.apis, &ep.inventory)
-                .execute(pipeline, audit, rec, gid, max_price)
-                .await
+            BuyGamepassTool::new(&ep.economy).with_apis_and_inventory(&ep.apis, &ep.inventory).with_users_url(&ep.users).execute(pipeline, audit, rec, gid, max_price).await
         }
         "buy_paid_game" => {
             let pid = parse_id_param(params, &["place_id", "game_url"]);
             let max_price = opt_u64_param(params, "max_price").or_else(|| opt_u64_param(params, "expected_price")).filter(|&v| v > 0);
-            BuyPaidGameTool::new(&ep.economy, &ep.inventory)
-                .execute(pipeline, audit, rec, pid, max_price)
-                .await
+            BuyPaidGameTool::new(&ep.economy, &ep.inventory).execute(pipeline, audit, rec, pid, max_price).await
         }
         other => ToolOutcome::Failed { reason: format!("Unknown tool identifier '{other}'") },
     }
@@ -282,14 +272,18 @@ async fn run_two_factor(
         "disable" => tool.disable_method(pipeline, audit, rec, &str_param(params, "method")).await,
         _ => match tool.fetch_configuration(pipeline, audit, rec).await {
             Ok(s) => ToolOutcome::Success {
-                summary: format!(
-                    "Primary 2FA: {} (TOTP={}, Email={}, Passkey={})",
-                    s.primary_media_type, s.authenticator_enabled, s.email_enabled, s.passkey_enabled
-                ),
+                summary: format!("Primary 2FA: {} (TOTP={}, Email={}, Passkey={})", s.primary_media_type, s.authenticator_enabled, s.email_enabled, s.passkey_enabled),
                 data: serde_json::to_value(s).ok(),
             },
             Err(e) => e,
         },
+    }
+}
+
+fn map_clip_copy(res: Result<sam_core::tools::SensitiveClipboardExport, sam_core::tools::ToolWarningPopup>) -> ToolOutcome {
+    match res {
+        Ok(exp) => ToolOutcome::Success { summary: exp.summary, data: Some(json!({ "clipboard_text": exp.value.expose_secret() })) },
+        Err(popup) => ToolOutcome::WarningPopup(popup),
     }
 }
 
@@ -301,7 +295,7 @@ mod tests {
     #[test]
     fn every_builtin_registry_tool_is_wired_in_executor() {
         let reg = ToolRegistry::with_builtin_tools();
-        assert_eq!(reg.len(), 24);
+        assert_eq!(reg.len(), 25);
         for meta in reg.list_all() {
             assert!(
                 SUPPORTED_TOOL_IDS.contains(&meta.id),
