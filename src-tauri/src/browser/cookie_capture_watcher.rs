@@ -4,8 +4,9 @@
 //! windows, validates and persists them atomically into `vault.samv`, notifies the frontend,
 //! and closes the browser window to release WebView RAM and loopback proxy resources.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.1 (2026-12-14): Gate tauri::Manager import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
 //! - 1.0.0 (2026-12-14): Initial cookie_capture_watcher supporting desktop polling auto-close and shared mobile/desktop vault persistence.
 
@@ -105,7 +106,7 @@ pub async fn persist_captured_cookie(
         "sam://browser-cookie-captured",
         json!({ "account_id": saved_id, "username": saved_username }),
     );
-    trigger_sync_signal(state, "browser_cookie_captured");
+    trigger_sync_signal(app.clone(), state, "browser_cookie_captured");
     Ok(saved_username)
 }
 

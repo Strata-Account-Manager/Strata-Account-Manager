@@ -4,8 +4,9 @@
 //! 2SV/challenge, display the exact methods enabled on that account (`@username` + `display_name`),
 //! verify user input, call `/challenge/v1/continue`, and automatically replay the original tool.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.0 (2026-12-14): Initial challenge_commands exposing list, send_code, submit_and_replay, and dismiss.
 
 use crate::commands::sync_runtime::trigger_sync_signal;
@@ -218,7 +219,7 @@ pub async fn challenge_submit_and_replay(
         )
         .await;
     let _ = app.emit("sam://vault-updated", ());
-    trigger_sync_signal(&state, "challenge_replayed");
+    trigger_sync_signal(app.clone(), &state, "challenge_replayed");
 
     Ok(SamCommandResponse::success(ChallengeReplayResultDto {
         account_id: entry.account_id,

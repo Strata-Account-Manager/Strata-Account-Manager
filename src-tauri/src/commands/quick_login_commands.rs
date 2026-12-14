@@ -1,7 +1,8 @@
 //! Typed Tauri commands for real two-way Roblox Quick Login (QR PNG, live status polling, cookie redemption, outbound approval).
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.4 (2026-12-14): Keep Quick Login session alive across transient redemption errors, deduplicate existing vault accounts by user_id/username, mark newly redeemed cookies Valid even if profile check hiccups, and emit sam://vault-updated.
 //! - 1.0.3 (2026-12-14): Enforce require_authenticated_live on outbound Quick Login approval.
 //! - 1.0.2 (2026-12-14): Align status_detail (String) and display_name (Option<String>) field types on AccountRecord.
@@ -230,7 +231,7 @@ pub async fn auth_poll_quick_login(
     if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
 
     let _ = app.emit("sam://vault-updated", ());
-    trigger_sync_signal(&state, "quick_login_redeemed");
+    trigger_sync_signal(app.clone(), &state, "quick_login_redeemed");
     state.record_audit(AuditLevel::Info, "quick_login", &format!("Quick Login redeemed and saved @{}", dto.username)).await;
     Ok(SamCommandResponse::success(QuickLoginPollDto {
         status: "Redeemed".to_owned(),

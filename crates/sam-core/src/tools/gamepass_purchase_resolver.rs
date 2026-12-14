@@ -1,7 +1,8 @@
 //! Multi-tier game pass metadata, ownership, and visibility resolver for `BuyGamepassTool`.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Preserve canonical Roblox decline code alongside friendly English explanation in validate_purchase_receipt.
 //! - 1.0.0 (2026-12-14): Split metadata lookup, user_id resolution, inventory ownership check, and decline reason translation from buy_gamepass_tool.rs.
 
 use crate::account::AccountRecord;
@@ -180,7 +181,7 @@ pub(crate) fn validate_purchase_receipt(
             _ => raw.as_str(),
         };
         return ToolOutcome::Failed {
-            reason: format!("Purchase declined by Roblox ({friendly})"),
+            reason: format!("Purchase declined by Roblox: {friendly} [{raw}]"),
         };
     }
     ToolOutcome::Success {

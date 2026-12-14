@@ -3,8 +3,9 @@
 //! Runs strictly while the encrypted vault is unlocked, honors each account's `no_cookie_refresh`
 //! flag, emits `sam://vault-updated` when sessions refresh, and stops cleanly on app exit.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.0 (2026-12-14): Initial continuous background cookie refresh scheduler wired to SamAppState.
 
 use crate::commands::sync_runtime::trigger_sync_signal;
@@ -80,7 +81,7 @@ async fn run_refresh_tick(app: &AppHandle, state: &SamAppState) -> u64 {
 
     if report.refreshed > 0 {
         let _ = app.emit("sam://vault-updated", ());
-        trigger_sync_signal(state, "cookie_refresh");
+        trigger_sync_signal(app.clone(), state, "cookie_refresh");
     }
     interval_hours
 }
