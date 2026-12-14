@@ -1,7 +1,8 @@
 <!--
   Live Redacted Audit Console streaming English runtime logs.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Make LiveConsoleView wrap log lines and scroll smoothly on compact mobile screens below 820px.
   - 1.0.1 (2026-12-14): Fix AuditEntry.category field, normalize uppercase level CSS class, and auto-refresh on mount.
   - 1.0.0 (2026-12-13): Initial LiveConsoleView displaying secret-scrubbed audit entries.
 -->
@@ -98,4 +99,11 @@
   .log-line.error .lvl { color: var(--sam-red); }
   .comp { color: var(--sam-purple); }
   .msg { color: var(--sam-ink); word-break: break-word; }
+
+  @media (max-width: 820px) {
+    .view { padding: 14px 12px 24px; }
+    .head { flex-direction: column; gap: 8px; }
+    .log-panel { overflow: visible; padding: 10px; font-size: 11px; }
+    .log-line { flex-wrap: wrap; gap: 4px 8px; }
+  }
 </style>

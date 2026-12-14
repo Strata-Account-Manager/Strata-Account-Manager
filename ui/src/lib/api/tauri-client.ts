@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.9
+ * @version 1.0.10
  * Changelog:
+ * - 1.0.10 (2026-12-14): Add Android Multi-Instance package slot & mobile deep-link IPC bindings (`mobileListAndroidSlots`, `mobileUpsertAndroidSlot`, `mobileDeleteAndroidSlot`, `mobileBuildLaunchUri`).
  * - 1.0.9 (2026-12-14): Add `iroh_node_id`, `host_iroh_id`, `p2p_ready`, and `p2p_endpoint_id` to Multi-Device Sync DTOs.
  * - 1.0.8 (2026-12-14): Add Multi-Device E2E Sync types and IPC methods (`syncGetState`, `syncUpdateSettings`, `syncCreatePairingOffer`, `syncJoinPairingOffer`, `syncSetPeerMode`, `syncRunNow`, `syncUnpairDevice`, `syncUnpairAll`).
  * - 1.0.7 (2026-12-14): Switch 6-format export/import IPC bindings to native OS Save As / Open File dialogs (`vaultExportAccountsWithDialog`, `vaultImportAccountsWithDialog`).
@@ -353,6 +354,14 @@ export interface SyncPeerOutcomeDto {
   local_modified: boolean;
   stats: SyncMergeStatsDto;
   error: string | null;
+}
+
+export interface AndroidPackageSlotDto {
+  slot_id: string;
+  label: string;
+  package_name: string;
+  notes: string;
+  builtin: boolean;
 }
 
 export function isTauriRuntime(): boolean {
@@ -715,4 +724,21 @@ export const samApi = {
   syncUnpairDevice: (sessionId: string) =>
     callCommand<boolean>('sync_unpair_device', { sessionId }),
   syncUnpairAll: () => callCommand<number>('sync_unpair_all'),
+
+  // Mobile Deep-Links & Android Multi-Instance Package Slots
+  mobileListAndroidSlots: () => callCommand<AndroidPackageSlotDto[]>('mobile_list_android_slots'),
+  mobileUpsertAndroidSlot: (label: string, packageName: string, notes?: string) =>
+    callCommand<AndroidPackageSlotDto[]>('mobile_upsert_android_slot', {
+      label,
+      packageName,
+      notes: notes ?? null,
+    }),
+  mobileDeleteAndroidSlot: (slotId: string) =>
+    callCommand<AndroidPackageSlotDto[]>('mobile_delete_android_slot', { slotId }),
+  mobileBuildLaunchUri: (placeId: number, jobId?: string, packageName?: string) =>
+    callCommand<string>('mobile_build_launch_uri', {
+      placeId,
+      jobId: jobId ?? null,
+      packageName: packageName ?? null,
+    }),
 };

@@ -1,0 +1,237 @@
+<!--
+  Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
+  Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
+  @version 1.0.0
+  Changelog:
+  - 1.0.0 (2026-12-14): Initial MobileSettingsView removing Windows/desktop-only settings and adding Android Multi-Instance package slot management.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { EN } from '../../lib/i18n/en';
+  import { samApi, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
+  import { appStore } from '../../lib/stores/app-state.svelte';
+  import { THEME_PRESETS, applyThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import AccountTransferCard from '../../views/settings/AccountTransferCard.svelte';
+  import { deviceProfile } from '../device-profile.svelte';
+
+  let activeTheme = $state<ThemePresetId>('dark-minimalist');
+  let androidSlots = $state<AndroidPackageSlotDto[]>([]);
+  let newSlotLabel = $state('');
+  let newSlotPkg = $state('');
+  let newSlotNotes = $state('');
+
+  onMount(async () => {
+    const res = await samApi.mobileListAndroidSlots();
+    if (res.ok && res.data) androidSlots = res.data;
+  });
+
+  async function addAndroidSlot() {
+    if (!newSlotLabel.trim() || !newSlotPkg.trim()) {
+      appStore.pushToast('warn', 'Enter both a slot label and Android package name.');
+      return;
+    }
+    const res = await samApi.mobileUpsertAndroidSlot(
+      newSlotLabel.trim(),
+      newSlotPkg.trim(),
+      newSlotNotes.trim() || undefined,
+    );
+    if (res.ok && res.data) {
+      androidSlots = res.data;
+      newSlotLabel = '';
+      newSlotPkg = '';
+      newSlotNotes = '';
+      appStore.pushToast('success', 'Saved Android Multi-Instance package slot.');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Invalid Android package name.');
+    }
+  }
+
+  async function removeSlot(slotId: string) {
+    const res = await samApi.mobileDeleteAndroidSlot(slotId);
+    if (res.ok && res.data) {
+      androidSlots = res.data;
+      appStore.pushToast('info', 'Removed custom Android package slot.');
+    }
+  }
+
+  async function cleanBannedAccounts() {
+    const bannedIds = appStore.accounts
+      .filter((a) => a.status === 'banned_permanent' || a.status === 'banned_temporary')
+      .map((a) => a.account_id);
+    if (bannedIds.length === 0) {
+      appStore.pushToast('info', 'No banned accounts in vault.');
+      return;
+    }
+    const res = await samApi.vaultDeleteAccounts(bannedIds);
+    if (res.ok) {
+      await appStore.refreshAccounts();
+      appStore.pushToast('success', `Removed ${res.data ?? 0} banned account(s).`);
+    }
+  }
+</script>
+
+<section class="mob-settings">
+  <AccountTransferCard />
+
+  {#if deviceProfile.osPlatform === 'android'}
+    <article class="card">
+      <h2>Android Multi-Instance Package Slots</h2>
+      <p class="sub">
+        Launch multiple Roblox accounts simultaneously using separate official/cloned Android packages
+        (Global, VNG, MIUI Dual Apps, Samsung Secure Folder, Island Work Profile) with Android Split-Screen or Freeform Windows.
+      </p>
+
+      <div class="slot-list">
+        {#each androidSlots as slot (slot.slot_id)}
+          <div class="slot-row">
+            <div class="slot-info">
+              <strong>{slot.label}</strong>
+              <code>{slot.package_name}</code>
+            </div>
+            {#if !slot.builtin}
+              <button type="button" class="mini danger" onclick={() => removeSlot(slot.slot_id)}>Remove</button>
+            {:else}
+              <span class="badge">Official</span>
+            {/if}
+          </div>
+        {/each}
+      </div>
+
+      <div class="slot-form">
+        <input class="in" type="text" bind:value={newSlotLabel} placeholder="Label (e.g. Dual App Clone 1)" />
+        <input class="in" type="text" bind:value={newSlotPkg} placeholder="Package ID (e.g. com.roblox.client.clone1)" />
+        <input class="in" type="text" bind:value={newSlotNotes} placeholder="Optional note (e.g. Secure Folder)" />
+        <button type="button" class="btn primary" onclick={addAndroidSlot}>Add Android Slot</button>
+      </div>
+    </article>
+  {/if}
+
+  <article class="card">
+    <h2>Quick Actions &amp; Sync</h2>
+    <div class="btn-col">
+      <button type="button" class="btn ghost" onclick={() => (appStore.activeTab = 'remote')}>
+        Manage Paired Devices &amp; Auto-Sync
+      </button>
+      <button type="button" class="btn ghost" onclick={cleanBannedAccounts}>
+        Clean Banned Accounts
+      </button>
+    </div>
+  </article>
+
+  <article class="card">
+    <h2>Theme Preset</h2>
+    <div class="presets">
+      {#each THEME_PRESETS as preset}
+        <button
+          type="button"
+          class="preset"
+          class:active={activeTheme === preset.id}
+          onclick={() => {
+            activeTheme = preset.id;
+            applyThemePreset(preset.id);
+          }}
+        >
+          {preset.label}
+        </button>
+      {/each}
+    </div>
+  </article>
+
+  <article class="card">
+    <h2>Device Profile</h2>
+    <p class="sub">
+      OS: <strong>{deviceProfile.osPlatform.toUpperCase()}</strong> •
+      Viewport: <strong>{Math.round(deviceProfile.width)}×{Math.round(deviceProfile.height)}</strong>
+      (<code>{deviceProfile.sizeClass}</code> / {deviceProfile.orientation})
+    </p>
+    <p class="sub">Version: <strong>SAM v{appStore.runtimeSummary?.version ?? '0.1.0'}</strong></p>
+    <p class="disc">{EN.brand.disclaimer}</p>
+  </article>
+</section>
+
+<style>
+  .mob-settings {
+    padding: 12px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card {
+    background: var(--sam-surface);
+    border: 1px solid var(--sam-border);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  h2 { margin: 0; font-size: 15px; }
+  .sub { margin: 0; font-size: 12.5px; color: var(--sam-muted); line-height: 1.45; }
+  .disc { margin: 0; font-size: 11px; color: var(--sam-dim); line-height: 1.45; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
+
+  .slot-list, .slot-form, .btn-col { display: flex; flex-direction: column; gap: 8px; }
+  .slot-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--sam-border);
+  }
+  .slot-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .slot-info strong { font-size: 13px; }
+  .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(48, 209, 88, 0.14); color: var(--sam-green); }
+
+  .in {
+    width: 100%;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 11px;
+    border: 1px solid var(--sam-border-strong);
+    background: var(--sam-bg);
+    color: var(--sam-ink);
+  }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .preset {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--sam-border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--sam-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .preset.active { background: rgba(127, 178, 255, 0.2); border-color: rgba(127, 178, 255, 0.45); color: var(--sam-ink); }
+
+  .btn {
+    width: 100%;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--sam-border-strong);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
+  .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
+
+  .mini {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 69, 58, 0.45);
+    background: transparent;
+    color: var(--sam-red);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+</style>

@@ -1,7 +1,8 @@
 <!--
   24-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-14): Add single-column mobile card grid and full-width search bar below 820px.
   - 1.0.4 (2026-12-14): Lock unauthenticated/error/cookie-less accounts in the Target Accounts picker and block all tools when no live authenticated account is selected.
   - 1.0.3 (2026-12-14): Add Batch vs Single capacity filter pills, color-coded Batch/Single badges, auto-dim Single-Only tools when >1 account is selected, and highlight Change Display Name template support.
   - 1.0.2 (2026-12-14): Add dedicated Target Account Selector bar inside Tools Studio, fix category & badge enums, and launch every tool via ToolExecutionModal popup.
@@ -276,4 +277,12 @@
   .run-btn { height: 30px; padding: 0 12px; border-radius: 8px; border: none; background: rgba(255, 255, 255, 0.08); color: var(--sam-ink); font-size: 12px; font-weight: 600; cursor: pointer; }
   .run-btn:hover:not(:disabled) { background: var(--sam-blue); color: #050608; }
   .run-btn:disabled { cursor: not-allowed; opacity: 0.65; }
+
+  @media (max-width: 820px) {
+    .view { padding: 14px 12px 24px; gap: 12px; }
+    .head { flex-direction: column; gap: 8px; }
+    .mini-search { width: 100%; }
+    .tool-grid { grid-template-columns: 1fr; }
+    .acc-chips { max-height: none; }
+  }
 </style>

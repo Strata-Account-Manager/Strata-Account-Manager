@@ -1,7 +1,8 @@
 //! 3-tier sync transport waterfall: Tier 1 Direct LAN -> Tier 2 Iroh P2P QUIC (Hole Punch + DERP) -> Tier 3 Custom E2E Relay.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Add automatic P2P QUIC (`SAM_PAIR_ALPN`) same-LAN pairing fallback when LAN HTTP port 7964 is blocked by Windows Firewall / AP Isolation / iOS.
 //! - 1.0.2 (2026-12-14): Add Tier 2 Tailscale-style `IrohP2pSyncNode` (QUIC + UDP Hole Punching + DERP fallback) and tune LAN fast-fail timeout to 800ms.
 //! - 1.0.1 (2026-12-14): Expose reusable `DeviceSyncClient` wrapper so callers outside `sam-core` do not need a direct `reqwest` dependency.
 //! - 1.0.0 (2026-12-14): Split LAN pairing HTTP client and LAN-first / E2E-Relay fallback sync from `device_sync_exchange.rs`.
@@ -32,15 +33,16 @@ impl DeviceSyncClient {
         Self { http: reqwest::Client::new() }
     }
 
-    /// Joiner HTTP handshake over LAN (`POST {offer.lan_endpoint}/sam-sync/v1/pair/accept`).
+    /// Joiner handshake over LAN HTTP with automatic P2P QUIC same-LAN fallback if port 7964 is blocked.
     pub async fn join_pairing_over_lan(
         &self,
         engine: &DeviceSyncEngine,
+        p2p_node: Option<&IrohP2pSyncNode>,
         offer: &DevicePairingOffer,
         pin_input: &str,
         local_port_override: Option<u16>,
     ) -> SamResult<PairedPeerView> {
-        join_pairing_over_lan(engine, &self.http, offer, pin_input, local_port_override).await
+        join_pairing_over_lan(engine, &self.http, p2p_node, offer, pin_input, local_port_override).await
     }
 
     /// Synchronizes with one paired peer via Direct LAN -> Iroh P2P QUIC (Hole Punch + DERP) -> Optional Custom Relay.
@@ -72,37 +74,42 @@ pub struct SyncPeerOutcome {
     pub error: Option<String>,
 }
 
-/// Joiner HTTP handshake over LAN (`POST {offer.lan_endpoint}/sam-sync/v1/pair/accept`).
+/// Joiner handshake over Direct LAN HTTP with automatic same-LAN P2P QUIC fallback (`SAM_PAIR_ALPN`).
 pub async fn join_pairing_over_lan(
     engine: &DeviceSyncEngine,
     http: &reqwest::Client,
+    p2p_node: Option<&IrohP2pSyncNode>,
     offer: &DevicePairingOffer,
     pin_input: &str,
     local_port_override: Option<u16>,
 ) -> SamResult<PairedPeerView> {
     let (joiner_secret, req) = engine.prepare_join_request(offer, pin_input, local_port_override)?;
     let url = format!("{}/sam-sync/v1/pair/accept", offer.lan_endpoint.trim_end_matches('/'));
-    let resp = http
-        .post(&url)
-        .timeout(Duration::from_secs(5))
-        .json(&req)
-        .send()
-        .await
-        .map_err(|err| {
-            SamError::network(format!(
-                "Could not reach host on LAN ({url}). Ensure both devices are on the same Wi-Fi/LAN: {err}"
-            ))
-        })?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(SamError::remote_unauthorized(format!("Host rejected LAN pairing ({status}): {body}")));
+    let lan_err = match http.post(&url).timeout(Duration::from_millis(2500)).json(&req).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let accepted: DevicePairAcceptResponse = resp
+                .json()
+                .await
+                .map_err(|err| SamError::invalid_input(format!("Invalid LAN pairing response: {err}")))?;
+            return engine.finalize_join_pairing(offer, &joiner_secret, &accepted);
+        }
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(SamError::remote_unauthorized(format!("Host rejected LAN pairing ({status}): {body}")));
+        }
+        Err(err) => err.to_string(),
+    };
+
+    // Automatic firewall-proof same-LAN fallback over Iroh P2P QUIC (still strictly enforces same subnet + PIN).
+    if let (Some(node), Some(host_iroh)) = (p2p_node, offer.host_iroh_id.as_deref()) {
+        let accepted = node.pair_with_host(host_iroh, &req).await?;
+        return engine.finalize_join_pairing(offer, &joiner_secret, &accepted);
     }
-    let accepted: DevicePairAcceptResponse = resp
-        .json()
-        .await
-        .map_err(|err| SamError::invalid_input(format!("Invalid LAN pairing response: {err}")))?;
-    engine.finalize_join_pairing(offer, &joiner_secret, &accepted)
+
+    Err(SamError::network(format!(
+        "Could not reach host on LAN ({url}). Keep SAM open on the host device on the same Wi-Fi: {lan_err}"
+    )))
 }
 
 /// Synchronizes with one paired peer using a 3-tier waterfall:

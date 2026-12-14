@@ -1,7 +1,10 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.6
+# @version 1.0.9
 # Changelog:
+# - 1.0.9 (2026-12-14): Harden iOS/Android icon background (#0b0e14), use plutil for Info.plist keys + LSApplicationQueriesSchemes (roblox), and add Android roblox scheme queries & concise SAM app_name.
+# - 1.0.8 (2026-12-14): Add NSLocalNetworkUsageDescription and NSAllowsLocalNetworking to iOS Info.plist for smooth same-LAN pairing.
+# - 1.0.7 (2026-12-14): Generate official SAM app icons for Android and iOS via `cargo tauri icon assets/branding/icons/icon-1024x1024.png` after mobile init and set concise iOS display name `SAM`.
 # - 1.0.6 (2026-12-14): Link libresolv + SystemConfiguration/Security/Network frameworks and set IPHONEOS_DEPLOYMENT_TARGET=15.0 for iOS ARM64 IPA linking.
 # - 1.0.5 (2026-12-14): Match escaped quotes inside Xcode project.pbxproj shellScript when bypassing interactive xcode-script phase and assert replacement count > 0.
 # - 1.0.4 (2026-12-14): Pre-build aarch64-apple-ios Rust staticlib and stub interactive xcode-script phase so unsigned iOS IPA builds cleanly in headless CI.
@@ -119,6 +122,26 @@ jobs:
         run: |
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           cargo tauri android init --ci
+          cargo tauri icon assets/branding/icons/icon-1024x1024.png --ios-color "#0b0e14"
+          # Ensure dark adaptive icon background, concise home-screen label, and Android 11+ roblox:// deep-link queries
+          if [ -f src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml ]; then
+            sed -i 's/#[0-9A-Fa-f]\{6,8\}/#0b0e14/g' src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+          fi
+          if [ -f src-tauri/gen/android/app/src/main/res/values/strings.xml ]; then
+            sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">SAM</string>|g' src-tauri/gen/android/app/src/main/res/values/strings.xml
+          fi
+          python3 -c '
+          import pathlib
+          m = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          if m.exists():
+              txt = m.read_text()
+              if "android:usesCleartextTraffic" not in txt:
+                  txt = txt.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
+              if "<queries>" not in txt:
+                  txt = txt.replace("</manifest>", "  <queries><intent><action android:name=\"android.intent.action.VIEW\" /><data android:scheme=\"roblox\" /></intent></queries>\n</manifest>", 1)
+              m.write_text(txt)
+          '
+          ls -la src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ || true
           cargo tauri android build --apk --target aarch64 --ci --config '{"build":{"beforeBuildCommand":""}}'
           mkdir -p release-staging
           APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
@@ -153,6 +176,16 @@ jobs:
           sed -i '' 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           sed -i '' 's/"beforeBuildCommand": "pnpm --dir ui build"/"beforeBuildCommand": ""/' src-tauri/tauri.conf.json
           cargo tauri ios init --ci
+          cargo tauri icon assets/branding/icons/icon-1024x1024.png --ios-color "#0b0e14"
+          ls -la src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/ || true
+          PLIST=$(find src-tauri/gen/apple -maxdepth 3 -name "Info.plist" | head -n 1)
+          if [ -n "${PLIST}" ]; then
+            plutil -replace CFBundleDisplayName -string "SAM" "${PLIST}"
+            plutil -replace NSLocalNetworkUsageDescription -string "SAM uses your local network to pair devices on the same Wi-Fi for encrypted vault sync." "${PLIST}"
+            plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "${PLIST}"
+            plutil -replace LSApplicationQueriesSchemes -json '["roblox"]' "${PLIST}"
+            plutil -p "${PLIST}" | head -n 45
+          fi
           IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build --release --target aarch64-apple-ios --manifest-path src-tauri/Cargo.toml --lib
           mkdir -p src-tauri/gen/apple/Externals/arm64/release src-tauri/gen/apple/assets
           cp src-tauri/target/aarch64-apple-ios/release/libsam_app_lib.a src-tauri/gen/apple/Externals/arm64/release/libsam_app_lib.a

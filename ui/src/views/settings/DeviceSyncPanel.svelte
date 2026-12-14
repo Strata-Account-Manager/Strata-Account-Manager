@@ -1,8 +1,10 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.1
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-14): Auto-extract 6-digit PIN when pasting a Pairing Offer JSON and explain automatic firewall-proof P2P QUIC pairing fallback.
+  - 1.0.2 (2026-12-14): Clamp DeviceSyncPanel grids, inputs, and peer direction selects cleanly below 820px for iOS/Android screens.
   - 1.0.1 (2026-12-14): Surface live P2P QUIC MagicSock + DERP Mesh badge and per-peer P2P cross-network readiness.
   - 1.0.0 (2026-12-14): Initial DeviceSyncPanel supporting full Remote Hub mode and compact Settings mode.
 -->
@@ -85,6 +87,17 @@
       appStore.pushToast('info', 'Copied pairing code JSON to clipboard.');
     } catch {
       appStore.pushToast('warn', 'Could not write to clipboard.');
+    }
+  }
+
+  function handleOfferPaste() {
+    try {
+      const parsed = JSON.parse(joinOfferJson.trim()) as Partial<DevicePairingOffer>;
+      if (parsed.one_time_pin && /^\d{6}$/.test(parsed.one_time_pin)) {
+        joinPin = parsed.one_time_pin;
+      }
+    } catch {
+      // Ignore incomplete JSON while user types.
     }
   }
 
@@ -244,6 +257,7 @@
           class="area mono"
           rows="3"
           bind:value={joinOfferJson}
+          oninput={handleOfferPaste}
           placeholder="Paste pairing code JSON here…"
         ></textarea>
         <div class="btn-row">
@@ -402,7 +416,7 @@
 
   .pair-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 12px;
   }
 
@@ -483,4 +497,14 @@
   }
   .mini.danger { border-color: rgba(255, 69, 58, 0.4); background: transparent; color: var(--sam-red); }
   .mini:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  @media (max-width: 820px) {
+    .sync-card { padding: 14px; gap: 12px; }
+    .inline-fields { flex-direction: column; align-items: stretch; }
+    .field, .small-field, .wide-field { flex: 1 1 auto; width: 100%; }
+    .pair-grid { grid-template-columns: 1fr; }
+    .pin-input { width: 100%; }
+    .peer-controls { width: 100%; }
+    .select { width: 100%; max-width: 100%; }
+  }
 </style>

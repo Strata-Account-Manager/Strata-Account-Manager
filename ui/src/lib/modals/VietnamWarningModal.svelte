@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-14): Stack metadata grid and buttons cleanly on mobile viewports below 820px with touch-scrollable overlay.
   - 1.0.0 (2026-12-13): Initial VietnamWarningModal with Configure Proxy, Re-check Connection, and one-time Continue Anyway actions.
 -->
 <script lang="ts">
@@ -185,5 +186,12 @@
     background: transparent;
     color: var(--sam-amber);
     border-color: rgba(255, 159, 10, 0.35);
+  }
+
+  @media (max-width: 820px) {
+    .overlay { padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .modal-card { padding: 18px; border-radius: 18px; }
+    .meta-grid { grid-template-columns: 1fr; }
+    .btn { width: 100%; }
   }
 </style>

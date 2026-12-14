@@ -1,7 +1,8 @@
 <!--
   Live Servers, VIP Links, Player Finder, Universe Sub-Places, and Outfit/Missing Assets Explorer wired to real backend commands.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-14): Add mobile-responsive stacking and input clamping below 820px to prevent horizontal overflow on iOS/Android.
   - 1.0.5 (2026-12-14): Select only authenticated live accounts in activeAccountId() for Server Region Probe and 4-Step Outfit Equip.
   - 1.0.4 (2026-12-14): Upgrade Outfit & Avatar Inspector to multi-account batch lookup separated by comma, semicolon, slash, space, or newline with scrollable per-account rows showing username, userId, creation date, avatar headshot, and outfits.
   - 1.0.3 (2026-12-14): Auto-persist all explorer inputs to portable SAMData/explorer_state.json and support Username or User ID in Outfit/Avatar Inspector and Player Finder.
@@ -484,4 +485,12 @@
   .dim-note { font-size: 11.5px; color: var(--sam-dim); }
   .err-msg { margin: 0; font-size: 12px; color: var(--sam-red); }
   .copy-btn { align-self: center; }
+
+  @media (max-width: 820px) {
+    .view { padding: 14px 12px 24px; gap: 12px; }
+    .panel { padding: 14px; }
+    .input, .input.wide { min-width: 0; width: 100%; }
+    .list-row, .inspect-row { flex-wrap: wrap; }
+    .inspect-scroll, .list { max-height: none; overflow: visible; }
+  }
 </style>

@@ -1,7 +1,8 @@
 //! Typed Tauri IPC command handlers for Multi-Device E2E Sync.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Pass active `IrohP2pSyncNode` to `join_pairing_over_lan` for automatic firewall-proof same-LAN P2P pairing fallback.
 //! - 1.0.3 (2026-12-14): Expose live P2P QUIC/DERP status, pass `IrohP2pSyncNode` to `sync_run_now`, and immediately sever active P2P connections on unpair.
 //! - 1.0.2 (2026-12-14): Use `sam_core::remote::DeviceSyncClient` instead of direct `reqwest` crate reference.
 //! - 1.0.1 (2026-12-14): Split background auto-sync loop and vault bridge into `sync_runtime.rs`.
@@ -134,9 +135,10 @@ pub async fn sync_join_pairing_offer(
             ))));
         }
     };
+    let p2p = state.sync_handles.p2p_node.read().await.clone();
     let client = DeviceSyncClient::new();
     match client
-        .join_pairing_over_lan(&state.device_sync, &offer, &pin, local_port)
+        .join_pairing_over_lan(&state.device_sync, p2p.as_deref(), &offer, &pin, local_port)
         .await
     {
         Ok(peer) => {

@@ -1,7 +1,8 @@
 <!--
   Redesigned sleek Dark Minimalist encrypted Vault unlock screen with Master Password (Argon2id) and Windows DPAPI modes.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Show OS-accurate keystore label (iOS Keychain / Android Keystore / macOS Keychain / Linux Secret Service / Windows DPAPI) and make lock screen touch-scrollable on compact mobile viewports.
   - 1.0.1 (2026-12-13): Full visual redesign with Strata emblem, explicit Argon2id vs Windows DPAPI mode switch, and refined glass aesthetics.
   - 1.0.0 (2026-12-13): Initial VaultUnlockView supporting master password or OS key unlock.
 -->
@@ -15,6 +16,30 @@
   let showPassword = $state(false);
   let busy = $state(false);
   let errorMsg = $state('');
+
+  const osPlatform = $derived((appStore.runtimeSummary?.os_platform ?? 'windows').toLowerCase());
+  const keyringLabel = $derived(
+    osPlatform === 'ios'
+      ? 'iOS Keychain'
+      : osPlatform === 'android'
+        ? 'Android Keystore'
+        : osPlatform === 'macos'
+          ? 'macOS Keychain'
+          : osPlatform === 'linux'
+            ? 'Linux Keyring'
+            : 'Windows DPAPI Keyring',
+  );
+  const keyringDescription = $derived(
+    osPlatform === 'ios'
+      ? 'Generates a random 256-bit key protected by this device’s iOS Keychain. Only this device can decrypt'
+      : osPlatform === 'android'
+        ? 'Generates a random 256-bit key protected by Android Keystore. Only this device can decrypt'
+        : osPlatform === 'macos'
+          ? 'Generates a random 256-bit key sealed in your macOS Keychain. Only your user profile can decrypt'
+          : osPlatform === 'linux'
+            ? 'Generates a random 256-bit key sealed in your Linux Secret Service keyring. Only your profile can decrypt'
+            : 'Generates a random 256-bit key sealed with Windows DPAPI (CurrentUser). Only your Windows account on this PC can decrypt',
+  );
 
   async function handleUnlock(e: SubmitEvent) {
     e.preventDefault();
@@ -59,7 +84,7 @@
           errorMsg = '';
         }}
       >
-        Windows DPAPI Keyring
+        {keyringLabel}
       </button>
       <button
         type="button"
@@ -75,8 +100,8 @@
 
     {#if mode === 'dpapi'}
       <div class="security-note">
-        <strong>Hardware / User-Bound Sealing</strong>
-        <span>Generates a random 256-bit key sealed with Windows DPAPI (<code>CurrentUser</code>). Only your Windows account on this PC can decrypt <code>vault.samv</code>.</span>
+        <strong>Hardware / Device-Bound Sealing</strong>
+        <span>{keyringDescription} <code>vault.samv</code>.</span>
       </div>
     {:else}
       <div class="pw-group">
@@ -125,10 +150,12 @@
 
 <style>
   .lock-stage {
-    height: 100%;
+    min-height: 100%;
     display: grid;
     place-items: center;
     padding: 28px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     background: radial-gradient(50% 45% at 50% 20%, rgba(127, 178, 255, 0.08), transparent 70%);
   }
 
@@ -292,5 +319,35 @@
     font-size: 11px;
     color: var(--sam-dim);
     line-height: 1.45;
+  }
+
+  @media (max-width: 820px) {
+    .lock-stage {
+      padding: 14px 12px 24px;
+      align-content: start;
+    }
+
+    .lock-card {
+      padding: 20px 16px 18px;
+      border-radius: 20px;
+      gap: 14px;
+    }
+
+    .title-block h1 {
+      font-size: 19px;
+    }
+
+    .mode-switch button {
+      height: auto;
+      min-height: 38px;
+      padding: 6px 8px;
+      font-size: 12px;
+      line-height: 1.25;
+    }
+
+    .trust-row {
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
   }
 </style>

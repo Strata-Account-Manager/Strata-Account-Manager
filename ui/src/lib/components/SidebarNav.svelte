@@ -1,7 +1,8 @@
 <!--
   Minimalist vertical workspace navigation rail.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-14): Add concise mobile tab labels, touch momentum horizontal scrolling, hidden scrollbar, and safe-area bottom padding on iOS/Android.
   - 1.0.2 (2026-12-14): Transform SidebarNav into a touch-friendly horizontal bottom navigation dock on viewports <= 820px for Android & iOS.
   - 1.0.1 (2026-12-13): Add dedicated Sign In & Import workspace tab to SidebarNav.
   - 1.0.0 (2026-12-13): Initial SidebarNav for all 7 SAM workspaces.
@@ -10,15 +11,15 @@
   import { EN } from '../i18n/en';
   import { appStore, type WorkspaceTab } from '../stores/app-state.svelte';
 
-  const navItems: Array<{ id: WorkspaceTab; label: string; tag: string }> = [
-    { id: 'accounts', label: EN.nav.accounts, tag: 'ACC' },
-    { id: 'signin', label: EN.nav.signin, tag: 'NEW' },
-    { id: 'servers', label: EN.nav.servers, tag: 'SRV' },
-    { id: 'tools', label: EN.nav.tools, tag: '24' },
-    { id: 'proxies', label: EN.nav.proxies, tag: 'PRX' },
-    { id: 'remote', label: EN.nav.remote, tag: 'API' },
-    { id: 'settings', label: EN.nav.settings, tag: 'CFG' },
-    { id: 'console', label: EN.nav.console, tag: 'LOG' },
+  const navItems: Array<{ id: WorkspaceTab; label: string; mobileLabel: string; tag: string }> = [
+    { id: 'accounts', label: EN.nav.accounts, mobileLabel: 'Accounts', tag: 'ACC' },
+    { id: 'signin', label: EN.nav.signin, mobileLabel: 'Sign In', tag: 'NEW' },
+    { id: 'servers', label: EN.nav.servers, mobileLabel: 'Servers', tag: 'SRV' },
+    { id: 'tools', label: EN.nav.tools, mobileLabel: 'Tools', tag: '24' },
+    { id: 'proxies', label: EN.nav.proxies, mobileLabel: 'Proxies', tag: 'PRX' },
+    { id: 'remote', label: EN.nav.remote, mobileLabel: 'Sync', tag: 'P2P' },
+    { id: 'settings', label: EN.nav.settings, mobileLabel: 'Settings', tag: 'CFG' },
+    { id: 'console', label: EN.nav.console, mobileLabel: 'Logs', tag: 'LOG' },
   ];
 </script>
 
@@ -35,7 +36,8 @@
           if (item.id === 'settings') void appStore.refreshConfig();
         }}
       >
-        <span class="nav-label">{item.label}</span>
+        <span class="nav-label desktop-label">{item.label}</span>
+        <span class="nav-label mobile-label">{item.mobileLabel}</span>
         <span class="nav-tag">
           {#if item.id === 'accounts'}
             {appStore.accounts.length}
@@ -137,14 +139,35 @@
     color: var(--sam-dim);
   }
 
+  .mobile-label {
+    display: none;
+  }
+
   @media (max-width: 820px) {
     .sidebar {
       width: 100%;
+      flex-shrink: 0;
       border-right: none;
       border-top: 1px solid var(--sam-border);
-      padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+      padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
       flex-direction: row;
       overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x;
+      scrollbar-width: none;
+    }
+
+    .sidebar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .desktop-label {
+      display: none;
+    }
+
+    .mobile-label {
+      display: inline;
     }
 
     .nav-list {
@@ -156,10 +179,11 @@
     .nav-item {
       width: auto;
       height: 36px;
-      padding: 0 12px;
+      padding: 0 11px;
       gap: 6px;
       white-space: nowrap;
-      font-size: 12px;
+      font-size: 12.5px;
+      flex-shrink: 0;
     }
 
     .sidebar-footer {

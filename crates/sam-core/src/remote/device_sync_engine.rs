@@ -1,15 +1,15 @@
 //! Multi-device LAN pairing manager and persistent peer registry (`SAMData/device_sync.json`).
 //!
-//! @version 1.0.7
+//! @version 1.0.9
 //! Changelog:
-//! - 1.0.7 (2026-12-14): Trim blank lines so file sits cleanly at ~286 lines.
-//! - 1.0.6 (2026-12-14): Tighten helper layout.
+//! - 1.0.9 (2026-12-14): Compact `accept_p2p_lan_pairing` and `persist_config` to stay cleanly under 290 lines.
+//! - 1.0.8 (2026-12-14): Add `accept_p2p_lan_pairing` enforcing same-LAN subnet + TLS EndpointId match.
 
 use crate::error::{SamError, SamResult};
 use crate::remote::companion_protocol::derive_companion_session_key;
 use crate::remote::device_sync_lan::{
     DevicePairAcceptRequest, DevicePairAcceptResponse, DevicePairingOffer, detect_lan_ip,
-    is_lan_endpoint, is_lan_ip,
+    extract_lan_ip, is_lan_endpoint, is_lan_ip, is_same_lan_subnet,
 };
 use crate::remote::device_sync_models::{
     DeviceKind, DeviceSyncConfig, PairedPeerRecord, PairedPeerView, SyncMode,
@@ -165,6 +165,20 @@ impl DeviceSyncEngine {
         })
     }
 
+    /// Host side (P2P QUIC pairing fallback): enforces same-LAN subnet proximity + TLS `EndpointId` match.
+    pub fn accept_p2p_lan_pairing(&self, authenticated_remote_iroh_id: &str, req: &DevicePairAcceptRequest) -> SamResult<DevicePairAcceptResponse> {
+        let joiner_ip = extract_lan_ip(&req.joiner_lan_endpoint)
+            .ok_or_else(|| SamError::remote_unauthorized("Initial pairing rejected: joining device reported non-LAN address"))?;
+        let host_ip: IpAddr = detect_lan_ip().parse().unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        if !is_same_lan_subnet(host_ip, joiner_ip) {
+            return Err(SamError::remote_unauthorized("Initial pairing requires both devices to be on the same Wi-Fi/LAN subnet"));
+        }
+        if req.joiner_iroh_id.as_deref() != Some(authenticated_remote_iroh_id) {
+            return Err(SamError::remote_unauthorized("P2P TLS EndpointId mismatch during pairing"));
+        }
+        self.accept_lan_pairing(joiner_ip, req)
+    }
+
     /// Joiner side: builds a LAN-verified pairing handshake request and ephemeral secret.
     pub fn prepare_join_request(
         &self, offer: &DevicePairingOffer, pin_input: &str, local_port_override: Option<u16>,
@@ -251,10 +265,7 @@ impl DeviceSyncEngine {
         let encoded = serde_json::to_string_pretty(cfg)
             .map_err(|err| SamError::storage_io(format!("Failed serializing device_sync.json: {err}")))?;
         let tmp = self.config_path.with_extension("json.tmp");
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(encoded.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
+        { let mut f = std::fs::File::create(&tmp)?; f.write_all(encoded.as_bytes())?; f.sync_all()?; }
         if self.config_path.exists() { std::fs::remove_file(&self.config_path)?; }
         std::fs::rename(&tmp, &self.config_path)?;
         Ok(())

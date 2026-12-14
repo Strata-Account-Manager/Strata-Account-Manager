@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-14): Collapse multi-column auth grids to single column below 820px for clean mobile usability without horizontal overflow.
   - 1.0.3 (2026-12-14): Filter Outbound Quick Login and Browser account selectors strictly to authenticated live accounts with valid cookies.
   - 1.0.2 (2026-12-14): Prevent overlapping Quick Login poll/redemption races and surface redemption errors directly in UI and toast instead of silently swallowing failures.
   - 1.0.1 (2026-12-14): Wire official Roblox Quick Login QR PNG, live 2.5s auto-polling + AuthToken cookie redemption, Cancel cleanup, and VietnamLoginGuard modal support on Quick Login.
@@ -720,4 +721,15 @@
   }
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
+
+  @media (max-width: 820px) {
+    .signin-shell { padding: 14px 12px 24px; gap: 14px; }
+    .hero-bar { flex-direction: column; gap: 8px; }
+    .hero-bar h1 { font-size: 19px; }
+    .workspace-card { padding: 14px; border-radius: 16px; }
+    .panel-grid, .split-cards, .two-col { grid-template-columns: 1fr; gap: 14px; }
+    .method-tabs button { padding: 0 12px; font-size: 12px; height: 34px; }
+    .btn { width: 100%; align-self: stretch; text-align: center; }
+    .big-code { font-size: 22px; }
+  }
 </style>

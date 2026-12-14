@@ -1,8 +1,9 @@
 <!--
   English warning popup modal shown when a password-dependent tool (such as Copy Password or Change Password)
   is invoked on an account signed in via Cookie, Quick Login, or Browser Interactive session.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Stack detail grid cleanly on narrow mobile viewports below 820px.
   - 1.0.1 (2026-12-13): Bind tool_id and actual_login_source directly from backend ToolWarningPopup.
   - 1.0.0 (2026-12-13): Initial ToolWarningModal enforcing clear user feedback for credential-dependent tools.
 -->
@@ -123,5 +124,12 @@
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
+  }
+
+  @media (max-width: 820px) {
+    .overlay { padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .modal-card { padding: 18px; border-radius: 18px; }
+    .details { grid-template-columns: 1fr; }
+    .ack-btn { width: 100%; }
   }
 </style>

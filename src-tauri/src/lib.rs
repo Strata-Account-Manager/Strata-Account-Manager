@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.12
+//! @version 1.0.13
 //! Changelog:
+//! - 1.0.13 (2026-12-14): Register Android Multi-Instance package slot & mobile deep-link launch commands (`mobile_list_android_slots`, `mobile_upsert_android_slot`, `mobile_delete_android_slot`, `mobile_build_launch_uri`).
 //! - 1.0.12 (2026-12-14): Invoke `sync_runtime::spawn_device_sync_runtime` after splitting background sync runtime from `sync_commands`.
 //! - 1.0.11 (2026-12-14): Register Multi-Device E2E Sync commands and start LAN sync listener + background auto-sync loop on setup.
 //! - 1.0.10 (2026-12-14): Register native OS Save As / Open File transfer commands (`vault_export_accounts_with_dialog`, `vault_import_accounts_with_dialog`).
@@ -24,9 +25,9 @@ pub mod state;
 
 use crate::commands::{
     auth_commands, auth_login_commands, desktop_integration_commands, launcher_commands,
-    outfit_commands, proxy_commands, quick_login_commands, servers_commands, sync_commands,
-    sync_runtime, system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
-    transfer_commands, vault_commands,
+    mobile_launch_commands, outfit_commands, proxy_commands, quick_login_commands,
+    servers_commands, sync_commands, sync_runtime, system_commands, tools_batch_commands,
+    tools_commands, tools_dispatch_commands, transfer_commands, vault_commands,
 };
 use crate::state::SamAppState;
 use std::path::PathBuf;
@@ -156,6 +157,11 @@ pub fn run() {
             sync_commands::sync_run_now,
             sync_commands::sync_unpair_device,
             sync_commands::sync_unpair_all,
+            // Mobile Deep-Link & Android Multi-Instance Package Slots
+            mobile_launch_commands::mobile_list_android_slots,
+            mobile_launch_commands::mobile_upsert_android_slot,
+            mobile_launch_commands::mobile_delete_android_slot,
+            mobile_launch_commands::mobile_build_launch_uri,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

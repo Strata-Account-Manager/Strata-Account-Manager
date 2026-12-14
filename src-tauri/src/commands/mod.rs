@@ -1,7 +1,8 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-14): Wire mobile_launch_commands for Android Multi-Instance package slots and mobile deep-links.
 //! - 1.0.8 (2026-12-14): Wire sync_runtime alongside sync_commands.
 //! - 1.0.7 (2026-12-14): Wire sync_commands for Multi-Device E2E Sync.
 //! - 1.0.6 (2026-12-14): Wire transfer_commands for 6-format portable account export/import.
@@ -15,6 +16,7 @@ pub mod auth_commands;
 pub mod auth_login_commands;
 pub mod desktop_integration_commands;
 pub mod launcher_commands;
+pub mod mobile_launch_commands;
 pub mod outfit_commands;
 pub mod proxy_commands;
 pub mod quick_login_commands;

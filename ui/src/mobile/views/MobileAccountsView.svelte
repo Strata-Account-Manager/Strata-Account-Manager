@@ -1,0 +1,407 @@
+<!--
+  Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
+  inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
+  @version 1.0.1
+  Changelog:
+  - 1.0.1 (2026-12-14): Use `cookie_aging_stage` from `AccountViewDto` for account status dot coloring.
+  - 1.0.0 (2026-12-14): Initial MobileAccountsView optimized for iPhone, Android phones, and Tablets.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { samApi, type AccountViewDto, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
+  import { appStore } from '../../lib/stores/app-state.svelte';
+  import { isAccountOperational } from '../../lib/utils/clipboard';
+  import { deviceProfile } from '../device-profile.svelte';
+
+  let placeIdInput = $state('');
+  let jobIdInput = $state('');
+  let androidSlots = $state<AndroidPackageSlotDto[]>([]);
+  let selectedPackage = $state('com.roblox.client');
+  let editing = $state<AccountViewDto | null>(null);
+  let editAlias = $state('');
+  let editGroup = $state('');
+  let editDesc = $state('');
+
+  const operationalSelectedIds = $derived(
+    appStore.selectedAccountIds.filter((id) => {
+      const a = appStore.accounts.find((x) => x.account_id === id);
+      return a ? isAccountOperational(a) : false;
+    }),
+  );
+
+  onMount(async () => {
+    if (deviceProfile.osPlatform === 'android') {
+      const res = await samApi.mobileListAndroidSlots();
+      if (res.ok && res.data && res.data.length > 0) {
+        androidSlots = res.data;
+        selectedPackage = res.data[0].package_name;
+      }
+    }
+  });
+
+  function startEdit(acc: AccountViewDto) {
+    editing = acc;
+    editAlias = acc.alias;
+    editGroup = acc.group;
+    editDesc = acc.description;
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    const res = await samApi.vaultUpdateAccountMeta({
+      account_id: editing.account_id,
+      alias: editAlias,
+      group: editGroup,
+      description: editDesc,
+    });
+    if (res.ok) {
+      editing = null;
+      await appStore.refreshAccounts();
+      appStore.pushToast('success', 'Account updated.');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed updating account.');
+    }
+  }
+
+  async function deleteSelected() {
+    if (appStore.selectedAccountIds.length === 0) return;
+    const res = await samApi.vaultDeleteAccounts(appStore.selectedAccountIds);
+    if (res.ok) {
+      appStore.selectedAccountIds = [];
+      await appStore.refreshAccounts();
+      appStore.pushToast('info', `Deleted ${res.data ?? 0} account(s).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Delete failed.');
+    }
+  }
+
+  function runTool(toolId: string) {
+    if (operationalSelectedIds.length === 0) {
+      appStore.pushToast('warn', 'Select at least one live authenticated account first.');
+      return;
+    }
+    const tool = appStore.toolsCatalog.find((t) => t.id === toolId);
+    if (tool) appStore.openToolModal(tool, true);
+  }
+
+  async function launchMobileGame() {
+    if (operationalSelectedIds.length === 0) {
+      appStore.pushToast('warn', 'Select a live authenticated account before launching.');
+      return;
+    }
+    const pid = Number(placeIdInput.trim());
+    if (!Number.isFinite(pid) || pid <= 0) {
+      appStore.pushToast('warn', 'Enter a valid numeric Place ID.');
+      return;
+    }
+    const pkg = deviceProfile.osPlatform === 'android' ? selectedPackage : undefined;
+    const res = await samApi.mobileBuildLaunchUri(pid, jobIdInput.trim() || undefined, pkg);
+    if (res.ok && res.data) {
+      window.location.href = res.data;
+      appStore.pushToast('info', pkg ? `Launching via ${pkg}…` : 'Opening Roblox deep-link…');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed building mobile launch URI.');
+    }
+  }
+
+  function dotColor(acc: AccountViewDto): 'dot-green' | 'dot-amber' | 'dot-red' {
+    if (!isAccountOperational(acc)) return 'dot-red';
+    const stage = typeof acc.cookie_aging_stage === 'string'
+      ? acc.cookie_aging_stage
+      : JSON.stringify(acc.cookie_aging_stage);
+    return stage.toLowerCase().includes('warn') || stage.toLowerCase().includes('aging')
+      ? 'dot-amber'
+      : 'dot-green';
+  }
+</script>
+
+<section class="mob-accounts" class:two-col={deviceProfile.cardColumns === 2}>
+  <div class="search-wrap">
+    <input
+      class="search"
+      type="search"
+      bind:value={appStore.searchQuery}
+      placeholder="Search username, alias, or note…"
+    />
+  </div>
+
+  <div class="group-strip">
+    <button
+      type="button"
+      class="chip"
+      class:active={appStore.selectedGroup === '__ALL__'}
+      onclick={() => (appStore.selectedGroup = '__ALL__')}
+    >
+      All ({appStore.accounts.length})
+    </button>
+    {#each appStore.groupList as grp}
+      <button
+        type="button"
+        class="chip"
+        class:active={appStore.selectedGroup === grp.raw}
+        onclick={() => (appStore.selectedGroup = grp.raw)}
+      >
+        {grp.display} ({grp.count})
+      </button>
+    {/each}
+  </div>
+
+  <div class="action-grid">
+    <button type="button" class="act primary" onclick={() => (appStore.activeTab = 'signin')}>+ Sign In</button>
+    <button type="button" class="act" onclick={() => appStore.selectAllFiltered()}>
+      {appStore.selectedAccountIds.length === appStore.filteredAccounts.length && appStore.filteredAccounts.length > 0
+        ? 'Clear'
+        : 'Select All'}
+    </button>
+    <button type="button" class="act" disabled={operationalSelectedIds.length === 0} onclick={() => runTool('check_live')}>
+      Check Live
+    </button>
+    <button type="button" class="act" disabled={operationalSelectedIds.length === 0} onclick={() => runTool('check_robux')}>
+      Check R$
+    </button>
+    {#if appStore.selectedAccountIds.length > 0}
+      <button type="button" class="act danger span-2" onclick={deleteSelected}>
+        Delete Selected ({appStore.selectedAccountIds.length})
+      </button>
+    {/if}
+  </div>
+
+  {#if editing}
+    <div class="edit-card">
+      <div class="edit-head">
+        <strong>Edit @{editing.username}</strong>
+        <button type="button" class="mini" onclick={() => (editing = null)}>Close</button>
+      </div>
+      <input class="field-in" type="text" bind:value={editAlias} placeholder="Alias (optional)" />
+      <input class="field-in" type="text" bind:value={editGroup} placeholder="Group" />
+      <input class="field-in" type="text" bind:value={editDesc} placeholder="Note" />
+      <button type="button" class="act primary" onclick={saveEdit}>Save Changes</button>
+    </div>
+  {/if}
+
+  {#if appStore.filteredAccounts.length === 0}
+    <div class="empty">
+      <h3>No Accounts Yet</h3>
+      <p>Tap <strong>Sign In</strong> to log in or pair with your PC via <strong>Sync</strong>.</p>
+      <div class="empty-btns">
+        <button type="button" class="act primary" onclick={() => (appStore.activeTab = 'signin')}>Sign In</button>
+        <button type="button" class="act" onclick={() => (appStore.activeTab = 'remote')}>Sync From PC</button>
+      </div>
+    </div>
+  {:else}
+    <div class="cards">
+      {#each appStore.filteredAccounts as acc (acc.account_id)}
+        {@const live = isAccountOperational(acc)}
+        <article
+          class="acc-card"
+          class:selected={appStore.selectedAccountIds.includes(acc.account_id)}
+          class:locked={!live}
+        >
+          <div class="acc-top">
+            <label class="acc-pick">
+              <input
+                type="checkbox"
+                checked={appStore.selectedAccountIds.includes(acc.account_id)}
+                onchange={() => appStore.toggleAccountSelection(acc.account_id)}
+              />
+              <span class="dot {dotColor(acc)}"></span>
+              <span class="uname">@{acc.username}</span>
+            </label>
+            <span class="st" class:ok={live}>{acc.status}</span>
+          </div>
+
+          <div class="tags">
+            <span>{acc.display_group}</span>
+            <span>{acc.login_source}</span>
+            <span>R$ {acc.robux_balance ?? '—'}</span>
+            {#if !live}
+              <span class="lock-tag">Locked (No Live Cookie)</span>
+            {/if}
+          </div>
+
+          {#if acc.description}
+            <p class="note">{acc.description}</p>
+          {/if}
+
+          <div class="card-btns">
+            <button type="button" class="mini" disabled={!live} onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}>
+              Copy Pass
+            </button>
+            <button type="button" class="mini" disabled={!live} onclick={() => appStore.copyCredentialsWithGuard(acc.account_id)}>
+              User:Pass
+            </button>
+            <button type="button" class="mini" onclick={() => startEdit(acc)}>Edit</button>
+          </div>
+        </article>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="launch-card">
+    <div class="launch-head">
+      <strong>Mobile Quick Join</strong>
+      <span class="hint">
+        {deviceProfile.osPlatform === 'android' ? 'Android Multi-Package Intent' : 'iOS Deep-Link'}
+      </span>
+    </div>
+    <input class="field-in" type="text" inputmode="numeric" bind:value={placeIdInput} placeholder="Place ID (e.g. 2753915549)" />
+    <input class="field-in" type="text" bind:value={jobIdInput} placeholder="Optional Job ID" />
+    {#if deviceProfile.osPlatform === 'android' && androidSlots.length > 0}
+      <select class="field-in" bind:value={selectedPackage} aria-label="Android Roblox package slot">
+        {#each androidSlots as slot (slot.slot_id)}
+          <option value={slot.package_name}>{slot.label} ({slot.package_name})</option>
+        {/each}
+      </select>
+    {/if}
+    <button
+      type="button"
+      class="act primary full"
+      disabled={operationalSelectedIds.length === 0}
+      onclick={launchMobileGame}
+    >
+      Launch Roblox
+    </button>
+  </div>
+</section>
+
+<style>
+  .mob-accounts {
+    padding: 12px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .search {
+    width: 100%;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--sam-border-strong);
+    background: var(--sam-surface);
+    color: var(--sam-ink);
+    outline: none;
+  }
+
+  .group-strip {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .group-strip::-webkit-scrollbar { display: none; }
+
+  .chip {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--sam-border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--sam-muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .chip.active { background: rgba(127, 178, 255, 0.18); border-color: rgba(127, 178, 255, 0.45); color: var(--sam-ink); }
+
+  .action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .span-2 { grid-column: 1 / -1; }
+
+  .act {
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid var(--sam-border-strong);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--sam-ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .act.primary { background: var(--sam-blue); color: #050608; border: none; }
+  .act.danger { background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.42); color: var(--sam-red); }
+  .act.full { width: 100%; height: 44px; }
+  .act:disabled { opacity: 0.42; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .mob-accounts.two-col .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .acc-card, .edit-card, .launch-card, .empty {
+    background: var(--sam-surface);
+    border: 1px solid var(--sam-border);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .acc-card.selected { border-color: var(--sam-blue); background: rgba(127, 178, 255, 0.07); }
+  .acc-card.locked { border-color: rgba(255, 69, 58, 0.35); }
+
+  .acc-top, .edit-head, .launch-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .acc-pick { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; font-size: 14px; }
+  .uname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot-green { background: var(--sam-green); }
+  .dot-amber { background: var(--sam-amber); }
+  .dot-red { background: var(--sam-red); }
+
+  .st { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 69, 58, 0.16); color: var(--sam-red); flex-shrink: 0; }
+  .st.ok { background: rgba(48, 209, 88, 0.16); color: var(--sam-green); }
+
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.05); color: var(--sam-muted); }
+  .tags .lock-tag { background: rgba(255, 69, 58, 0.15); color: var(--sam-red); font-weight: 600; }
+
+  .note { margin: 0; font-size: 12px; color: var(--sam-dim); word-break: break-word; }
+  .card-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mini {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--sam-border-strong);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--sam-ink);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini:disabled { opacity: 0.4; }
+
+  .field-in {
+    width: 100%;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 11px;
+    border: 1px solid var(--sam-border-strong);
+    background: var(--sam-bg);
+    color: var(--sam-ink);
+  }
+
+  .hint { font-size: 11px; color: var(--sam-blue); font-weight: 600; }
+  .empty { text-align: center; align-items: center; padding: 26px 16px; }
+  .empty h3 { margin: 0; font-size: 16px; }
+  .empty p { margin: 0; font-size: 13px; color: var(--sam-muted); }
+  .empty-btns { display: flex; gap: 8px; width: 100%; }
+  .empty-btns .act { flex: 1; }
+</style>

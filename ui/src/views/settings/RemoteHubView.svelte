@@ -1,7 +1,8 @@
 <!--
   Multi-Device E2E Sync, Mobile Companion QR Pairing, and hardened Local Loopback HTTP API hub.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Clamp grid minimum width and stack inputs/permissions cleanly below 820px for mobile viewports.
   - 1.0.1 (2026-12-14): Mount full DeviceSyncPanel for multi-device LAN pairing, Two-Way / directional One-Way sync, cross-network E2E relay, and unpair controls.
   - 1.0.0 (2026-12-13): Initial RemoteHubView for X25519 QR pairing and 127.0.0.1 Bearer API controls.
 -->
@@ -133,7 +134,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
     gap: 16px;
   }
 
@@ -217,5 +218,14 @@
     background: transparent;
     color: var(--sam-red);
     cursor: pointer;
+  }
+
+  @media (max-width: 820px) {
+    .view { padding: 14px 12px 24px; gap: 12px; }
+    .grid { grid-template-columns: 1fr; }
+    .card { padding: 14px; }
+    .form-row { flex-direction: column; }
+    .input { width: 100%; }
+    .perms { grid-template-columns: 1fr; }
   }
 </style>

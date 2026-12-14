@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-14): Clamp Settings grid cards and padding below 820px so SettingsView scrolls cleanly with zero horizontal clipping on iOS/Android.
   - 1.0.4 (2026-12-14): Mount compact DeviceSyncPanel in SettingsView for direct Auto-Sync toggle, directional sync mode selection, and unpair controls.
   - 1.0.3 (2026-12-14): Add AccountTransferCard (6-format .tsv/.docx/.json and .zip/.tar.gz/.zstd export & import) to SettingsView.
   - 1.0.2 (2026-12-14): Persist Log Watcher toggles via ConfigRegistry and add Ban Cleanup and Extensions Folder Sync controls.
@@ -225,7 +226,7 @@
 <style>
   .view { height: 100%; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
   h1 { margin: 0; font-size: 20px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
   .card { background: var(--sam-surface); border: 1px solid var(--sam-border); border-radius: var(--sam-radius-md); padding: 20px; display: flex; flex-direction: column; gap: 12px; }
   .card h2 { margin: 0; font-size: 15px; }
   .muted { margin: 0; color: var(--sam-muted); font-size: 12.5px; }
@@ -246,4 +247,11 @@
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
   .disclaimer { margin: 4px 0 0; color: var(--sam-dim); font-size: 11.5px; }
+
+  @media (max-width: 820px) {
+    .view { padding: 14px 12px 24px; gap: 12px; }
+    .grid { grid-template-columns: 1fr; }
+    .card { padding: 14px; }
+    .fps-row { flex-wrap: wrap; gap: 8px; }
+  }
 </style>

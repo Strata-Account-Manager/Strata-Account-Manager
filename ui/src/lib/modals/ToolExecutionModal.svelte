@@ -1,7 +1,8 @@
 <!--
   Centered Tool Configuration, Live Batch Progress, and Result Popup Modal for all 24 SAM tools.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-14): Optimize ToolExecutionModal for mobile touch scrolling (`max-height: 90dvh`, single-column params, wrapped footer).
   - 1.0.4 (2026-12-14): Restrict ToolExecutionModal targets strictly to authenticated live accounts with valid cookies.
   - 1.0.3 (2026-12-14): Add interactive Change Display Name template variable chips, live 3-sample preview with Roblox rule validation, usage guide notes, and single-account capacity guard.
   - 1.0.2 (2026-12-14): Allow Username or User ID in outfit_viewer_and_equip modal parameter.
@@ -641,4 +642,12 @@
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
   .btn.ghost { background: rgba(255, 255, 255, 0.05); color: var(--sam-ink); }
   .btn.danger { background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.45); color: var(--sam-red); }
+
+  @media (max-width: 820px) {
+    .backdrop { padding: 10px; }
+    .dialog { max-height: 90dvh; padding: 16px; border-radius: 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .params-grid { grid-template-columns: 1fr; }
+    .foot { flex-wrap: wrap; }
+    .foot-right { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+  }
 </style>

@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-14): Add full mobile responsive layout below 820px (single-column account grid, wrapped Quick Launch Dock, touch-friendly spacing, zero horizontal overflow).
   - 1.0.4 (2026-12-14): Strictly lock Open Browser, Copy Password, Copy User:Pass, Check Live, Check Robux, and Join Game for accounts that are not authenticated with a valid cookie.
   - 1.0.3 (2026-12-14): Auto-detect pasted Roblox VIP/Private Server share URLs in Quick Launch Dock and launch directly in private_server mode.
   - 1.0.2 (2026-12-14): Enforce strict RED status dots for unverified/no-cookie/failed accounts, open ToolExecutionModal on Check Live/Robux, and show feedback on Tile Windows.
@@ -468,4 +469,13 @@
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
   .btn.ghost { background: rgba(255, 255, 255, 0.05); color: var(--sam-ink); }
   .btn.danger { background: rgba(255, 69, 58, 0.16); color: var(--sam-red); border-color: rgba(255, 69, 58, 0.4); }
+
+  @media (max-width: 820px) {
+    .deck { padding: 14px 12px 24px; height: auto; overflow: visible; }
+    .filter-input { min-width: 0; width: 100%; }
+    .cards-area { overflow: visible; padding-right: 0; }
+    .account-grid { grid-template-columns: 1fr; }
+    .launch-dock { flex-wrap: wrap; padding: 12px; gap: 8px; }
+    .dock-input, .dock-input.wide { width: 100%; flex: 1 1 100%; }
+  }
 </style>

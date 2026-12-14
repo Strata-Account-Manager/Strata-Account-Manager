@@ -1,7 +1,8 @@
 <!--
   Frosted glass top navigation bar with Ctrl+K command trigger, live region badge, and quick toggles.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Add iOS safe-area top inset, hide desktop-only Multi-Instance & Status Notch buttons on mobile viewports, and prevent pill text wrapping.
   - 1.0.1 (2026-12-14): Compact TopBar layout on mobile viewports <= 820px for Android & iOS screens.
   - 1.0.0 (2026-12-13): Initial TopBar component for Strata Account Manager (SAM).
 -->
@@ -77,7 +78,7 @@
 
     <button
       type="button"
-      class="ghost-pill"
+      class="ghost-pill desktop-only"
       class:active={appStore.multiInstance.enabled}
       onclick={toggleMultiInstance}
     >
@@ -86,7 +87,7 @@
 
     <button
       type="button"
-      class="ghost-pill"
+      class="ghost-pill desktop-only"
       class:active={notchOpen}
       onclick={toggleNotch}
     >
@@ -249,20 +250,24 @@
 
   @media (max-width: 820px) {
     .topbar {
-      padding: 0 10px;
+      height: auto;
+      min-height: calc(50px + env(safe-area-inset-top, 0px));
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px;
       gap: 8px;
     }
     .brand-cluster {
       min-width: auto;
     }
     .brand-name,
-    .cmd-trigger {
+    .cmd-trigger,
+    .desktop-only {
       display: none;
     }
-    .region-pill,
-    .ghost-pill {
-      padding: 0 9px;
-      font-size: 11px;
+    .region-pill {
+      padding: 0 11px;
+      font-size: 11.5px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
   }
 </style>

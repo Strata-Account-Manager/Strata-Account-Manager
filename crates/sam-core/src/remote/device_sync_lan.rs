@@ -1,7 +1,8 @@
 //! LAN pairing DTOs, RFC1918/loopback LAN IP guard, and local LAN IP detector.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Add `extract_lan_ip` and `is_same_lan_subnet` so P2P QUIC pairing strictly enforces same-LAN proximity when TCP port 7964 is blocked by OS firewalls or iOS local-network restrictions.
 //! - 1.0.1 (2026-12-14): Exchange persistent `iroh` P2P `EndpointId` during LAN pairing handshakes.
 //! - 1.0.0 (2026-12-14): Split LAN pairing handshake DTOs and private-network IP verification from `device_sync_models.rs`.
 
@@ -122,4 +123,39 @@ pub fn is_lan_endpoint(endpoint: &str) -> bool {
     host.trim_matches(|c| c == '[' || c == ']')
         .parse::<IpAddr>()
         .is_ok_and(is_lan_ip)
+}
+
+/// Extracts a verified private LAN / loopback [`IpAddr`] from an endpoint URL.
+pub fn extract_lan_ip(endpoint: &str) -> Option<IpAddr> {
+    let trimmed = endpoint.trim();
+    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+        return is_lan_ip(sock.ip()).then_some(sock.ip());
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    let host = parsed.host_str()?;
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    }
+    let ip: IpAddr = host.trim_matches(|c| c == '[' || c == ']').parse().ok()?;
+    is_lan_ip(ip).then_some(ip)
+}
+
+/// Returns `true` if two private LAN IPs reside on the same local subnet (or loopback / CGNAT VPN).
+pub fn is_same_lan_subnet(a: IpAddr, b: IpAddr) -> bool {
+    if !is_lan_ip(a) || !is_lan_ip(b) {
+        return false;
+    }
+    if a.is_loopback() || b.is_loopback() {
+        return true;
+    }
+    match (a, b) {
+        (IpAddr::V4(va), IpAddr::V4(vb)) => {
+            let (oa, ob) = (va.octets(), vb.octets());
+            // Same /24 local Wi-Fi/LAN subnet or same 100.64.0.0/10 mesh VPN range.
+            (oa[0] == ob[0] && oa[1] == ob[1] && oa[2] == ob[2])
+                || (oa[0] == 100 && ob[0] == 100 && (64..=127).contains(&oa[1]) && (64..=127).contains(&ob[1]))
+        }
+        (IpAddr::V6(va), IpAddr::V6(vb)) => va.segments()[0..4] == vb.segments()[0..4],
+        _ => false,
+    }
 }
