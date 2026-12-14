@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- @version 1.2.0 -->
+<!-- @version 1.2.1 -->
+<!-- Changelog: 1.2.1 (2026-12-14) - Add iOS unsigned IPA support, macOS Gatekeeper first-launch hint, and dedicated macOS Beta Tester recruitment notice. -->
 <!-- Changelog: 1.2.0 (2026-12-14) - Add Open Graph social preview banner, prominent high-up Donate buttons in sticky nav and hero CTA smoothly scrolling to #donate, and refined QR support section. -->
 <!-- Changelog: 1.1.0 (2026-12-14) - Full GitHub Pages redesign with frosted sticky navigation, interactive app preview, 6-column bento architecture, filterable 24-tool showcase, cross-platform matrix, copyable SHA-256 verification, and VietQR/EVM support cards. -->
 <!-- Changelog: 1.0.0 (2026-12-13) - Initial Strata Account Manager landing page. -->
@@ -1514,8 +1515,8 @@
 
           <div class="cmp-row" role="row">
             <div class="cmp-group" role="cell">macOS (ARM64 &amp; Intel)</div>
-            <div class="cmp-list" role="cell">Roblox.app with <code>open -n</code> Multi-Instance • Atomic FastFlags • macOS Keychain Sealing • LaunchAgent Start-at-Login • Native Save/Open Dialogs</div>
-            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Full Native</span></div>
+            <div class="cmp-list" role="cell">Roblox.app with <code>open -n</code> Multi-Instance • Atomic FastFlags • macOS Keychain Sealing • LaunchAgent Start-at-Login • Native Save/Open Dialogs • Gatekeeper bypass: <code>xattr -d com.apple.quarantine</code></div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>CI Built · Testers Wanted</span></div>
           </div>
 
           <div class="cmp-row" role="row">
@@ -1526,9 +1527,21 @@
 
           <div class="cmp-row" role="row">
             <div class="cmp-group" role="cell">Android &amp; iOS Companion</div>
-            <div class="cmp-list" role="cell">Responsive bottom-dock touch UI • QR-paired X25519 + ChaCha20-Poly1305 E2E Desktop Remote Control • <code>roblox://</code> deep links • Automated CI Android ARM64 APK</div>
-            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Companion + APK</span></div>
+            <div class="cmp-list" role="cell">Responsive bottom-dock touch UI • QR-paired X25519 + ChaCha20-Poly1305 E2E Desktop Remote Control • <code>roblox://</code> deep links • Automated CI Android ARM64 <code>.apk</code> &amp; Unsigned iOS ARM64 <code>.ipa</code> (AltStore / SideStore / TrollStore)</div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>APK + iOS IPA</span></div>
           </div>
+        </div>
+
+        <div class="verify-box reveal" style="margin-top: 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;">
+          <div style="flex: 1 1 460px;">
+            <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent-blue); margin-bottom: 6px;">Dedicated macOS Testers Needed</div>
+            <p style="margin: 0; color: var(--fg-secondary); font-size: 0.92rem; line-height: 1.6;">
+              The maintainer actively tests <strong>Windows, Linux, Android, and iOS</strong>, but does not own physical macOS hardware. All macOS (ARM64 &amp; Intel) binaries are compiled and unit-tested on GitHub Actions <code>macos-latest</code>. If you run macOS and want to help verify releases, apply to join as a dedicated <strong>macOS Beta Tester</strong>!
+            </p>
+          </div>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost" style="width: auto; white-space: nowrap;">
+            Apply as macOS Tester →
+          </a>
         </div>
       </div>
     </section>

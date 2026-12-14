@@ -73,9 +73,19 @@ ui/                      # Svelte 5 + TypeScript dark minimalist interface & res
 | Operating System | Client Launchers & Runtime | Keyring & Autostart | CI Release Artifact |
 | :--- | :--- | :--- | :--- |
 | **Windows 10 / 11 (x64)** | Official Player, Bloxstrap, Fishstrap, Native Multi-Instance, 773-Fix, Window Grid, FastFlags | Windows DPAPI + HKCU Run | `strata-account-manager-windows-x64.exe` |
-| **macOS (ARM64 & Intel)** | Roblox.app (`open -n` Multi-Instance), Atomic FastFlags | macOS Keychain + LaunchAgent | `strata-account-manager-macos-{arm64,x64}` |
+| **macOS (ARM64 & Intel)** | Roblox.app (`open -n` Multi-Instance), Atomic FastFlags | macOS Keychain + LaunchAgent | `strata-account-manager-macos-{arm64,x64}` *(CI-built · testers wanted)* |
 | **Linux (x64)** | Sober Flatpak (`org.vinegarhq.Sober`), XDG URI Handler, Atomic FastFlags | Secret Service + XDG `.desktop` | `strata-account-manager-linux-x64` |
-| **Android & iOS** | Responsive mobile UI, `roblox://` deep links, X25519 + ChaCha20-Poly1305 Remote Control | Mobile Keystore / Keychain | `strata-account-manager-android-arm64.apk` |
+| **Android & iOS** | Responsive mobile UI, `roblox://` deep links, X25519 + ChaCha20-Poly1305 Remote Control | Mobile Keystore / Keychain | `strata-account-manager-android-arm64.apk` · `strata-account-manager-ios-arm64-unsigned.ipa` |
+
+> [!NOTE]
+> **macOS Hardware Testing Notice & Open Tester Applications:**  
+> The maintainer tests every supported platform **except macOS** directly (Windows, Linux, Android, and iOS), as physical Mac hardware is not currently available. macOS (`arm64` & `x64`) binaries are compiled and unit-tested on GitHub Actions `macos-latest`.  
+> **Use a Mac and want to help?** Apply to join as a dedicated **macOS Beta Tester** by opening a [GitHub Issue](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or messaging staff via `#open-ticket` on Discord!
+>
+> **First-launch tip (macOS / Linux / iOS):**
+> - **macOS Gatekeeper (unsigned open-source build):** `chmod +x strata-account-manager-macos-arm64 && xattr -d com.apple.quarantine strata-account-manager-macos-arm64`
+> - **Linux:** `chmod +x strata-account-manager-linux-x64 && ./strata-account-manager-linux-x64`
+> - **iOS (`.ipa`):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` via AltStore, SideStore, Sideloadly, or TrollStore.
 
 ---
 

@@ -1,12 +1,34 @@
 # Getting Started with Strata Account Manager (`SAM`)
 
-> **Document Version:** `1.0.0`
+> **Document Version:** `1.0.1`
+> **Changelog:**
+> - `1.0.1` (2026-12-14) — Add per-OS first-launch instructions (macOS Gatekeeper, Linux, Android APK, iOS unsigned IPA) and macOS dedicated tester recruitment notice.
+> - `1.0.0` (2026-12-13) — Initial Getting Started guide.
 
 ## 1. Zero-Install Portable Launch
 
 1. Download the release archive for your operating system from GitHub Releases and verify its checksum against `SHA256SUMS.txt`.
 2. Extract `strata-account-manager.exe` into any writable folder and double-click to launch — no Python, Chromium, or external runtime installation is required.
 3. On first launch, `SAM` automatically creates a portable `SAMData/` folder next to the executable containing `vault.samv`, `config.toml`, `logs/`, and isolated browser `profiles/`.
+
+### Platform First-Launch Notes
+
+- **Windows (x64):** Double-click `strata-account-manager-windows-x64.exe` directly — no installer needed.
+- **Linux (x64):** Mark executable and run:
+  ```bash
+  chmod +x strata-account-manager-linux-x64
+  ./strata-account-manager-linux-x64
+  ```
+- **macOS (Apple Silicon `arm64` & Intel `x64`):** Because open-source community builds are not signed with a paid Apple Developer ID, macOS Gatekeeper may block the first launch. Allow it via Terminal:
+  ```bash
+  chmod +x strata-account-manager-macos-arm64
+  xattr -d com.apple.quarantine strata-account-manager-macos-arm64
+  ```
+- **Android (ARM64):** Install `strata-account-manager-android-arm64.apk` directly on Android 8.0+ (API 26+).
+- **iOS (ARM64 Unsigned IPA):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` using **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore**.
+
+> **macOS Testing Notice — Dedicated macOS Testers Wanted:**  
+> The project maintainer actively tests **Windows, Linux, Android, and iOS**, but does **not** own physical macOS hardware. All macOS (`arm64` & `x64`) binaries are compiled and unit-tested automatically on GitHub Actions (`macos-latest`). If you use a Mac and would like to help verify real-world macOS releases, you are welcome to apply as a dedicated **macOS Beta Tester** via [GitHub Issues](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or our official Discord server!
 
 ## 2. Unlocking Your Vault
 
