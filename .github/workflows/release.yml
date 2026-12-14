@@ -1,7 +1,8 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.3
+# @version 1.0.4
 # Changelog:
+# - 1.0.4 (2026-12-14): Pre-build aarch64-apple-ios Rust staticlib and stub interactive xcode-script phase so unsigned iOS IPA builds cleanly in headless CI.
 # - 1.0.3 (2026-12-14): Add iOS ARM64 unsigned IPA build job (for AltStore/SideStore/Sideloadly/TrollStore) and bypass redundant beforeBuildCommand in mobile Tauri builds.
 # - 1.0.2 (2026-12-14): Restrict Release workflow to manual workflow_dispatch only so builds only run on explicit command.
 # - 1.0.1 (2026-12-14): Add macOS Intel x64, Android ARM64 APK build job, GitHub Build Provenance Attestation, and automated GitHub Release publishing.
@@ -150,7 +151,18 @@ jobs:
           sed -i '' 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           sed -i '' 's/"beforeBuildCommand": "pnpm --dir ui build"/"beforeBuildCommand": ""/' src-tauri/tauri.conf.json
           cargo tauri ios init --ci
+          cargo build --release --target aarch64-apple-ios --manifest-path src-tauri/Cargo.toml --lib
+          mkdir -p src-tauri/gen/apple/Externals/arm64/release src-tauri/gen/apple/assets
+          cp src-tauri/target/aarch64-apple-ios/release/libsam_app_lib.a src-tauri/gen/apple/Externals/arm64/release/libsam_app_lib.a
+          cp src-tauri/target/aarch64-apple-ios/release/libsam_app_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          python3 -c '
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1]) / "project.pbxproj"
+          txt = p.read_text()
+          txt = re.sub(r"shellScript = \"[^\"]*xcode-script[^\"]*\";", "shellScript = \"echo Rust staticlib pre-built\\n\";", txt)
+          p.write_text(txt)
+          ' "${XCODEPROJ}"
           SCHEME=$(xcodebuild -list -project "${XCODEPROJ}" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
           echo "Building iOS project=${XCODEPROJ} scheme=${SCHEME}"
           xcodebuild \
@@ -159,6 +171,7 @@ jobs:
             -configuration release \
             -sdk iphoneos \
             -arch arm64 \
+            LIBRARY_SEARCH_PATHS="${PWD}/src-tauri/gen/apple/Externals/arm64/release \$(inherited)" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

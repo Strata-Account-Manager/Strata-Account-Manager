@@ -1,7 +1,8 @@
 //! External Chromium (Chrome/Edge/Brave) profile launcher with post-exit extension storage sync.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Annotate `candidates: Vec<PathBuf>` so Android and iOS targets compile without E0282.
 //! - 1.0.0 (2026-12-13): Initial ExternalChromiumLauncher with isolated user-data-dir, proxy flag, extension loading, and safe post-exit storage sync.
 
 use crate::browser::extension_crx_unpacker::CrxExtensionUnpacker;
@@ -45,7 +46,7 @@ pub struct ExternalChromiumLauncher;
 impl ExternalChromiumLauncher {
     /// Discovers installed Chromium-based browsers on the host OS.
     pub fn discover_browsers() -> Vec<PathBuf> {
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<PathBuf> = Vec::new();
         #[cfg(target_os = "windows")]
         {
             for root_var in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
