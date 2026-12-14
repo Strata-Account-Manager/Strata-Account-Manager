@@ -1,5 +1,6 @@
-# @version 1.0.6
+# @version 1.0.7
 # Changelog:
+# - 1.0.7 (2026-12-14): Add iroh workspace dependency for P2P QUIC MagicSock + DERP cross-network device sync.
 # - 1.0.6 (2026-12-14): Inherit official GitHub Pages homepage from workspace manifest.
 # - 1.0.5 (2026-12-14): Add flate2 and zip workspace dependencies for .docx, .zip, and .tar.gz account export/import codecs.
 # - 1.0.4 (2026-12-13): Add axum, chacha20poly1305, ed25519-dalek, and x25519-dalek for loopback API, mobile companion pairing, and signed updates.
@@ -36,6 +37,7 @@ data-encoding.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true
 hmac.workspace = true
+iroh.workspace = true
 rand.workspace = true
 regex.workspace = true
 reqwest.workspace = true

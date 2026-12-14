@@ -1,13 +1,15 @@
 <!--
-  Mobile Companion E2E QR Pairing and hardened Local Loopback HTTP API hub.
-  @version 1.0.0
+  Multi-Device E2E Sync, Mobile Companion QR Pairing, and hardened Local Loopback HTTP API hub.
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-14): Mount full DeviceSyncPanel for multi-device LAN pairing, Two-Way / directional One-Way sync, cross-network E2E relay, and unpair controls.
   - 1.0.0 (2026-12-13): Initial RemoteHubView for X25519 QR pairing and 127.0.0.1 Bearer API controls.
 -->
 <script lang="ts">
   import { EN } from '../../lib/i18n/en';
   import { samApi, type QrPairingPayload } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
+  import DeviceSyncPanel from './DeviceSyncPanel.svelte';
 
   let qrOffer = $state<QrPairingPayload | null>(null);
   let pairedDevices = $state<Array<[string, string]>>([]);
@@ -51,6 +53,8 @@
 
 <section class="view">
   <h1>{EN.remote.title}</h1>
+
+  <DeviceSyncPanel />
 
   <div class="grid">
     <article class="card">

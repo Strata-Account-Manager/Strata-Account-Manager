@@ -1,0 +1,10 @@
+# Cargo target linker configuration for Strata Account Manager (SAM).
+# @version 1.0.0
+# Changelog:
+# - 1.0.0 (2026-12-14): Prevent MinGW/gnullvm ld.lld from auto-exporting static rlib symbols into iroh's empty WASM cdylib on Windows.
+
+[target.x86_64-pc-windows-gnullvm]
+rustflags = ["-C", "link-arg=-Wl,--exclude-all-symbols"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-Wl,--exclude-all-symbols"]

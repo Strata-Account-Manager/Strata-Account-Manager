@@ -1,7 +1,9 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.10
+//! @version 1.0.12
 //! Changelog:
+//! - 1.0.12 (2026-12-14): Invoke `sync_runtime::spawn_device_sync_runtime` after splitting background sync runtime from `sync_commands`.
+//! - 1.0.11 (2026-12-14): Register Multi-Device E2E Sync commands and start LAN sync listener + background auto-sync loop on setup.
 //! - 1.0.10 (2026-12-14): Register native OS Save As / Open File transfer commands (`vault_export_accounts_with_dialog`, `vault_import_accounts_with_dialog`).
 //! - 1.0.9 (2026-12-14): Register 6-format account export/import and Exports folder commands from transfer_commands.rs.
 //! - 1.0.8 (2026-12-14): Register batch multi-account avatar & profile inspector command (`servers_inspect_users_batch`).
@@ -22,9 +24,9 @@ pub mod state;
 
 use crate::commands::{
     auth_commands, auth_login_commands, desktop_integration_commands, launcher_commands,
-    outfit_commands, proxy_commands, quick_login_commands, servers_commands, system_commands,
-    tools_batch_commands, tools_commands, tools_dispatch_commands, transfer_commands,
-    vault_commands,
+    outfit_commands, proxy_commands, quick_login_commands, servers_commands, sync_commands,
+    sync_runtime, system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
+    transfer_commands, vault_commands,
 };
 use crate::state::SamAppState;
 use std::path::PathBuf;
@@ -61,6 +63,7 @@ pub fn run() {
             let app_state = SamAppState::initialize(data_dir)
                 .map_err(|err| std::io::Error::other(err.message().to_owned()))?;
             app_state.spawn_audit_mirror();
+            sync_runtime::spawn_device_sync_runtime(&app_state);
             app.manage(app_state);
             Ok(())
         })
@@ -144,6 +147,15 @@ pub fn run() {
             desktop_integration_commands::system_discover_external_browsers,
             desktop_integration_commands::system_load_explorer_state,
             desktop_integration_commands::system_save_explorer_state,
+            // Multi-Device E2E Sync (LAN Pairing + Auto Two-Way / One-Way + Cross-Network Relay)
+            sync_commands::sync_get_state,
+            sync_commands::sync_update_settings,
+            sync_commands::sync_create_pairing_offer,
+            sync_commands::sync_join_pairing_offer,
+            sync_commands::sync_set_peer_mode,
+            sync_commands::sync_run_now,
+            sync_commands::sync_unpair_device,
+            sync_commands::sync_unpair_all,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

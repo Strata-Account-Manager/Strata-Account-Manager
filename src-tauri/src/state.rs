@@ -1,13 +1,16 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.3
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Hold `DeviceSyncRuntimeHandles` (LAN server + Iroh P2P QUIC node + cancellation) cleanly in a single field.
+//! - 1.0.4 (2026-12-14): Add Multi-Device E2E Sync engine, LAN listener handle, cancellation token, and Arc-shared vault handle for background auto-sync.
 //! - 1.0.3 (2026-12-14): Restore persisted Multi-Instance and 773-Fix toggle states from portable SAMData/config.toml on startup.
 //! - 1.0.2 (2026-12-14): Hold active inbound Quick Login session in memory and share recent_logs via Arc for live audit stream mirroring.
 //! - 1.0.1 (2026-12-13): Align ConfigRegistry RwLock, AuditLogEntry, GeoIpProber::from_config, and ProxyRouter trait object.
 //! - 1.0.0 (2026-12-13): Initial SamAppState wiring ConfigRegistry, AuditLogger, VietnamLoginGuard, ProxyRouter, Pipeline, Vault, and OS PlatformRuntime.
 
 use crate::browser::IsolatedWebviewManager;
+use crate::commands::sync_runtime::DeviceSyncRuntimeHandles;
 use sam_core::config::ConfigRegistry;
 use sam_core::diagnostics::{AuditLogEntry, StructuredAuditLogger};
 use sam_core::error::{SamError, SerializableError};
@@ -17,7 +20,9 @@ use sam_core::proxy::{
     ReqwestTransportFactory,
 };
 use sam_core::region::{GeoIpProber, VietnamLoginGuard};
-use sam_core::remote::{LocalLoopbackApiServer, MobileCompanionPairingServer};
+use sam_core::remote::{
+    DeviceSyncEngine, LocalLoopbackApiServer, MobileCompanionPairingServer,
+};
 use sam_core::roblox_api::auth::InboundQuickLoginSession;
 use sam_core::roblox_api::pipeline::RobloxHttpPipeline;
 use sam_core::storage::AtomicVaultStore;
@@ -101,8 +106,12 @@ pub struct SamAppState {
     pub webviews: Arc<IsolatedWebviewManager>,
     /// Desktop QR pairing & E2E encrypted command server for Mobile Companion.
     pub companion_server: Arc<MobileCompanionPairingServer>,
+    /// Multi-device LAN pairing & 3-tier E2E vault sync engine.
+    pub device_sync: Arc<DeviceSyncEngine>,
+    /// Active LAN HTTP listener, persistent Iroh P2P QUIC node, and auto-sync cancel handle.
+    pub sync_handles: Arc<DeviceSyncRuntimeHandles>,
     /// Active encrypted vault store (`None` while locked).
-    pub vault: RwLock<Option<Arc<AtomicVaultStore>>>,
+    pub vault: Arc<RwLock<Option<Arc<AtomicVaultStore>>>>,
     /// Managed proxy inventory.
     pub proxies: RwLock<Vec<ProxyProfile>>,
     /// Managed proxy pools.
@@ -163,6 +172,7 @@ impl SamAppState {
             "Strata Desktop",
             "127.0.0.1:7964",
         ));
+        let device_sync = Arc::new(DeviceSyncEngine::load_or_create(data_dir.clone()));
 
         #[cfg(target_os = "windows")]
         let platform_runtime = Arc::new(sam_platform_windows::WindowsPlatformRuntime::new(Vec::new())?);
@@ -210,7 +220,9 @@ impl SamAppState {
             tool_registry: Arc::new(ToolRegistry::with_builtin_tools()),
             webviews,
             companion_server,
-            vault: RwLock::new(None),
+            device_sync,
+            sync_handles: Arc::new(DeviceSyncRuntimeHandles::new()),
+            vault: Arc::new(RwLock::new(None)),
             proxies: RwLock::new(Vec::new()),
             proxy_pools: RwLock::new(Vec::new()),
             loopback_server: RwLock::new(None),
@@ -267,6 +279,7 @@ impl SamAppState {
             cancel.cancel();
         }
         self.webviews.close_all(app).await;
+        self.sync_handles.shutdown().await;
         if let Some(srv) = self.loopback_server.write().await.take() {
             srv.shutdown().await;
         }

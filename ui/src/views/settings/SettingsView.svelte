@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-14): Mount compact DeviceSyncPanel in SettingsView for direct Auto-Sync toggle, directional sync mode selection, and unpair controls.
   - 1.0.3 (2026-12-14): Add AccountTransferCard (6-format .tsv/.docx/.json and .zip/.tar.gz/.zstd export & import) to SettingsView.
   - 1.0.2 (2026-12-14): Persist Log Watcher toggles via ConfigRegistry and add Ban Cleanup and Extensions Folder Sync controls.
   - 1.0.1 (2026-12-13): Add Start with Windows (HKCU Run) toggle, Start Minimized option, Log Watcher config switches, and Extensions folder sync.
@@ -14,6 +15,7 @@
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, type ThemePresetId } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
+  import DeviceSyncPanel from './DeviceSyncPanel.svelte';
 
   let activeTheme = $state<ThemePresetId>('dark-minimalist');
   let fpsCap = $state(240);
@@ -108,6 +110,8 @@
 
 <section class="view">
   <h1>{EN.settings.title}</h1>
+
+  <DeviceSyncPanel compact={true} />
 
   <div class="grid">
     <AccountTransferCard />

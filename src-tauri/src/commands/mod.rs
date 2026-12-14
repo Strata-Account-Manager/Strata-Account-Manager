@@ -1,7 +1,9 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.6
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-14): Wire sync_runtime alongside sync_commands.
+//! - 1.0.7 (2026-12-14): Wire sync_commands for Multi-Device E2E Sync.
 //! - 1.0.6 (2026-12-14): Wire transfer_commands for 6-format portable account export/import.
 //! - 1.0.5 (2026-12-14): Wire outfit_commands and tool_params modules.
 //! - 1.0.4 (2026-12-14): Wire quick_login_commands and shared tool_executor modules.
@@ -17,6 +19,8 @@ pub mod outfit_commands;
 pub mod proxy_commands;
 pub mod quick_login_commands;
 pub mod servers_commands;
+pub mod sync_commands;
+pub mod sync_runtime;
 pub mod system_commands;
 pub mod tool_executor;
 pub mod tool_params;

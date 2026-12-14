@@ -1,7 +1,8 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Record deleted account tombstones in `DeviceSyncEngine` so two-way multi-device sync propagates deletions cleanly.
 //! - 1.0.3 (2026-12-13): Replace deterministic path-hash DEK fallback with random 32-byte CSPRNG DEK sealed via Windows DPAPI (vault.key.dpapi).
 //! - 1.0.2 (2026-12-13): Align AccountInputParser::parse_lines, LegacyRamJsonAndIniImporter::import_account_data, and ExternalJsonBundleImporter::import calls.
 //! - 1.0.0 (2026-12-13): Initial vault_commands exposing secret-free AccountViewDto, bulk parser, and legacy importers.
@@ -103,7 +104,6 @@ pub async fn vault_add_accounts_bulk(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-
     let parsed = AccountInputParser::parse_lines(&raw_lines);
     let mut added = 0usize;
     for mut rec in parsed.records {
@@ -189,15 +189,16 @@ pub async fn vault_delete_accounts(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let mut deleted = 0usize;
+    let mut deleted_ids = Vec::new();
     for id in account_ids {
         match store.delete_atomic(id).await {
-            Ok(true) => deleted += 1,
+            Ok(true) => deleted_ids.push(id),
             Ok(false) => {}
             Err(err) => return Ok(SamCommandResponse::failure(err)),
         }
     }
-    Ok(SamCommandResponse::success(deleted))
+    let _ = state.device_sync.record_tombstones(&deleted_ids);
+    Ok(SamCommandResponse::success(deleted_ids.len()))
 }
 
 /// Imports a legacy `AccountData.json` (Password, DPAPI on Windows, or Plain) into `SAM` vault.
@@ -263,7 +264,6 @@ pub async fn vault_import_external_bundle(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-
     let acc_raw = match std::fs::read_to_string(&accounts_json_path) {
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),

@@ -1,0 +1,132 @@
+//! Lightweight LAN HTTP listener for same-network device pairing and direct E2E vault sync.
+//!
+//! @version 1.0.1
+//! Changelog:
+//! - 1.0.1 (2026-12-14): Import LAN pairing DTOs from `device_sync_lan.rs`.
+//! - 1.0.0 (2026-12-14): Initial DeviceSyncServerHandle enforcing ConnectInfo LAN-only pairing and ChaCha20-Poly1305 vault sync exchange.
+
+use crate::account::AccountRecord;
+use crate::error::{SamError, SamResult};
+use crate::remote::companion_protocol::EncryptedCompanionFrame;
+use crate::remote::device_sync_engine::DeviceSyncEngine;
+use crate::remote::device_sync_exchange::process_incoming_sync_frame;
+use crate::remote::device_sync_lan::{DevicePairAcceptRequest, DevicePairAcceptResponse};
+use axum::extract::{ConnectInfo, State};
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use std::future::Future;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+/// Async bridge allowing the LAN sync listener to read and persist the unlocked vault without coupling `sam-core` to Tauri.
+pub trait SyncVaultBridge: Send + Sync + 'static {
+    /// Loads current accounts from the unlocked vault.
+    fn load_accounts(&self) -> Pin<Box<dyn Future<Output = SamResult<Vec<AccountRecord>>> + Send + '_>>;
+
+    /// Atomically persists merged accounts into the unlocked vault.
+    fn save_accounts(
+        &self,
+        accounts: Vec<AccountRecord>,
+    ) -> Pin<Box<dyn Future<Output = SamResult<()>> + Send + '_>>;
+}
+
+#[derive(Clone)]
+struct SyncServerState {
+    engine: Arc<DeviceSyncEngine>,
+    vault_bridge: Arc<dyn SyncVaultBridge>,
+}
+
+/// Running handle for the LAN device pairing & direct sync HTTP listener.
+pub struct DeviceSyncServerHandle {
+    addr: SocketAddr,
+    cancel: CancellationToken,
+    task: JoinHandle<()>,
+}
+
+impl DeviceSyncServerHandle {
+    /// Starts the LAN sync listener on `0.0.0.0:<port>` (or port `0` for ephemeral testing).
+    pub async fn start(
+        engine: Arc<DeviceSyncEngine>,
+        vault_bridge: Arc<dyn SyncVaultBridge>,
+        port: u16,
+    ) -> SamResult<Self> {
+        let bind_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+        let listener = TcpListener::bind(bind_addr).await.map_err(|err| {
+            SamError::network(format!("Failed starting LAN Device Sync listener on port {port}: {err}"))
+        })?;
+        let addr = listener.local_addr()?;
+        let cancel = CancellationToken::new();
+        let shutdown = cancel.clone();
+
+        let router = Router::new()
+            .route("/sam-sync/v1/pair/accept", post(handle_pair_accept))
+            .route("/sam-sync/v1/exchange", post(handle_exchange))
+            .with_state(SyncServerState {
+                engine,
+                vault_bridge,
+            });
+
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                shutdown.cancelled().await;
+            })
+            .await;
+        });
+
+        Ok(Self { addr, cancel, task })
+    }
+
+    /// Returns the bound local socket address.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Gracefully shuts down the LAN sync listener.
+    pub async fn shutdown(self) {
+        self.cancel.cancel();
+        let _ = self.task.await;
+    }
+}
+
+async fn handle_pair_accept(
+    ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    State(state): State<SyncServerState>,
+    Json(req): Json<DevicePairAcceptRequest>,
+) -> Result<Json<DevicePairAcceptResponse>, (StatusCode, String)> {
+    state
+        .engine
+        .accept_lan_pairing(remote_addr.ip(), &req)
+        .map(Json)
+        .map_err(|err| (StatusCode::UNAUTHORIZED, err.message().to_owned()))
+}
+
+async fn handle_exchange(
+    State(state): State<SyncServerState>,
+    Json(frame): Json<EncryptedCompanionFrame>,
+) -> Result<Json<EncryptedCompanionFrame>, (StatusCode, String)> {
+    let local_accounts = state
+        .vault_bridge
+        .load_accounts()
+        .await
+        .map_err(|err| (StatusCode::SERVICE_UNAVAILABLE, err.message().to_owned()))?;
+    let (merged, modified, _stats, reply) =
+        process_incoming_sync_frame(&state.engine, &frame, &local_accounts, "lan")
+            .map_err(|err| (StatusCode::UNAUTHORIZED, err.message().to_owned()))?;
+    if modified {
+        state
+            .vault_bridge
+            .save_accounts(merged)
+            .await
+            .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.message().to_owned()))?;
+    }
+    Ok(Json(reply))
+}

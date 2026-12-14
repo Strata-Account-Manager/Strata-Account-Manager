@@ -1,8 +1,10 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.7
+ * @version 1.0.9
  * Changelog:
+ * - 1.0.9 (2026-12-14): Add `iroh_node_id`, `host_iroh_id`, `p2p_ready`, and `p2p_endpoint_id` to Multi-Device Sync DTOs.
+ * - 1.0.8 (2026-12-14): Add Multi-Device E2E Sync types and IPC methods (`syncGetState`, `syncUpdateSettings`, `syncCreatePairingOffer`, `syncJoinPairingOffer`, `syncSetPeerMode`, `syncRunNow`, `syncUnpairDevice`, `syncUnpairAll`).
  * - 1.0.7 (2026-12-14): Switch 6-format export/import IPC bindings to native OS Save As / Open File dialogs (`vaultExportAccountsWithDialog`, `vaultImportAccountsWithDialog`).
  * - 1.0.6 (2026-12-14): Add 6-format portable account export/import IPC bindings (vaultExportAccountsFormat, vaultImportAccountsFormat, systemOpenExportsFolder).
  * - 1.0.5 (2026-12-14): Add created_utc, is_banned, BatchUserInspectItemDto, and serversInspectUsersBatch IPC binding.
@@ -288,6 +290,69 @@ export interface AuditEntry {
   category: string;
   message: string;
   account_id?: string | null;
+}
+
+export type DeviceKind = 'desktop' | 'mobile';
+
+export type SyncMode = 'two_way' | 'one_way_local_to_peer' | 'one_way_peer_to_local' | 'paused';
+
+export interface PairedPeerView {
+  session_id: string;
+  peer_device_id: string;
+  peer_name: string;
+  peer_kind: DeviceKind;
+  lan_endpoint: string;
+  iroh_node_id: string | null;
+  relay_url: string | null;
+  sync_mode: SyncMode;
+  paired_at_utc: string;
+  last_sync_utc: string | null;
+  last_sync_transport: string | null;
+}
+
+export interface DevicePairingOffer {
+  version: number;
+  offer_id: string;
+  host_device_id: string;
+  host_name: string;
+  host_kind: DeviceKind;
+  lan_endpoint: string;
+  host_iroh_id: string | null;
+  relay_url: string | null;
+  host_public_key_b64: string;
+  one_time_pin: string;
+  expires_at_utc: string;
+}
+
+export interface DeviceSyncStateDto {
+  device_id: string;
+  device_name: string;
+  device_kind: DeviceKind;
+  lan_ip: string;
+  listen_port: number;
+  listener_running: boolean;
+  p2p_ready: boolean;
+  p2p_endpoint_id: string | null;
+  auto_sync_enabled: boolean;
+  sync_interval_secs: number;
+  default_relay_url: string | null;
+  peers: PairedPeerView[];
+}
+
+export interface SyncMergeStatsDto {
+  added_locally: number;
+  updated_locally: number;
+  deleted_locally: number;
+  pushed_to_peer: number;
+}
+
+export interface SyncPeerOutcomeDto {
+  session_id: string;
+  peer_name: string;
+  transport: string;
+  local_modified: boolean;
+  stats: SyncMergeStatsDto;
+  error: string | null;
 }
 
 export function isTauriRuntime(): boolean {
@@ -624,4 +689,30 @@ export const samApi = {
   systemLoadExplorerState: () => callCommand<ExplorerStateDto>('system_load_explorer_state'),
   systemSaveExplorerState: (payload: ExplorerStateDto) =>
     callCommand<boolean>('system_save_explorer_state', { payload }),
+
+  // Multi-Device E2E Sync
+  syncGetState: () => callCommand<DeviceSyncStateDto>('sync_get_state'),
+  syncUpdateSettings: (args: {
+    deviceName?: string;
+    autoSyncEnabled?: boolean;
+    syncIntervalSecs?: number;
+    defaultRelayUrl?: string;
+  }) =>
+    callCommand<DeviceSyncStateDto>('sync_update_settings', {
+      deviceName: args.deviceName ?? null,
+      autoSyncEnabled: args.autoSyncEnabled ?? null,
+      syncIntervalSecs: args.syncIntervalSecs ?? null,
+      defaultRelayUrl: args.defaultRelayUrl ?? null,
+    }),
+  syncCreatePairingOffer: (ttlSeconds = 180) =>
+    callCommand<DevicePairingOffer>('sync_create_pairing_offer', { ttlSeconds }),
+  syncJoinPairingOffer: (offerJson: string, pin: string) =>
+    callCommand<PairedPeerView>('sync_join_pairing_offer', { offerJson, pin }),
+  syncSetPeerMode: (sessionId: string, mode: SyncMode) =>
+    callCommand<PairedPeerView>('sync_set_peer_mode', { sessionId, mode }),
+  syncRunNow: (sessionId?: string) =>
+    callCommand<SyncPeerOutcomeDto[]>('sync_run_now', { sessionId: sessionId ?? null }),
+  syncUnpairDevice: (sessionId: string) =>
+    callCommand<boolean>('sync_unpair_device', { sessionId }),
+  syncUnpairAll: () => callCommand<number>('sync_unpair_all'),
 };

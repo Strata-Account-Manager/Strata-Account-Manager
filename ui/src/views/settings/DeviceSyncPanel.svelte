@@ -1,0 +1,486 @@
+<!--
+  Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
+  Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
+  @version 1.0.1
+  Changelog:
+  - 1.0.1 (2026-12-14): Surface live P2P QUIC MagicSock + DERP Mesh badge and per-peer P2P cross-network readiness.
+  - 1.0.0 (2026-12-14): Initial DeviceSyncPanel supporting full Remote Hub mode and compact Settings mode.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import {
+    samApi,
+    type DevicePairingOffer,
+    type DeviceSyncStateDto,
+    type SyncMode,
+  } from '../../lib/api/tauri-client';
+  import { appStore } from '../../lib/stores/app-state.svelte';
+
+  interface Props {
+    compact?: boolean;
+  }
+
+  let { compact = false }: Props = $props();
+
+  let syncState = $state<DeviceSyncStateDto | null>(null);
+  let deviceName = $state('');
+  let autoSyncEnabled = $state(true);
+  let syncIntervalSecs = $state(30);
+  let relayUrl = $state('');
+
+  let hostOffer = $state<DevicePairingOffer | null>(null);
+  let joinOfferJson = $state('');
+  let joinPin = $state('');
+  let busy = $state(false);
+
+  async function refreshState() {
+    const res = await samApi.syncGetState();
+    if (res.ok && res.data) {
+      syncState = res.data;
+      deviceName = res.data.device_name;
+      autoSyncEnabled = res.data.auto_sync_enabled;
+      syncIntervalSecs = res.data.sync_interval_secs;
+      relayUrl = res.data.default_relay_url ?? '';
+    }
+  }
+
+  onMount(() => {
+    void refreshState();
+  });
+
+  async function saveSettings(overrideAuto?: boolean) {
+    const nextAuto = overrideAuto ?? autoSyncEnabled;
+    const res = await samApi.syncUpdateSettings({
+      deviceName: deviceName.trim() || undefined,
+      autoSyncEnabled: nextAuto,
+      syncIntervalSecs: Number(syncIntervalSecs) || 30,
+      defaultRelayUrl: relayUrl.trim(),
+    });
+    if (res.ok && res.data) {
+      syncState = res.data;
+      autoSyncEnabled = res.data.auto_sync_enabled;
+      appStore.pushToast('success', 'Multi-Device Sync settings saved.');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed saving sync settings.');
+    }
+  }
+
+  async function generateOffer() {
+    busy = true;
+    const res = await samApi.syncCreatePairingOffer(180);
+    busy = false;
+    if (res.ok && res.data) {
+      hostOffer = res.data;
+      await refreshState();
+      appStore.pushToast('success', 'Generated 3-minute same-LAN pairing code & 6-digit PIN.');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed generating pairing code.');
+    }
+  }
+
+  async function copyOfferJson() {
+    if (!hostOffer) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(hostOffer));
+      appStore.pushToast('info', 'Copied pairing code JSON to clipboard.');
+    } catch {
+      appStore.pushToast('warn', 'Could not write to clipboard.');
+    }
+  }
+
+  async function joinDevice() {
+    if (!joinOfferJson.trim() || !joinPin.trim()) {
+      appStore.pushToast('warn', 'Paste the pairing code and enter the 6-digit PIN first.');
+      return;
+    }
+    busy = true;
+    const res = await samApi.syncJoinPairingOffer(joinOfferJson.trim(), joinPin.trim());
+    busy = false;
+    if (res.ok && res.data) {
+      joinOfferJson = '';
+      joinPin = '';
+      await refreshState();
+      appStore.pushToast('success', `Paired with "${res.data.peer_name}" on LAN (Two-Way auto-sync active).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'LAN pairing failed.');
+    }
+  }
+
+  async function changePeerMode(sessionId: string, mode: SyncMode) {
+    const res = await samApi.syncSetPeerMode(sessionId, mode);
+    if (res.ok && res.data) {
+      await refreshState();
+      appStore.pushToast('info', `Updated sync direction for "${res.data.peer_name}".`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed updating sync direction.');
+    }
+  }
+
+  async function runSyncNow(sessionId?: string) {
+    busy = true;
+    const res = await samApi.syncRunNow(sessionId);
+    busy = false;
+    if (res.ok && res.data) {
+      await refreshState();
+      if (res.data.some((r) => r.local_modified)) {
+        await appStore.refreshAccounts();
+      }
+      const failed = res.data.filter((r) => r.error);
+      if (res.data.length === 0) {
+        appStore.pushToast('info', 'No active (non-paused) paired devices to sync.');
+      } else if (failed.length === 0) {
+        const transports = [...new Set(res.data.map((r) => r.transport.toUpperCase()))].join('/');
+        appStore.pushToast('success', `Synced ${res.data.length} device(s) via ${transports}.`);
+      } else {
+        appStore.pushToast('warn', `Sync partial: ${failed[0].peer_name} — ${failed[0].error}`);
+      }
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Sync failed.');
+    }
+  }
+
+  async function unpairPeer(sessionId: string, name: string) {
+    const res = await samApi.syncUnpairDevice(sessionId);
+    if (res.ok) {
+      await refreshState();
+      appStore.pushToast('info', `Unpaired "${name}".`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed unpairing device.');
+    }
+  }
+
+  async function unpairAll() {
+    const res = await samApi.syncUnpairAll();
+    if (res.ok) {
+      await refreshState();
+      appStore.pushToast('info', `Unpaired ${res.data ?? 0} device(s).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed unpairing all devices.');
+    }
+  }
+
+  const localLabel = $derived(syncState?.device_name || 'This Device');
+</script>
+
+<article class="sync-card">
+  <header class="sync-head">
+    <div>
+      <h2>Multi-Device E2E Sync</h2>
+      <p class="sub">
+        Pair multiple devices (Phone ↔ PC, Phone ↔ Phone, PC ↔ PC) on the same LAN. Once paired, devices sync
+        automatically via Direct LAN or zero-config P2P QUIC (UDP Hole Punching + DERP Relay) across different networks.
+      </p>
+    </div>
+    <div class="badges">
+      <span class="badge" class:ok={syncState?.p2p_ready}>
+        {syncState?.p2p_ready ? 'P2P QUIC + DERP: Ready' : 'P2P QUIC: Starting…'}
+      </span>
+      <span class="badge" class:ok={syncState?.listener_running}>
+        {syncState?.listener_running
+          ? `LAN ${syncState.lan_ip}:${syncState.listen_port}`
+          : 'LAN Listener Idle'}
+      </span>
+    </div>
+  </header>
+
+  <div class="settings-grid">
+    <label class="toggle-row">
+      <input
+        type="checkbox"
+        bind:checked={autoSyncEnabled}
+        onchange={() => saveSettings(autoSyncEnabled)}
+      />
+      <span><strong>Automatic Background Sync</strong> (turn off for manual sync only)</span>
+    </label>
+
+    <div class="inline-fields">
+      <label class="field">
+        <span>This Device Name</span>
+        <input class="input" type="text" bind:value={deviceName} placeholder="e.g. Shiroz-PC" />
+      </label>
+      <label class="field small-field">
+        <span>Interval (sec)</span>
+        <input class="input" type="number" min="10" max="3600" bind:value={syncIntervalSecs} />
+      </label>
+      <label class="field wide-field">
+        <span>Custom Blind Relay URL (optional advanced override)</span>
+        <input
+          class="input"
+          type="url"
+          bind:value={relayUrl}
+          placeholder="Leave blank to use built-in P2P QUIC + DERP automatically"
+        />
+      </label>
+      <button type="button" class="btn ghost" onclick={() => saveSettings()}>Save Sync Settings</button>
+    </div>
+  </div>
+
+  {#if !compact}
+    <div class="pair-grid">
+      <div class="sub-card">
+        <h3>1. Host Pairing (Same LAN Required)</h3>
+        <p class="sub">Generate a one-time LAN code &amp; 6-digit PIN so another SAM device on this Wi-Fi/LAN can pair.</p>
+        <div class="btn-row">
+          <button type="button" class="btn primary" disabled={busy} onclick={generateOffer}>
+            Generate LAN Pairing Code
+          </button>
+          {#if hostOffer}
+            <button type="button" class="btn ghost" onclick={copyOfferJson}>Copy Pairing Code</button>
+          {/if}
+        </div>
+        {#if hostOffer}
+          <div class="offer-box">
+            <div class="pin">6-Digit PIN: <strong>{hostOffer.one_time_pin}</strong></div>
+            <div class="meta">Host: {hostOffer.host_name} ({hostOffer.host_kind}) • {hostOffer.lan_endpoint}</div>
+            <textarea class="area mono" rows="3" readonly value={JSON.stringify(hostOffer)}></textarea>
+          </div>
+        {/if}
+      </div>
+
+      <div class="sub-card">
+        <h3>2. Join Device on Same LAN</h3>
+        <p class="sub">Paste the Pairing Code JSON from the host device and enter its 6-digit PIN.</p>
+        <textarea
+          class="area mono"
+          rows="3"
+          bind:value={joinOfferJson}
+          placeholder="Paste pairing code JSON here…"
+        ></textarea>
+        <div class="btn-row">
+          <input class="input pin-input" type="text" maxlength="6" bind:value={joinPin} placeholder="6-digit PIN" />
+          <button type="button" class="btn primary" disabled={busy} onclick={joinDevice}>Pair Device on LAN</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <div class="peers-section">
+    <div class="peers-head">
+      <h3>Paired Devices ({syncState?.peers.length ?? 0})</h3>
+      <div class="btn-row">
+        <button
+          type="button"
+          class="btn ghost"
+          disabled={busy || (syncState?.peers.length ?? 0) === 0}
+          onclick={() => runSyncNow()}
+        >
+          Sync All Now
+        </button>
+        {#if (syncState?.peers.length ?? 0) > 0}
+          <button type="button" class="btn danger" disabled={busy} onclick={unpairAll}>
+            Unpair All
+          </button>
+        {/if}
+      </div>
+    </div>
+
+    {#if !syncState || syncState.peers.length === 0}
+      <p class="sub">
+        No paired devices yet.
+        {#if compact}
+          Open <strong>Remote &amp; Mobile</strong> in the sidebar to pair devices on the same LAN.
+        {/if}
+      </p>
+    {:else}
+      <div class="peer-list">
+        {#each syncState.peers as peer (peer.session_id)}
+          <div class="peer-row">
+            <div class="peer-info">
+              <div class="peer-title">
+                <span class="kind-tag">{peer.peer_kind === 'mobile' ? 'Mobile' : 'Desktop'}</span>
+                <strong>{peer.peer_name}</strong>
+              </div>
+              <div class="meta">
+                LAN: {peer.lan_endpoint}
+                {#if peer.iroh_node_id}
+                  • Cross-Net P2P Ready
+                {/if}
+                {#if peer.last_sync_utc}
+                  • Last sync: {new Date(peer.last_sync_utc).toLocaleTimeString()} ({(peer.last_sync_transport ?? 'lan').toUpperCase()})
+                {:else}
+                  • Not synced yet
+                {/if}
+              </div>
+            </div>
+
+            <div class="peer-controls">
+              <select
+                class="select"
+                aria-label={`Sync direction for ${peer.peer_name}`}
+                value={peer.sync_mode}
+                onchange={(e) => changePeerMode(peer.session_id, e.currentTarget.value as SyncMode)}
+              >
+                <option value="two_way">Two-Way ({localLabel} ↔ {peer.peer_name})</option>
+                <option value="one_way_local_to_peer">One-Way ({localLabel} → {peer.peer_name})</option>
+                <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localLabel})</option>
+                <option value="paused">Paused (Sync Off)</option>
+              </select>
+              <button
+                type="button"
+                class="mini"
+                disabled={busy || peer.sync_mode === 'paused'}
+                onclick={() => runSyncNow(peer.session_id)}
+              >
+                Sync
+              </button>
+              <button
+                type="button"
+                class="mini danger"
+                disabled={busy}
+                onclick={() => unpairPeer(peer.session_id, peer.peer_name)}
+              >
+                Unpair
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</article>
+
+<style>
+  .sync-card {
+    background: var(--sam-surface);
+    border: 1px solid var(--sam-border);
+    border-radius: var(--sam-radius-md);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .sync-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  h2 { margin: 0 0 4px; font-size: 16px; }
+  h3 { margin: 0; font-size: 13.5px; }
+  .sub { margin: 0; font-size: 12.5px; color: var(--sam-muted); line-height: 1.45; }
+
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  .badge {
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--sam-muted);
+    white-space: nowrap;
+  }
+  .badge.ok { color: var(--sam-green); background: rgba(48, 209, 88, 0.14); }
+
+  .settings-grid { display: flex; flex-direction: column; gap: 10px; }
+  .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+
+  .inline-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-end;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--sam-muted); flex: 1 1 170px; }
+  .small-field { flex: 0 1 110px; }
+  .wide-field { flex: 2 1 260px; }
+
+  .input, .area, .select {
+    background: var(--sam-bg);
+    border: 1px solid var(--sam-border-strong);
+    border-radius: var(--sam-radius-sm);
+    color: var(--sam-ink);
+    padding: 7px 10px;
+    font-size: 12.5px;
+  }
+  .input { height: 34px; }
+  .pin-input { width: 120px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+
+  .pair-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 12px;
+  }
+
+  .sub-card {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--sam-border);
+    border-radius: var(--sam-radius-sm);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .offer-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    background: var(--sam-bg);
+    border: 1px solid var(--sam-border-strong);
+    border-radius: var(--sam-radius-sm);
+  }
+  .pin { font-size: 15px; color: var(--sam-green); }
+  .meta { font-size: 11.5px; color: var(--sam-dim); }
+
+  .peers-section { display: flex; flex-direction: column; gap: 10px; }
+  .peers-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .peer-list { display: flex; flex-direction: column; gap: 8px; }
+  .peer-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border-radius: var(--sam-radius-sm);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--sam-border);
+  }
+  .peer-info { display: flex; flex-direction: column; gap: 3px; }
+  .peer-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .kind-tag {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(127, 178, 255, 0.16);
+    color: var(--sam-blue);
+    font-weight: 600;
+  }
+
+  .peer-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: var(--sam-radius-sm);
+    border: 1px solid var(--sam-border-strong);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
+  .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
+  .btn.danger { background: rgba(255, 69, 58, 0.14); border-color: rgba(255, 69, 58, 0.4); color: var(--sam-red); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .mini {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--sam-border-strong);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--sam-ink);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .mini.danger { border-color: rgba(255, 69, 58, 0.4); background: transparent; color: var(--sam-red); }
+  .mini:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>

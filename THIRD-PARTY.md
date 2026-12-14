@@ -1,7 +1,9 @@
 # Third-Party Components & License Ledger
 
-> **Document Version:** `1.0.7`
+> **Document Version:** `1.0.9`
 > **Changelog:**
+> - `1.0.9` (2026-12-14) — Document `iroh` `tls-ring` TLS 1.3 feature configuration.
+> - `1.0.8` (2026-12-14) — Register `iroh` (MIT OR Apache-2.0) for Tailscale-style P2P QUIC hole-punching and DERP relay multi-device sync.
 > - `1.0.7` (2026-12-14) — Register `rfd` for native desktop Save As / Open File dialogs.
 > - `1.0.6` (2026-12-14) — Register `flate2` for `.tar.gz` account archive export and import.
 > - `1.0.5` (2026-12-13) — Register `zip` (deflate-only) for CRX2/CRX3/ZIP browser extension unpacking.
@@ -51,5 +53,6 @@ All dependencies included in **Strata Account Manager (`SAM`)** are compatible w
 | `zip` | Rust / Cargo | MIT | Deflate-only ZIP/CRX2/CRX3/DOCX archive creation and extraction |
 | `flate2` | Rust / Cargo | MIT OR Apache-2.0 | GZIP compression and decompression for `.tar.gz` account archives |
 | `rfd` | Rust / Cargo | MIT | Native OS Save As and Open File dialogs on Windows, macOS, and Linux |
+| `iroh` | Rust / Cargo | MIT OR Apache-2.0 | P2P QUIC hole-punching (TLS 1.3 via `ring`), UPnP portmapping, and DERP relay fallback for cross-network sync |
 | `tempfile` *(dev)* | Rust / Cargo | MIT OR Apache-2.0 | Isolated temporary directories for automated unit tests |
 | `wiremock` *(dev)* | Rust / Cargo | MIT OR Apache-2.0 | Local HTTP server mocking for Geo-IP and `VietnamLoginGuard` tests |
