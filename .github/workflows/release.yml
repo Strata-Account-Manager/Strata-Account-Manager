@@ -1,21 +1,19 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, and Android APK artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.1
+# @version 1.0.2
 # Changelog:
+# - 1.0.2 (2026-12-14): Restrict Release workflow to manual workflow_dispatch only so builds only run on explicit command.
 # - 1.0.1 (2026-12-14): Add macOS Intel x64, Android ARM64 APK build job, GitHub Build Provenance Attestation, and automated GitHub Release publishing.
 # - 1.0.0 (2026-12-13): Initial multi-platform release workflow generating reproducible SHA256SUMS.txt.
 
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Release tag name (e.g. v0.1.0)'
-        required: false
+        required: true
         default: 'v0.1.0'
 
 permissions:

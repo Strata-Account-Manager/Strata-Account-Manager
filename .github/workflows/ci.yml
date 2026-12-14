@@ -1,16 +1,14 @@
 # Continuous Integration workflow for Strata Account Manager (SAM).
-# @version 1.0.1
+# @version 1.0.2
 # Changelog:
+# - 1.0.2 (2026-12-14): Restrict CI workflow to manual workflow_dispatch only so pushes never trigger unwanted automatic builds.
 # - 1.0.1 (2026-12-14): Expand Tauri desktop shell compile & test verification across Windows, Linux, and macOS.
 # - 1.0.0 (2026-12-13): Initial CI workflow running Rust workspace tests, governance audits, UI checks, and Tauri shell tests.
 
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   rust-core-and-governance:
