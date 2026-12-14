@@ -1,0 +1,31 @@
+# @version 1.0.2
+# Changelog:
+# - 1.0.2 (2026-12-14): Inherit official GitHub Pages homepage from workspace manifest.
+# - 1.0.1 (2026-12-13): Add E2E pairing crypto, async, and serialization dependencies for Mobile companion adapter.
+# - 1.0.0 (2026-12-13): Initial Mobile (Android/iOS) companion adapter manifest.
+
+[package]
+name = "sam-platform-mobile"
+description = "Android and iOS companion adapter for Strata Account Manager (SAM)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+chacha20poly1305.workspace = true
+rand.workspace = true
+sam-core = { path = "../sam-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true

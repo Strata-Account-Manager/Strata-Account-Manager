@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least-privilege default capability for Strata Account Manager (SAM) main window.",
+  "windows": ["main", "floating_notch"],
+  "permissions": [
+    "core:default"
+  ]
+}

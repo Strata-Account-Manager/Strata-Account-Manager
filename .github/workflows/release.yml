@@ -1,0 +1,154 @@
+# Transparent CI-First Release workflow producing Windows, Linux, macOS, and Android APK artifacts
+# with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
+# @version 1.0.1
+# Changelog:
+# - 1.0.1 (2026-12-14): Add macOS Intel x64, Android ARM64 APK build job, GitHub Build Provenance Attestation, and automated GitHub Release publishing.
+# - 1.0.0 (2026-12-13): Initial multi-platform release workflow generating reproducible SHA256SUMS.txt.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: false
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_path: src-tauri/target/x86_64-pc-windows-msvc/release/strata-account-manager.exe
+            artifact_name: strata-account-manager-windows-x64.exe
+          - platform: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact_path: src-tauri/target/x86_64-unknown-linux-gnu/release/strata-account-manager
+            artifact_name: strata-account-manager-linux-x64
+          - platform: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            artifact_path: src-tauri/target/aarch64-apple-darwin/release/strata-account-manager
+            artifact_name: strata-account-manager-macos-arm64
+          - platform: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            artifact_path: src-tauri/target/x86_64-apple-darwin/release/strata-account-manager
+            artifact_name: strata-account-manager-macos-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux WebKitGTK dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build Svelte 5 production UI
+        run: |
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui build
+      - name: Build optimized release binary
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p release-staging
+          cp "${{ matrix.artifact_path }}" "release-staging/${{ matrix.artifact_name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-staging/${{ matrix.artifact_name }}
+
+  build-android-apk:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Configure Android NDK environment
+        shell: bash
+        run: |
+          NDK_DIR=$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)
+          echo "NDK_HOME=${NDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "${GITHUB_ENV}"
+      - name: Install Tauri v2 CLI & build Svelte UI
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui build
+      - name: Enable cdylib crate-type for Android shared library and build APK
+        shell: bash
+        run: |
+          sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
+          cargo tauri android init --ci
+          cargo tauri android build --apk --target aarch64 --ci
+          mkdir -p release-staging
+          APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          cp "${APK_FILE}" release-staging/strata-account-manager-android-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android-arm64
+          path: release-staging/strata-account-manager-android-arm64.apk
+
+  publish-release:
+    name: Attest, Checksum & Publish Release
+    needs: [build-desktop, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist-artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Generate GitHub Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-artifacts/*'
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          name: Strata Account Manager (${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }})
+          generate_release_notes: true
+          files: dist-artifacts/*

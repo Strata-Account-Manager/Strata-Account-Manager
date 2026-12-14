@@ -1,0 +1,58 @@
+//! Single-account Tauri IPC dispatcher delegating cleanly to `tool_executor` for all 24 tools.
+//!
+//! @version 1.0.2
+//! Changelog:
+//! - 1.0.2 (2026-12-14): Delegate all 24 canonical ToolRegistry IDs to tool_executor.rs with Vietnam override forwarding.
+//! - 1.0.1 (2026-12-13): Align AddOrChangeMailTool, CreateGamepassTool, BuyGamepassTool, and GetCookiesTool call signatures.
+//! - 1.0.0 (2026-12-13): Initial tools_dispatch_commands executing single-account tools.
+
+use crate::commands::tool_executor::{ToolEndpoints, execute_tool_for_account, extract_override_token};
+use crate::state::{SamAppState, SamCommandResponse};
+use sam_core::error::SamError;
+use sam_core::storage::VaultRepository;
+use sam_core::tools::ToolOutcome;
+use serde_json::Value;
+use tauri::State;
+use uuid::Uuid;
+
+/// Executes any of the 24 built-in tools on `account_id` using canonical `tool_id` and JSON `params`.
+#[tauri::command]
+pub async fn tools_execute_single(
+    state: State<'_, SamAppState>,
+    tool_id: String,
+    account_id: Uuid,
+    params: Value,
+) -> Result<SamCommandResponse<ToolOutcome>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let mut rec = match store.get(account_id).await {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return Ok(SamCommandResponse::failure(SamError::invalid_input(
+                "Account not found",
+            )));
+        }
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let ep = {
+        let cfg = state.config.read().await;
+        ToolEndpoints::from_config(&cfg)
+    };
+    let override_token = extract_override_token(&params);
+    let outcome = execute_tool_for_account(
+        tool_id.trim(),
+        &state.pipeline,
+        &store,
+        Some(state.audit_logger.as_ref()),
+        &ep,
+        &mut rec,
+        &params,
+        override_token,
+    )
+    .await;
+
+    Ok(SamCommandResponse::success(outcome))
+}

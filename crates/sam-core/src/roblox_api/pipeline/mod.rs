@@ -1,0 +1,25 @@
+//! Unified Roblox HTTP pipeline module exports (CSRF, rate limit, challenge solver, pipeline).
+//!
+//! @version 1.0.1
+//! Changelog:
+//! - 1.0.1 (2026-12-13): Wire split pipeline/types.rs submodule.
+//! - 1.0.0 (2026-12-13): Re-export RobloxHttpPipeline, CsrfTokenCache, RateLimitBackoffPolicy, and challenge solvers.
+
+mod challenge_parser;
+mod csrf_cache;
+mod http_pipeline;
+mod rate_limit;
+mod two_step_solver;
+mod types;
+
+pub use challenge_parser::{
+    ChallengeEnvelopeParser, ChallengeKind, ParsedChallengeEnvelope, TwoStepMediaType,
+};
+pub use csrf_cache::CsrfTokenCache;
+pub use http_pipeline::RobloxHttpPipeline;
+pub use rate_limit::RateLimitBackoffPolicy;
+pub use two_step_solver::{
+    ChallengeReplayHeaders, ChallengeResolution, InteractiveChallengeSignal,
+    MAX_CHALLENGE_ATTEMPTS, TwoStepAutoSolver,
+};
+pub use types::{PipelineRequest, PipelineResponse};

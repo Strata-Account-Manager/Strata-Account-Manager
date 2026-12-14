@@ -1,0 +1,263 @@
+//! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
+//!
+//! @version 1.0.2
+//! Changelog:
+//! - 1.0.2 (2026-12-14): Block launching external Chromium on existing unauthenticated/error vault accounts.
+//! - 1.0.1 (2026-12-13): Align SessionAuthenticator cookie verification call with verify_or_relogin.
+//! - 1.0.0 (2026-12-13): Initial auth_login_commands wiring SessionAuthenticator, ExternalChromiumLauncher, and CrxExtensionUnpacker.
+
+use crate::browser::{CrxExtensionUnpacker, ExternalBrowserLaunchOptions, ExternalChromiumLauncher};
+use crate::commands::vault_dto::AccountViewDto;
+use crate::state::{SamAppState, SamCommandResponse};
+use sam_core::account::{AccountLoginSource, AccountRecord};
+use sam_core::diagnostics::AuditLevel;
+use sam_core::error::SamError;
+use sam_core::region::ContinueAnywayOnceToken;
+use sam_core::roblox_api::auth::SessionAuthenticator;
+use sam_core::security::SecretString;
+use sam_core::storage::VaultRepository;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tauri::State;
+use uuid::Uuid;
+
+/// Outcome of a direct Username+Password or Cookie sign-in flow.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectSignInResultDto {
+    /// Saved secret-free account projection.
+    pub account: AccountViewDto,
+    /// Verified health status label.
+    pub detail: String,
+}
+
+/// Signs in directly using `username`, `password`, and optional 2FA `totp_secret` (`AccountLoginSource::UserPass`).
+/// Enforces `VietnamLoginGuard` and `ProxyRouter` via `RobloxHttpPipeline`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn auth_login_credentials(
+    state: State<'_, SamAppState>,
+    username: String,
+    password: String,
+    totp_secret: Option<String>,
+    group: Option<String>,
+    save_password: Option<bool>,
+    override_token_id: Option<Uuid>,
+) -> Result<SamCommandResponse<DirectSignInResultDto>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    if username.trim().is_empty() || password.is_empty() {
+        return Ok(SamCommandResponse::failure(SamError::invalid_input(
+            "Username and password are required",
+        )));
+    }
+
+    let (auth_url, users_url) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.get_str("roblox.auth_base_url")
+                .unwrap_or("https://auth.roblox.com")
+                .to_owned(),
+            cfg.get_str("roblox.users_base_url")
+                .unwrap_or("https://users.roblox.com")
+                .to_owned(),
+        )
+    };
+
+    let mut rec = AccountRecord::new(username.trim(), AccountLoginSource::UserPass);
+    rec.password = Some(SecretString::new(password));
+    if let Some(totp) = totp_secret.filter(|t| !t.trim().is_empty()) {
+        rec.totp_secret = Some(SecretString::new(totp.trim()));
+    }
+    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
+        rec.group = grp.trim().to_owned();
+    }
+
+    let authenticator = SessionAuthenticator::new(auth_url, users_url);
+    let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
+    let report = match authenticator
+        .login_with_password(&state.pipeline, &mut rec, token)
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    if !save_password.unwrap_or(true) {
+        rec.password = None;
+    }
+
+    let dto = AccountViewDto::from(&rec);
+    if let Err(err) = store.upsert_atomic(rec).await {
+        return Ok(SamCommandResponse::failure(err));
+    }
+
+    state
+        .record_audit(
+            AuditLevel::Info,
+            "auth",
+            &format!("Credential sign-in completed for @{} ({})", dto.username, report.detail),
+        )
+        .await;
+    Ok(SamCommandResponse::success(DirectSignInResultDto {
+        account: dto,
+        detail: report.detail,
+    }))
+}
+
+/// Validates a raw `.ROBLOSECURITY` cookie, resolves the Roblox profile & ban status, and saves to vault.
+#[tauri::command]
+pub async fn auth_login_cookie(
+    state: State<'_, SamAppState>,
+    cookie: String,
+    group: Option<String>,
+    alias: Option<String>,
+    override_token_id: Option<Uuid>,
+) -> Result<SamCommandResponse<DirectSignInResultDto>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let trimmed = cookie
+        .trim()
+        .trim_start_matches(".ROBLOSECURITY=")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if trimmed.len() < 12 {
+        return Ok(SamCommandResponse::failure(SamError::invalid_input(
+            "Provide a valid .ROBLOSECURITY cookie value",
+        )));
+    }
+
+    let (auth_url, users_url) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.get_str("roblox.auth_base_url")
+                .unwrap_or("https://auth.roblox.com")
+                .to_owned(),
+            cfg.get_str("roblox.users_base_url")
+                .unwrap_or("https://users.roblox.com")
+                .to_owned(),
+        )
+    };
+
+    let mut rec = AccountRecord::new(String::new(), AccountLoginSource::Cookie);
+    rec.security_token = Some(SecretString::new(trimmed));
+    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
+        rec.group = grp.trim().to_owned();
+    }
+    if let Some(al) = alias.filter(|a| !a.trim().is_empty()) {
+        rec.alias = al.chars().take(50).collect();
+    }
+
+    let authenticator = SessionAuthenticator::new(auth_url, users_url);
+    let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
+    let report = match authenticator
+        .verify_or_relogin(&state.pipeline, &mut rec, false, token)
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let dto = AccountViewDto::from(&rec);
+    if let Err(err) = store.upsert_atomic(rec).await {
+        return Ok(SamCommandResponse::failure(err));
+    }
+
+    state
+        .record_audit(
+            AuditLevel::Info,
+            "auth",
+            &format!("Cookie sign-in verified for @{} ({})", dto.username, report.detail),
+        )
+        .await;
+    Ok(SamCommandResponse::success(DirectSignInResultDto {
+        account: dto,
+        detail: report.detail,
+    }))
+}
+
+/// Launches an external Chromium browser (Chrome/Edge/Brave) with isolated `--user-data-dir`
+/// and synchronized CRX2/CRX3/ZIP extensions from `SAMData/Extensions/`.
+#[tauri::command]
+pub async fn auth_launch_external_chromium(
+    state: State<'_, SamAppState>,
+    account_id: Uuid,
+    browser_exe: Option<String>,
+    start_url: Option<String>,
+) -> Result<SamCommandResponse<u32>, ()> {
+    if let Ok(store) = state.require_vault().await
+        && let Ok(Some(rec)) = store.get(account_id).await
+        && let Err(err) = rec.require_authenticated_live("External Browser")
+    {
+        return Ok(SamCommandResponse::failure(err));
+    }
+    let exe_path = match browser_exe
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| ExternalChromiumLauncher::discover_browsers().into_iter().next())
+    {
+        Some(p) => p,
+        None => {
+            return Ok(SamCommandResponse::failure(SamError::process_launch(
+                "No Chrome, Edge, or Brave executable was detected on this machine",
+            )));
+        }
+    };
+
+    let ext_src = state.data_dir.join("Extensions");
+    let ext_unpacked = state.data_dir.join("ExtensionsUnpacked");
+    let opts = ExternalBrowserLaunchOptions {
+        account_id,
+        start_url: start_url.unwrap_or_else(|| "https://www.roblox.com/login".to_owned()),
+        proxy_server: None,
+        profiles_root: state.data_dir.join("profiles"),
+        extensions_source_dir: Some(ext_src),
+        extensions_unpacked_root: Some(ext_unpacked),
+    };
+
+    let spec = match ExternalChromiumLauncher::build_command(exe_path, &opts) {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let child = match ExternalChromiumLauncher::spawn(&spec) {
+        Ok(c) => c,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let pid = child.id();
+    let profile_dir = spec.profile_dir.clone();
+    let snapshot_dir = state.data_dir.join("ExtensionStorageSnapshot");
+
+    // Wait in a background thread so storage only syncs after Chromium completely exits.
+    std::thread::spawn(move || {
+        let _ = ExternalChromiumLauncher::wait_and_sync_storage_after_exit(
+            child,
+            &profile_dir,
+            &snapshot_dir,
+        );
+    });
+
+    state
+        .record_audit(
+            AuditLevel::Info,
+            "browser",
+            &format!("Launched isolated external Chromium browser (PID {pid})"),
+        )
+        .await;
+    Ok(SamCommandResponse::success(pid))
+}
+
+/// Synchronizes `SAMData/Extensions/` (CRX2/CRX3/ZIP) 1-to-1 into `SAMData/ExtensionsUnpacked/`.
+#[tauri::command]
+pub async fn auth_sync_extensions_folder(
+    state: State<'_, SamAppState>,
+) -> Result<SamCommandResponse<crate::browser::ExtensionSyncReport>, ()> {
+    let src = state.data_dir.join("Extensions");
+    let unpacked = state.data_dir.join("ExtensionsUnpacked");
+    let res = CrxExtensionUnpacker::sync_extensions_directory(&src, &unpacked);
+    Ok(SamCommandResponse::from_result(res))
+}

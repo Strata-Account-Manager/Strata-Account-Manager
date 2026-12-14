@@ -1,0 +1,59 @@
+# @version 1.0.6
+# Changelog:
+# - 1.0.6 (2026-12-14): Inherit official GitHub Pages homepage from workspace manifest.
+# - 1.0.5 (2026-12-14): Add flate2 and zip workspace dependencies for .docx, .zip, and .tar.gz account export/import codecs.
+# - 1.0.4 (2026-12-13): Add axum, chacha20poly1305, ed25519-dalek, and x25519-dalek for loopback API, mobile companion pairing, and signed updates.
+# - 1.0.3 (2026-12-13): Add base64, tokio-util, and url dependencies for proxy engine and Roblox HTTP pipeline.
+# - 1.0.2 (2026-12-13): Normalize crate manifest header descriptions.
+# - 1.0.1 (2026-12-13): Wire core dependencies (error, zeroize, crypto, vault, totp, importers, geo-ip).
+# - 1.0.0 (2026-12-13): Initial sam-core platform-agnostic library manifest.
+
+[package]
+name = "sam-core"
+description = "Platform-agnostic core engine for Strata Account Manager (SAM)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+blake3.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+crc32c.workspace = true
+crypto_secretbox.workspace = true
+data-encoding.workspace = true
+ed25519-dalek.workspace = true
+flate2.workspace = true
+hmac.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+url.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true
+zip.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true

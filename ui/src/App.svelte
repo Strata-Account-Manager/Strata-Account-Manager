@@ -1,0 +1,114 @@
+<!--
+  Root responsive application shell for Strata Account Manager (SAM).
+  @version 1.0.5
+  Changelog:
+  - 1.0.5 (2026-12-14): Enable mobile bottom-dock responsive workspace layout below 820px for Android & iOS screens.
+  - 1.0.4 (2026-12-14): Mount root ToolExecutionModal popup dialog across all workspaces.
+  - 1.0.3 (2026-12-13): Wire dedicated SignInHubView workspace tab into App.svelte.
+  - 1.0.2 (2026-12-13): Wire full Dark Minimalist multi-workspace shell, Ctrl+K Command Palette, VietnamWarningModal, ToolWarningModal, and all 7 views.
+  - 1.0.0 (2026-12-13): Initial dark minimalist bootstrap view for SAM.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import TopBar from './lib/components/TopBar.svelte';
+  import SidebarNav from './lib/components/SidebarNav.svelte';
+  import CommandPalette from './lib/components/CommandPalette.svelte';
+  import ToastStack from './lib/components/ToastStack.svelte';
+  import VietnamWarningModal from './lib/modals/VietnamWarningModal.svelte';
+  import ToolWarningModal from './lib/modals/ToolWarningModal.svelte';
+  import ToolExecutionModal from './lib/modals/ToolExecutionModal.svelte';
+  import InteractiveChallengeModal from './lib/modals/InteractiveChallengeModal.svelte';
+  import VaultUnlockView from './views/accounts/VaultUnlockView.svelte';
+  import AccountsDeckView from './views/accounts/AccountsDeckView.svelte';
+  import SignInHubView from './views/auth/SignInHubView.svelte';
+  import ServersExplorerView from './views/servers/ServersExplorerView.svelte';
+  import ToolsStudioView from './views/tools/ToolsStudioView.svelte';
+  import ProxyPoolView from './views/proxies/ProxyPoolView.svelte';
+  import RemoteHubView from './views/settings/RemoteHubView.svelte';
+  import SettingsView from './views/settings/SettingsView.svelte';
+  import LiveConsoleView from './views/console/LiveConsoleView.svelte';
+  import { appStore } from './lib/stores/app-state.svelte';
+
+  function handleKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      appStore.commandPaletteOpen = !appStore.commandPaletteOpen;
+    } else if (event.key === 'Escape') {
+      appStore.commandPaletteOpen = false;
+    }
+  }
+
+  onMount(() => {
+    void appStore.hydrateAll();
+  });
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+<div class="app-frame">
+  <TopBar />
+
+  <div class="workspace-body">
+    <SidebarNav />
+    <main class="stage">
+      {#if !appStore.vaultStatus.unlocked && appStore.activeTab === 'accounts'}
+        <VaultUnlockView />
+      {:else if appStore.activeTab === 'accounts'}
+        <AccountsDeckView />
+      {:else if appStore.activeTab === 'signin'}
+        <SignInHubView />
+      {:else if appStore.activeTab === 'servers'}
+        <ServersExplorerView />
+      {:else if appStore.activeTab === 'tools'}
+        <ToolsStudioView />
+      {:else if appStore.activeTab === 'proxies'}
+        <ProxyPoolView />
+      {:else if appStore.activeTab === 'remote'}
+        <RemoteHubView />
+      {:else if appStore.activeTab === 'settings'}
+        <SettingsView />
+      {:else}
+        <LiveConsoleView />
+      {/if}
+    </main>
+  </div>
+
+  <CommandPalette />
+  <ToolExecutionModal />
+  <VietnamWarningModal />
+  <ToolWarningModal />
+  <InteractiveChallengeModal />
+  <ToastStack />
+</div>
+
+<style>
+  .app-frame {
+    position: relative;
+    z-index: 1;
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .workspace-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  @media (max-width: 820px) {
+    .workspace-body {
+      flex-direction: column-reverse;
+    }
+  }
+</style>

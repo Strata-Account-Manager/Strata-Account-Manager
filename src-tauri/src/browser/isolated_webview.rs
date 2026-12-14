@@ -1,0 +1,211 @@
+//! Per-account isolated native Tauri WebView manager with `VietnamLoginGuard` and loopback proxy binding.
+//!
+//! @version 1.0.3
+//! Changelog:
+//! - 1.0.3 (2026-12-14): Gate desktop-only WebviewWindowBuilder methods behind #[cfg(desktop)] for clean Android/iOS mobile compilation.
+//! - 1.0.2 (2026-12-13): Use LocalAuthRelayHandle returned by LocalLoopbackProxyBridge::start.
+//! - 1.0.1 (2026-12-13): Align ProbeTransport::Proxy and VietnamLoginAdvisory payload fields with sam-core.
+
+use sam_core::error::{SamError, SamResult};
+use sam_core::proxy::{LocalAuthRelayHandle, LocalLoopbackProxyBridge, ProxyProfile};
+use sam_core::region::{
+    ContinueAnywayOnceToken, LoginTouchpoint, ProbeTransport, RegionLoginGate, RegionVerdict,
+    VietnamLoginAdvisory,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tokio::sync::Mutex;
+use url::Url;
+use uuid::Uuid;
+
+/// Outcome of requesting an isolated account WebView window.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum OpenWebviewOutcome {
+    /// Window opened and bound to an isolated profile directory.
+    Opened {
+        /// Unique Tauri WebView window label.
+        window_label: String,
+        /// Isolated profile storage directory on disk.
+        data_directory: String,
+        /// Optional loopback proxy URL bound to this WebView.
+        proxy_url: Option<String>,
+    },
+    /// Blocked before navigation because the exit IP belongs to Vietnam (`VN`).
+    VietnamWarning {
+        /// Standardized English Vietnam advisory payload.
+        advisory: VietnamLoginAdvisory,
+    },
+}
+
+struct ActiveWebviewSession {
+    window_label: String,
+    proxy_bridge: Option<LocalAuthRelayHandle>,
+}
+
+/// Manages isolated per-account native OS WebView sessions and their lifecycle resources.
+pub struct IsolatedWebviewManager {
+    profiles_root: PathBuf,
+    sessions: Mutex<HashMap<Uuid, ActiveWebviewSession>>,
+}
+
+impl IsolatedWebviewManager {
+    /// Creates a new manager storing per-account WebView data folders inside `profiles_root`.
+    pub fn new(profiles_root: impl Into<PathBuf>) -> Self {
+        Self {
+            profiles_root: profiles_root.into(),
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Computes the isolated data directory path for `account_id`.
+    pub fn profile_dir_for(&self, account_id: Uuid) -> PathBuf {
+        self.profiles_root
+            .join(format!("webview_{}", account_id.simple()))
+    }
+
+    /// Evaluates `VietnamLoginGuard` and opens a dedicated WebView window for `account_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn open_for_account<R: RegionLoginGate>(
+        &self,
+        app: &AppHandle,
+        region_guard: &Arc<R>,
+        account_id: Uuid,
+        username: &str,
+        target_url: &str,
+        proxy: Option<&ProxyProfile>,
+        one_time_override: Option<&ContinueAnywayOnceToken>,
+    ) -> SamResult<OpenWebviewOutcome> {
+        let probe_transport = match proxy {
+            Some(p) => ProbeTransport::Proxy {
+                display_label: p.name.clone(),
+                proxy_url: p.to_transport_url(),
+            },
+            None => ProbeTransport::Direct,
+        };
+
+        let verdict = region_guard
+            .evaluate_before_login(
+                LoginTouchpoint::BrowserInteractiveLogin,
+                &probe_transport,
+                one_time_override,
+            )
+            .await?;
+
+        if let RegionVerdict::VietnamWarning(advisory) = verdict {
+            return Ok(OpenWebviewOutcome::VietnamWarning { advisory });
+        }
+
+        let parsed_url = Url::parse(target_url)
+            .map_err(|err| SamError::invalid_input(format!("Invalid target WebView URL: {err}")))?;
+        let data_dir = self.profile_dir_for(account_id);
+        std::fs::create_dir_all(&data_dir)?;
+
+        #[cfg(not(desktop))]
+        {
+            let _ = (app, username, parsed_url);
+            return Err(SamError::platform_unsupported(
+                "Multi-window isolated WebView is only available on desktop platforms",
+            ));
+        }
+
+        #[cfg(desktop)]
+        {
+            let label = format!("sam_acc_{}", &account_id.simple().to_string()[..12]);
+            if let Some(existing) = app.get_webview_window(&label) {
+                let _ = existing.set_focus();
+                return Ok(OpenWebviewOutcome::Opened {
+                    window_label: label,
+                    data_directory: data_dir.display().to_string(),
+                    proxy_url: None,
+                });
+            }
+
+            let mut bridge_opt = None;
+            let mut proxy_url_opt = None;
+            if let Some(profile) = proxy {
+                let bridge = LocalLoopbackProxyBridge::start(profile.clone()).await?;
+                let url_str = format!("http://{}", bridge.listen_addr());
+                proxy_url_opt = Some(url_str);
+                bridge_opt = Some(bridge);
+            }
+
+            let mut builder =
+                WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
+                    .title(format!("SAM Browser — @{username}"))
+                    .inner_size(1040.0, 720.0)
+                    .data_directory(data_dir.clone());
+
+            if let Some(ref p_url) = proxy_url_opt {
+                let parsed_proxy = Url::parse(p_url).map_err(|err| {
+                    SamError::internal(format!("Invalid loopback relay proxy URL: {err}"))
+                })?;
+                builder = builder.proxy_url(parsed_proxy);
+            }
+
+            builder.build().map_err(|err| {
+                SamError::process_launch(format!("Failed opening isolated WebView window: {err}"))
+            })?;
+
+            let mut sessions = self.sessions.lock().await;
+            if let Some(prev) = sessions.insert(
+                account_id,
+                ActiveWebviewSession {
+                    window_label: label.clone(),
+                    proxy_bridge: bridge_opt,
+                },
+            ) && let Some(bridge) = prev.proxy_bridge
+            {
+                bridge.shutdown();
+            }
+
+            Ok(OpenWebviewOutcome::Opened {
+                window_label: label,
+                data_directory: data_dir.display().to_string(),
+                proxy_url: proxy_url_opt,
+            })
+        }
+    }
+
+    /// Closes an account's isolated WebView window and stops its loopback proxy relay.
+    pub async fn close_for_account(&self, app: &AppHandle, account_id: Uuid) -> bool {
+        let removed = self.sessions.lock().await.remove(&account_id);
+        if let Some(session) = removed {
+            #[cfg(desktop)]
+            if let Some(win) = app.get_webview_window(&session.window_label) {
+                let _ = win.close();
+            }
+            #[cfg(not(desktop))]
+            let _ = (app, &session.window_label);
+            if let Some(bridge) = session.proxy_bridge {
+                bridge.shutdown();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Closes all active account WebViews and shuts down every loopback proxy relay on app exit.
+    pub async fn close_all(&self, app: &AppHandle) {
+        let drained: Vec<ActiveWebviewSession> = {
+            let mut map = self.sessions.lock().await;
+            map.drain().map(|(_, s)| s).collect()
+        };
+        for session in drained {
+            #[cfg(desktop)]
+            if let Some(win) = app.get_webview_window(&session.window_label) {
+                let _ = win.close();
+            }
+            #[cfg(not(desktop))]
+            let _ = (app, &session.window_label);
+            if let Some(bridge) = session.proxy_bridge {
+                bridge.shutdown();
+            }
+        }
+    }
+}

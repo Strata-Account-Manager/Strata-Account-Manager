@@ -1,0 +1,1854 @@
+<!DOCTYPE html>
+<!-- @version 1.2.0 -->
+<!-- Changelog: 1.2.0 (2026-12-14) - Add Open Graph social preview banner, prominent high-up Donate buttons in sticky nav and hero CTA smoothly scrolling to #donate, and refined QR support section. -->
+<!-- Changelog: 1.1.0 (2026-12-14) - Full GitHub Pages redesign with frosted sticky navigation, interactive app preview, 6-column bento architecture, filterable 24-tool showcase, cross-platform matrix, copyable SHA-256 verification, and VietQR/EVM support cards. -->
+<!-- Changelog: 1.0.0 (2026-12-13) - Initial Strata Account Manager landing page. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#050608" />
+  <title>Strata Account Manager (SAM) — Portable Multi-Account &amp; Multi-Instance Manager</title>
+  <meta
+    name="description"
+    content="Open-source GNU GPLv3 portable multi-account and multi-instance manager built in Rust, Tauri v2, and Svelte 5 for Windows, macOS, Linux, Android, and iOS."
+  />
+  <meta property="og:title" content="Strata Account Manager (SAM)" />
+  <meta property="og:description" content="Portable, open-source multi-account &amp; multi-instance manager built in Rust, Tauri v2, and Svelte 5." />
+  <meta property="og:image" content="./social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+  <link rel="icon" type="image/svg+xml" href="./strata-logo.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050608;
+      --sf: #101116;
+      --sf2: #16171d;
+      --line: rgba(255, 255, 255, 0.07);
+      --line-strong: rgba(255, 255, 255, 0.14);
+      --ink: #F5F5F7;
+      --mu: rgba(245, 245, 247, 0.64);
+      --dim: rgba(245, 245, 247, 0.42);
+      --blue: #7FB2FF;
+      --purple: #C7B8FF;
+      --green: #30D158;
+      --amber: #FF9F0A;
+      --red: #FF453A;
+      --r-lg: 28px;
+      --r-md: 20px;
+      --r-sm: 14px;
+      --r-pill: 999px;
+      --nav-h: 64px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg);
+      color: var(--ink);
+      overflow-x: hidden;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 760px;
+      background:
+        radial-gradient(60% 55% at 50% -10%, rgba(91, 108, 255, 0.22) 0%, rgba(168, 85, 247, 0.06) 52%, transparent 100%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font-family: inherit;
+    }
+
+    .wrap {
+      width: min(1120px, calc(100% - 48px));
+      margin: 0 auto;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Sticky 64px frosted navigation */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: var(--nav-h);
+      background: rgba(10, 11, 16, 0.68);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .nav-inner {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      flex-shrink: 0;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: block;
+    }
+
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      background: rgba(127, 178, 255, 0.14);
+      border: 1px solid rgba(127, 178, 255, 0.28);
+      color: var(--blue);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .nav-links a {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--mu);
+      transition: color 0.18s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 18px;
+      border-radius: var(--r-pill);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.16s ease, background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+      white-space: nowrap;
+    }
+
+    .pill-btn:active {
+      transform: scale(0.98);
+    }
+
+    .pill-white {
+      background: var(--ink);
+      color: #050608;
+    }
+
+    .pill-white:hover {
+      opacity: 0.9;
+    }
+
+    .pill-ghost {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--ink);
+      border-color: var(--line-strong);
+    }
+
+    .pill-ghost:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    .pill-donate {
+      background: linear-gradient(135deg, rgba(234, 74, 170, 0.18), rgba(199, 184, 255, 0.18));
+      color: #ffd6ef;
+      border-color: rgba(234, 74, 170, 0.42);
+    }
+
+    .pill-donate:hover {
+      background: linear-gradient(135deg, rgba(234, 74, 170, 0.28), rgba(199, 184, 255, 0.26));
+      border-color: rgba(234, 74, 170, 0.72);
+    }
+
+    .hero-banner-wrap {
+      max-width: 880px;
+      margin: 40px auto 0;
+      border-radius: var(--r-lg);
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+    }
+
+    .hero-banner-wrap img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .nav-toggle {
+      display: none;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .mobile-drawer {
+      display: none;
+      position: fixed;
+      inset: var(--nav-h) 0 auto 0;
+      background: rgba(10, 11, 16, 0.96);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-bottom: 1px solid var(--line);
+      padding: 20px 24px 28px;
+      z-index: 49;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .mobile-drawer.open {
+      display: flex;
+    }
+
+    .mobile-drawer a {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--mu);
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .mobile-drawer a:last-of-type {
+      border-bottom: none;
+    }
+
+    /* Typography */
+    .kicker {
+      display: inline-block;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: linear-gradient(90deg, var(--blue), var(--purple));
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 18px;
+    }
+
+    .h1 {
+      font-size: clamp(40px, 6.6vw, 86px);
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.045em;
+      margin: 0 0 24px;
+      color: var(--ink);
+    }
+
+    .h2 {
+      font-size: clamp(30px, 4.6vw, 58px);
+      font-weight: 800;
+      line-height: 1.04;
+      letter-spacing: -0.04em;
+      margin: 0 0 16px;
+      color: var(--ink);
+    }
+
+    .lede {
+      font-size: clamp(16px, 1.8vw, 20px);
+      line-height: 1.55;
+      color: var(--mu);
+      max-width: 740px;
+      margin: 0 auto;
+      letter-spacing: -0.015em;
+    }
+
+    section {
+      padding: 92px 0;
+    }
+
+    .section-head {
+      text-align: center;
+      margin-bottom: 48px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 96px 0 64px;
+      text-align: center;
+    }
+
+    .hero-ctas {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-top: 32px;
+      flex-wrap: wrap;
+    }
+
+    .hero-ctas .pill-btn {
+      padding: 13px 26px;
+      font-size: 15px;
+    }
+
+    .version-note {
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 56px;
+      padding: 18px;
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+    }
+
+    .stat-item {
+      padding: 12px 14px;
+      text-align: center;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+
+    .stat-item:last-child {
+      border-right: none;
+    }
+
+    .stat-val {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+
+    .stat-lbl {
+      font-size: 13px;
+      color: var(--dim);
+    }
+
+    /* Interactive App Window Preview */
+    .preview-shell {
+      margin-top: 36px;
+      background: var(--sf);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-lg);
+      overflow: hidden;
+      text-align: left;
+      box-shadow: 0 32px 96px rgba(0, 0, 0, 0.55);
+    }
+
+    .preview-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 18px;
+      background: rgba(255, 255, 255, 0.025);
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+
+    .win-dots {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .win-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    .preview-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .ptab {
+      height: 30px;
+      padding: 0 13px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--mu);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .ptab.active {
+      background: rgba(127, 178, 255, 0.16);
+      border-color: rgba(127, 178, 255, 0.42);
+      color: var(--ink);
+    }
+
+    .preview-badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--green);
+      background: rgba(48, 209, 88, 0.12);
+      border: 1px solid rgba(48, 209, 88, 0.3);
+      padding: 4px 10px;
+      border-radius: var(--r-pill);
+    }
+
+    .preview-body {
+      padding: 22px;
+      min-height: 230px;
+    }
+
+    .preview-pane {
+      display: none;
+    }
+
+    .preview-pane.active {
+      display: grid;
+      gap: 12px;
+    }
+
+    .mock-cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .mock-card {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+
+    .dot-green { background: var(--green); }
+    .dot-amber { background: var(--amber); }
+    .dot-red { background: var(--red); }
+
+    .mini-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--mu);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .mini-chip.ok {
+      background: rgba(48, 209, 88, 0.14);
+      color: var(--green);
+    }
+
+    .mini-chip.warn {
+      background: rgba(255, 159, 10, 0.14);
+      color: var(--amber);
+    }
+
+    .mini-chip.err {
+      background: rgba(255, 69, 58, 0.14);
+      color: var(--red);
+    }
+
+    .mini-chip.blue {
+      background: rgba(127, 178, 255, 0.14);
+      color: var(--blue);
+    }
+
+    .mock-transfer-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .mock-fmt {
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: rgba(127, 178, 255, 0.06);
+      text-align: center;
+    }
+
+    .mock-fmt.arch {
+      background: rgba(199, 184, 255, 0.06);
+      border-color: rgba(199, 184, 255, 0.28);
+    }
+
+    .mock-fmt strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 2px;
+    }
+
+    .mock-fmt span {
+      font-size: 11.5px;
+      color: var(--mu);
+    }
+
+    /* 6-column Bento */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 34px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: var(--line-strong);
+      background: var(--sf2);
+    }
+
+    .w6 { grid-column: span 6; }
+    .w3 { grid-column: span 3; }
+
+    .card-tag {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--blue);
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: clamp(22px, 2.4vw, 28px);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.15;
+      margin: 0 0 12px;
+      color: var(--ink);
+    }
+
+    .card p {
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--mu);
+      margin: 0;
+    }
+
+    .spec-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 22px;
+    }
+
+    .spec-pill {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      padding: 6px 12px;
+      border-radius: var(--r-pill);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    /* Filterable 24-Tool Showcase */
+    .tool-filter-bar {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+
+    .tool-filter {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--line-strong);
+      background: var(--sf);
+      color: var(--mu);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .tool-filter.active {
+      background: rgba(127, 178, 255, 0.16);
+      border-color: rgba(127, 178, 255, 0.45);
+      color: var(--ink);
+    }
+
+    .tool-catalog {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .tool-item {
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tool-item.hidden {
+      display: none;
+    }
+
+    .tool-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .tool-item strong {
+      font-size: 14.5px;
+      letter-spacing: -0.015em;
+    }
+
+    .tool-item p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--mu);
+      line-height: 1.5;
+    }
+
+    /* Platform Matrix (.cmp) */
+    .cmp {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      overflow: hidden;
+    }
+
+    .cmp-row {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 20px;
+      padding: 22px 28px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .cmp-row:last-child {
+      border-bottom: none;
+    }
+
+    .cmp-group {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .cmp-list {
+      font-size: 14.5px;
+      color: var(--mu);
+      line-height: 1.55;
+      min-width: 0;
+    }
+
+    .cmp-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--green);
+      white-space: nowrap;
+    }
+
+    .check-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(48, 209, 88, 0.14);
+      color: var(--green);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* 3-column Tiles */
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .tile {
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 32px;
+      min-width: 0;
+    }
+
+    .tile-num {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 16px;
+      display: block;
+    }
+
+    .tile h3 {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin: 0 0 10px;
+      color: var(--ink);
+    }
+
+    .tile p {
+      font-size: 14.5px;
+      color: var(--mu);
+      line-height: 1.6;
+      margin: 0;
+    }
+
+    /* Verify box */
+    .verify-box {
+      max-width: 980px;
+      margin: 24px auto 0;
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 28px 32px;
+    }
+
+    .verify-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .verify-head h3 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .code-block {
+      margin: 0;
+      padding: 16px 18px;
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      border: 1px solid var(--line-strong);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--blue);
+      overflow-x: auto;
+      line-height: 1.65;
+    }
+
+    /* Guides strip */
+    .guides-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .guide-link {
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+      min-width: 0;
+    }
+
+    .guide-link:hover {
+      border-color: var(--line-strong);
+      background: var(--sf2);
+      transform: translateY(-2px);
+    }
+
+    .guide-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .guide-meta {
+      font-size: 12px;
+      color: var(--dim);
+      word-break: break-word;
+    }
+
+    /* Support & Download Section */
+    .support-shell {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 40px;
+    }
+
+    .download-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding-bottom: 28px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+
+    .download-bar h3 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin: 0 0 6px;
+    }
+
+    .download-bar p {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--mu);
+    }
+
+    .dl-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .support-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    .support-card {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .support-card h4 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin: 0 0 6px;
+      color: var(--ink);
+    }
+
+    .support-sub {
+      font-size: 13.5px;
+      color: var(--mu);
+      margin: 0;
+    }
+
+    .qr-frame {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 12px;
+      width: 210px;
+      max-width: 100%;
+      margin: 4px auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 210px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .qr-frame img,
+    .qr-frame svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 8px;
+    }
+
+    .qr-fallback {
+      display: none;
+      text-align: center;
+      color: #111827;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 16px;
+      line-height: 1.4;
+    }
+
+    .qr-frame.fallback .qr-fallback { display: block; }
+    .qr-frame.fallback img { display: none; }
+
+    .bank-meta {
+      display: grid;
+      gap: 6px;
+      font-size: 13.5px;
+      color: var(--mu);
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+
+    .bank-meta strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .mono-pill {
+      background: var(--sf);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      color: var(--ink);
+      word-break: break-all;
+      line-height: 1.5;
+    }
+
+    .evm-chains {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chain-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--mu);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      padding: 5px 10px;
+      border-radius: var(--r-pill);
+    }
+
+    .copy-btn {
+      width: 100%;
+      justify-content: center;
+    }
+
+    .copy-btn.copied {
+      border-color: rgba(48, 209, 88, 0.45);
+      color: var(--green);
+      background: rgba(48, 209, 88, 0.08);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 40px 0 56px;
+      margin-top: 40px;
+    }
+
+    .footer-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      color: var(--dim);
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links a {
+      color: var(--mu);
+      transition: color 0.18s ease;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    .disclaimer {
+      font-size: 12.5px;
+      color: var(--dim);
+      line-height: 1.55;
+      margin: 0;
+    }
+
+    /* Scroll reveal */
+    .reveal {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 0.55s ease, transform 0.55s ease;
+    }
+
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .reveal {
+        opacity: 1;
+        transform: none;
+        transition: none;
+      }
+      html {
+        scroll-behavior: auto;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .stats-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .stat-item:nth-child(2) { border-right: none; }
+      .w3 { grid-column: span 6; }
+      .tiles, .mock-cards, .tool-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .guides-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .support-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 768px) {
+      .nav-links { display: none; }
+      .nav-toggle { display: inline-flex; }
+      .cmp-row {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        padding: 18px 20px;
+      }
+      .tiles, .mock-cards, .tool-catalog { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 540px) {
+      .wrap { width: calc(100% - 32px); }
+      section { padding: 64px 0; }
+      .hero { padding: 72px 0 44px; }
+      .stats-strip {
+        grid-template-columns: 1fr;
+        padding: 12px 16px;
+      }
+      .stat-item {
+        border-right: none;
+        border-bottom: 1px solid var(--line);
+        padding: 12px 4px;
+      }
+      .stat-item:last-child { border-bottom: none; }
+      .card, .tile, .support-shell, .verify-box { padding: 22px; }
+      .guides-grid { grid-template-columns: 1fr; }
+      .mock-transfer-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+      .nav-actions .pill-btn { padding: 7px 14px; font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a href="#" class="brand" aria-label="Strata Account Manager Home">
+        <img src="./strata-logo.svg" alt="Strata Account Manager logo" width="28" height="28" />
+        <span>Strata Account Manager</span>
+        <span class="brand-tag">SAM</span>
+      </a>
+
+      <ul class="nav-links">
+        <li><a href="#features">Architecture</a></li>
+        <li><a href="#tools">24 Tools</a></li>
+        <li><a href="#platforms">Platforms</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="#guides">Guides</a></li>
+        <li><a href="#support">Support</a></li>
+      </ul>
+
+      <div class="nav-actions">
+        <a href="#donate" class="pill-btn pill-donate">Donate ♥</a>
+        <a href="#download" class="pill-btn pill-white">Download</a>
+        <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile Navigation">
+    <a href="#features">Architecture</a>
+    <a href="#tools">24 Tools</a>
+    <a href="#platforms">Platforms</a>
+    <a href="#security">Security</a>
+    <a href="#guides">Guides</a>
+    <a href="#support">Support</a>
+    <a href="#download">Download</a>
+  </nav>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="wrap">
+        <span class="kicker">GNU GPLv3 • Rust + Tauri v2 + Svelte 5 • Portable Click-and-Run</span>
+        <h1 class="h1">One Portable Vault.<br />Every Account &amp; Platform.</h1>
+        <p class="lede">
+          Strata Account Manager (SAM) is a lightweight, open-source multi-account and multi-instance desktop &amp; mobile companion—engineered with Argon2id + AES-256-GCM encryption, per-account proxy isolation, and 24 modular account tools.
+        </p>
+
+        <div class="hero-ctas">
+          <a href="#download" class="pill-btn pill-white" id="hero-download-btn">Download SAM</a>
+          <a href="#donate" class="pill-btn pill-donate">Donate ♥</a>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost">View Source on GitHub</a>
+        </div>
+        <div class="version-note" id="live-version-badge">Portable Release • Windows • macOS • Linux • Android</div>
+
+        <div class="hero-banner-wrap reveal">
+          <img src="./social-preview.png" alt="Strata Account Manager Official Banner" />
+        </div>
+
+        <div class="stats-strip reveal">
+          <div class="stat-item">
+            <div class="stat-val">~7.5 MB</div>
+            <div class="stat-lbl">Single Portable Executable</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-val">~23 MB RAM</div>
+            <div class="stat-lbl">Native OS WebView Runtime</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-val">24 Tools</div>
+            <div class="stat-lbl">14 Batch + 10 Single-Safe</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-val">6 Formats</div>
+            <div class="stat-lbl">.tsv • .docx • .json • .zip • .tar.gz • .zstd</div>
+          </div>
+        </div>
+
+        <!-- Interactive App Preview -->
+        <div class="preview-shell reveal" aria-label="Interactive Strata Account Manager Preview">
+          <div class="preview-bar">
+            <div class="win-dots" aria-hidden="true">
+              <span class="win-dot"></span>
+              <span class="win-dot"></span>
+              <span class="win-dot"></span>
+            </div>
+            <div class="preview-tabs" role="tablist">
+              <button type="button" class="ptab active" data-pane="pane-deck">Accounts Deck</button>
+              <button type="button" class="ptab" data-pane="pane-rename">Batch Rename</button>
+              <button type="button" class="ptab" data-pane="pane-inspect">Batch Inspector</button>
+              <button type="button" class="ptab" data-pane="pane-transfer">6-Format Export/Import</button>
+            </div>
+            <span class="preview-badge">Portable SAMData/</span>
+          </div>
+
+          <div class="preview-body">
+            <!-- Pane 1: Accounts Deck -->
+            <div class="preview-pane active" id="pane-deck">
+              <div class="mock-cards">
+                <div class="mock-card">
+                  <div class="mock-row">
+                    <strong><span class="status-dot dot-green"></span>@StrataMain</strong>
+                    <span class="mini-chip ok">valid</span>
+                  </div>
+                  <div class="mock-row">
+                    <span class="mini-chip">001 Main</span>
+                    <span class="mini-chip blue">user_pass • 2FA</span>
+                    <span class="mini-chip">R$ 4,250</span>
+                  </div>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-row">
+                    <strong><span class="status-dot dot-green"></span>@QuickScanAlt</strong>
+                    <span class="mini-chip ok">valid</span>
+                  </div>
+                  <div class="mock-row">
+                    <span class="mini-chip">002 Alts</span>
+                    <span class="mini-chip">quick_login</span>
+                    <span class="mini-chip">R$ 820</span>
+                  </div>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-row">
+                    <strong><span class="status-dot dot-red"></span>@PendingCookie</strong>
+                    <span class="mini-chip warn">pending</span>
+                  </div>
+                  <div class="mock-row">
+                    <span class="mini-chip">003 Queue</span>
+                    <span class="mini-chip">cookie</span>
+                    <span class="mini-chip err">Unverified</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mock-row" style="color: var(--mu); font-size: 12.5px; padding-top: 4px;">
+                <span>Quick Launch Dock: Place ID, Server JobId, or VIP Share URL • Multi-Instance persisted in SAMData/config.toml</span>
+                <span class="mini-chip blue">Ctrl+K Palette</span>
+              </div>
+            </div>
+
+            <!-- Pane 2: Batch Rename -->
+            <div class="preview-pane" id="pane-rename">
+              <div class="mock-card">
+                <div class="mock-row">
+                  <strong>Change Display Name — Template Builder</strong>
+                  <span class="mini-chip ok">Batch + Single</span>
+                </div>
+                <div class="mono-pill" style="padding: 10px 14px; font-size: 13px;">
+                  Strata_[random_char:4]_[random_num:3]
+                </div>
+                <div class="spec-pills" style="margin-top: 6px;">
+                  <span class="spec-pill">[random_char:4]</span>
+                  <span class="spec-pill">[random_num:4]</span>
+                  <span class="spec-pill">[random_alnum:4]</span>
+                  <span class="spec-pill">[random_word]</span>
+                  <span class="spec-pill">[index:3]</span>
+                  <span class="spec-pill">[username]</span>
+                </div>
+                <div class="mock-row" style="padding-top: 6px;">
+                  <span style="color: var(--green); font-weight: 600;">Live Preview: Strata_KxPq_742 • Strata_mZrT_109 • Strata_bNvW_883</span>
+                  <span class="mini-chip ok">15 / 20 chars</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane 3: Batch Inspector -->
+            <div class="preview-pane" id="pane-inspect">
+              <div class="mock-card">
+                <div class="mock-row">
+                  <strong>Batch Account &amp; Avatar Inspector (Multi-Delimiter)</strong>
+                  <span class="mini-chip blue">Delimiters: , ; / space newline</span>
+                </div>
+                <div class="mock-row" style="padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.03);">
+                  <span><strong>@Roblox</strong> <span class="mini-chip">ID: 1</span> <span class="mini-chip">Created: 2006-02-27</span></span>
+                  <span class="mini-chip ok">Active • R15</span>
+                </div>
+                <div class="mock-row" style="padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.03);">
+                  <span><strong>@builderman</strong> <span class="mini-chip">ID: 156</span> <span class="mini-chip">Created: 2006-04-06</span></span>
+                  <span class="mini-chip ok">Active • R15</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pane 4: 6-Format Export/Import -->
+            <div class="preview-pane" id="pane-transfer">
+              <div class="mock-transfer-grid">
+                <div class="mock-fmt"><strong>.tsv</strong><span>Tab-Separated</span></div>
+                <div class="mock-fmt"><strong>.docx</strong><span>Word Table</span></div>
+                <div class="mock-fmt"><strong>.json</strong><span>SAM JSON</span></div>
+              </div>
+              <div class="mock-transfer-grid">
+                <div class="mock-fmt arch"><strong>.zip</strong><span>ZIP Bundle</span></div>
+                <div class="mock-fmt arch"><strong>.tar.gz</strong><span>GZIP TAR</span></div>
+                <div class="mock-fmt arch"><strong>.zstd</strong><span>Zstandard</span></div>
+              </div>
+              <div class="mock-row" style="color: var(--mu); font-size: 12.5px;">
+                <span>Native OS Save As &amp; Open File dialogs on Windows, macOS, and Linux with atomic writes and 32 MiB bomb guards.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Architecture Bento -->
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">Core Architecture</span>
+          <h2 class="h2">Engineered for speed &amp; safety.</h2>
+          <p class="lede">Zero embedded Chromium bloat. Every subsystem is written in memory-safe Rust with strict single-responsibility boundaries.</p>
+        </div>
+
+        <div class="bento">
+          <article class="card w6 reveal">
+            <div>
+              <div class="card-tag">Encrypted Portable Vault (.samv) &amp; 6-Format Transfer</div>
+              <h3>Argon2id + AES-256-GCM Vault With Native Save/Open Dialogs.</h3>
+              <p>
+                Every credential is encrypted at rest inside a portable binary vault using 64 MiB Argon2id or native OS Keyring sealing (Windows DPAPI, macOS Keychain, Linux Secret Service) with a 64-byte CRC32C header bound as AAD, atomic writes, and 6-hour rolling backups. Export or import losslessly via native OS file dialogs across six formats.
+              </p>
+            </div>
+            <div class="spec-pills">
+              <span class="spec-pill">Argon2id 64 MiB</span>
+              <span class="spec-pill">AES-256-GCM + CRC32C AAD</span>
+              <span class="spec-pill">.tsv / .docx / .json</span>
+              <span class="spec-pill">.zip / .tar.gz / .zstd</span>
+              <span class="spec-pill">1-Click Legacy Migration</span>
+            </div>
+          </article>
+
+          <article class="card w3 reveal">
+            <div>
+              <div class="card-tag">Per-Account Proxy Engine 2.0</div>
+              <h3>Strict Routing &amp; Vietnam Login Guard.</h3>
+              <p>
+                Every HTTP call and isolated WebView flows through ProxyRouter with HTTP, HTTPS, SOCKS4, and SOCKS5 support, a local loopback auth relay, 6 pool strategies, IP collision verification, and automatic exit-IP region advisories before every login.
+              </p>
+            </div>
+            <div class="spec-pills">
+              <span class="spec-pill">Loopback SOCKS5 Relay</span>
+              <span class="spec-pill">6 Pool Modes</span>
+              <span class="spec-pill">Exit-IP Guard</span>
+            </div>
+          </article>
+
+          <article class="card w3 reveal">
+            <div>
+              <div class="card-tag">5 Onboarding &amp; Sign-In Flows</div>
+              <h3>Official 2-Way Quick Login QR &amp; Isolated Browsers.</h3>
+              <p>
+                Sign in via Username + Password (with automatic RFC 6238 TOTP 2FA), Cookie verification, live official Roblox Quick Login QR / 6-character code polling, isolated WebView or external Chromium with CRX2/CRX3 extension sync, or bulk paste.
+              </p>
+            </div>
+            <div class="spec-pills">
+              <span class="spec-pill">Official QR + Polling</span>
+              <span class="spec-pill">Auto TOTP 2FA</span>
+              <span class="spec-pill">CRX2/CRX3 Sync</span>
+            </div>
+          </article>
+
+          <article class="card w6 reveal">
+            <div>
+              <div class="card-tag">Native Multi-Instance, Servers Explorer &amp; Batch Inspector</div>
+              <h3>Pure-Rust Multi-Instance, TCP RTT Probe &amp; Multi-Account Lookup.</h3>
+              <p>
+                Run multiple client instances natively without third-party helper binaries, toggle Error 773 cookie locking, merge FastFlags atomically across Bloxstrap, Fishstrap, Official Player, and Sober, tile windows automatically, inspect dozens of accounts at once (username, user ID, creation date, worn avatar, saved outfits), and auto-save all explorer inputs inside portable <code>SAMData/</code>.
+              </p>
+            </div>
+            <div class="spec-pills">
+              <span class="spec-pill">Native Multi-Instance</span>
+              <span class="spec-pill">Error 773 Lock</span>
+              <span class="spec-pill">Atomic FastFlags</span>
+              <span class="spec-pill">48x48 Player Finder</span>
+              <span class="spec-pill">Batch User + Created Date</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Filterable 24 Tools Showcase -->
+    <section id="tools">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">24-Tool Automation Studio</span>
+          <h2 class="h2">Batch power. Single-account safety.</h2>
+          <p class="lede">14 high-throughput batch tools stream live progress in a centered modal, while 10 high-impact actions automatically lock to single-account mode when multiple accounts are selected.</p>
+        </div>
+
+        <div class="tool-filter-bar reveal" role="tablist" aria-label="Filter tools by execution mode">
+          <button type="button" class="tool-filter active" data-tfilter="all">All Tools (24)</button>
+          <button type="button" class="tool-filter" data-tfilter="batch">Batch + Single (14)</button>
+          <button type="button" class="tool-filter" data-tfilter="single">Single Only (10)</button>
+        </div>
+
+        <div class="tool-catalog reveal" id="tool-catalog">
+          <!-- 14 Batch + Single -->
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Check Live Status</strong><span class="mini-chip ok">Batch</span></div><p>Verifies cookies, classifies temporary vs permanent bans, and recovers expired sessions.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Check Robux Balance</strong><span class="mini-chip ok">Batch</span></div><p>Fetches available and pending Robux across selected accounts and persists totals.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Change Display Name</strong><span class="mini-chip ok">Batch • Vars</span></div><p>Batch-renames accounts with [random_char], [random_num], [random_word], [index], and live preview.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Get Cookies</strong><span class="mini-chip ok">Batch</span></div><p>Exports valid .ROBLOSECURITY cookies in raw or user:cookie format with auto-recovery.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Password</strong><span class="mini-chip ok">Batch</span></div><p>Copies saved passwords for UserPass accounts with mandatory WARN popup on cookie-only accounts.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Credentials</strong><span class="mini-chip ok">Batch</span></div><p>Copies user:pass[:totp] credentials safely with strict login-source verification.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Username</strong><span class="mini-chip ok">Batch</span></div><p>Copies selected Roblox usernames cleanly to clipboard in a single click.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Formatted Text Export</strong><span class="mini-chip ok">Batch</span></div><p>Generates 5-line reports, CSV rows, or structured JSON with optional secret inclusion.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Read Email</strong><span class="mini-chip ok">Batch</span></div><p>Reads linked email address and verification status across selected accounts.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Sign Out Other Sessions</strong><span class="mini-chip ok">Batch</span></div><p>Revokes all other active sessions and refreshes stored session cookies atomically.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Privacy &amp; Social</strong><span class="mini-chip ok">Batch</span></div><p>Bulk unblock all users, update follow privacy tiers, or dispatch friend requests.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Auto Equip Bundle</strong><span class="mini-chip ok">Batch</span></div><p>Equips free or specified catalog bundles via avatar v2 endpoints while preserving accessories.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Inspect Avatar</strong><span class="mini-chip ok">Batch</span></div><p>Fetches active rig type, worn asset IDs, and 420x420 headshot thumbnails.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>List User Games</strong><span class="mini-chip ok">Batch</span></div><p>Lists creator experiences with accurate Public vs Private visibility states.</p></div>
+
+          <!-- 10 Single Only -->
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Change Password</strong><span class="mini-chip warn">Single</span></div><p>Updates password with CSRF/2FA replay and atomically saves the rotated cookie.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Add or Change Email</strong><span class="mini-chip warn">Single</span></div><p>Links or updates per-account email with full 2FA challenge handling and error mapping.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Change Birthday</strong><span class="mini-chip warn">Single</span></div><p>Updates account birth date with 2FA replay and age-verification lock detection.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>2FA &amp; Passkey Manager</strong><span class="mini-chip warn">Single</span></div><p>Inspects active 2FA/Passkey methods and enables or disables Authenticator, Email, or SMS.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Create Gamepass</strong><span class="mini-chip warn">Single</span></div><p>Creates a pass on the account universe, sets pricing, and verifies live on-sale status.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Publish Experience</strong><span class="mini-chip warn">Single</span></div><p>Verifies maturity eligibility and publishes a creator Universe to Public with 2FA replay.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Buy Gamepass</strong><span class="mini-chip warn">Single</span></div><p>Validates ProductId, SellerId, ownership, and purchased receipt to prevent accidental spend.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Buy Paid Experience</strong><span class="mini-chip warn">Single</span></div><p>Resolves true product IDs with self-buy guard and strict receipt verification.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Outfit Viewer &amp; Equip</strong><span class="mini-chip warn">Single</span></div><p>Resolves username or ID, applies 4-step avatar outfit equip, and lists unowned item prices.</p></div>
+          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Universe Sub-Places</strong><span class="mini-chip warn">Single</span></div><p>Lists all sub-places belonging to a target Roblox Universe ID.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cross-Platform Matrix -->
+    <section id="platforms">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">Cross-Platform Matrix</span>
+          <h2 class="h2">One codebase. Five platforms.</h2>
+          <p class="lede">Native OS adapters for keyrings, client launchers, autostart, file dialogs, and responsive mobile navigation.</p>
+        </div>
+
+        <div class="cmp reveal" role="table" aria-label="Supported Operating Systems">
+          <div class="cmp-row" role="row">
+            <div class="cmp-group" role="cell">Windows 10 / 11 (x64)</div>
+            <div class="cmp-list" role="cell">Official Player, Bloxstrap, Fishstrap • Pure-Rust Win32 Multi-Instance • Error 773 Lock • Window Tiling Grid • DPAPI Keyring • HKCU Autostart • Native Save/Open Dialogs</div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Full Native</span></div>
+          </div>
+
+          <div class="cmp-row" role="row">
+            <div class="cmp-group" role="cell">macOS (ARM64 &amp; Intel)</div>
+            <div class="cmp-list" role="cell">Roblox.app with <code>open -n</code> Multi-Instance • Atomic FastFlags • macOS Keychain Sealing • LaunchAgent Start-at-Login • Native Save/Open Dialogs</div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Full Native</span></div>
+          </div>
+
+          <div class="cmp-row" role="row">
+            <div class="cmp-group" role="cell">Linux (x64)</div>
+            <div class="cmp-list" role="cell">Sober Flatpak (<code>org.vinegarhq.Sober</code>) &amp; XDG URI Handler • Atomic FastFlags • FreeDesktop Secret Service • XDG Autostart • XDG Portal File Dialogs</div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Full Native</span></div>
+          </div>
+
+          <div class="cmp-row" role="row">
+            <div class="cmp-group" role="cell">Android &amp; iOS Companion</div>
+            <div class="cmp-list" role="cell">Responsive bottom-dock touch UI • QR-paired X25519 + ChaCha20-Poly1305 E2E Desktop Remote Control • <code>roblox://</code> deep links • Automated CI Android ARM64 APK</div>
+            <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>Companion + APK</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Security & Verification -->
+    <section id="security">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">Security &amp; Trust</span>
+          <h2 class="h2">Verifiable from source to binary.</h2>
+          <p class="lede">Zero hidden telemetry, zero obfuscation, and strict memory scrubbing on every secret.</p>
+        </div>
+
+        <div class="tiles">
+          <article class="tile reveal">
+            <span class="tile-num">01</span>
+            <h3>Memory-Safe Core</h3>
+            <p>The core crate enforces <code>#![forbid(unsafe_code)]</code>. Cookies, passwords, TOTP secrets, and proxy credentials live in zeroized <code>SecretString</code> wrappers and pass through <code>SensitiveDataRedactor</code> before any log output.</p>
+          </article>
+
+          <article class="tile reveal">
+            <span class="tile-num">02</span>
+            <h3>Hardened Local API &amp; QR</h3>
+            <p>The optional loopback HTTP API binds strictly to <code>127.0.0.1</code> with constant-time Bearer token checks and Host/Origin CSRF &amp; DNS-rebinding guards. Mobile Companion links over direct LAN/VPN with X25519 + ChaCha20-Poly1305.</p>
+          </article>
+
+          <article class="tile reveal">
+            <span class="tile-num">03</span>
+            <h3>Reproducible CI &amp; Provenance</h3>
+            <p>Every official binary and APK is built directly on GitHub Actions from public source code and published alongside <code>SHA256SUMS.txt</code> and GitHub Build Provenance Attestations.</p>
+          </article>
+        </div>
+
+        <div class="verify-box reveal" id="verify">
+          <div class="verify-head">
+            <h3>Verify Your Downloaded Binary (SHA-256)</h3>
+            <button
+              type="button"
+              class="pill-btn pill-ghost copy-btn"
+              style="width: auto;"
+              data-copy="Get-FileHash .\strata-account-manager-windows-x64.exe -Algorithm SHA256"
+              data-label="Copy PowerShell Command"
+            >
+              Copy PowerShell Command
+            </button>
+          </div>
+          <pre class="code-block"># Windows (PowerShell)
+Get-FileHash .\strata-account-manager-windows-x64.exe -Algorithm SHA256
+
+# macOS / Linux
+shasum -a 256 strata-account-manager-* &amp;&amp; grep "$(shasum -a 256 strata-account-manager-* | awk '{print $1}')" SHA256SUMS.txt</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Guides -->
+    <section id="guides">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">Documentation</span>
+          <h2 class="h2">Start in minutes.</h2>
+          <p class="lede">Portable setup, legacy vault migration, hardened local API, and security architecture documentation.</p>
+        </div>
+
+        <div class="guides-grid reveal">
+          <a href="./guides/GETTING-STARTED.md" class="guide-link">
+            <span class="guide-title">Getting Started</span>
+            <span class="guide-meta">guides/GETTING-STARTED.md</span>
+          </a>
+          <a href="./guides/MIGRATING-FROM-RAM.md" class="guide-link">
+            <span class="guide-title">Legacy Migration</span>
+            <span class="guide-meta">guides/MIGRATING-FROM-RAM.md</span>
+          </a>
+          <a href="./guides/LOCAL-API-AND-MOBILE.md" class="guide-link">
+            <span class="guide-title">Local API &amp; Mobile QR</span>
+            <span class="guide-meta">guides/LOCAL-API-AND-MOBILE.md</span>
+          </a>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" class="guide-link">
+            <span class="guide-title">Security Policy</span>
+            <span class="guide-meta">SECURITY.md</span>
+          </a>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/blob/main/THIRD-PARTY.md" target="_blank" rel="noopener noreferrer" class="guide-link">
+            <span class="guide-title">Third-Party Licenses</span>
+            <span class="guide-meta">THIRD-PARTY.md</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Support -->
+    <section id="support">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="kicker">Download &amp; Support</span>
+          <h2 class="h2">Run SAM. Back open source.</h2>
+          <p class="lede">Download verified multi-platform releases built on GitHub Actions or support ongoing development via VietQR or EVM.</p>
+        </div>
+
+        <div class="support-shell reveal" id="download">
+          <div class="download-bar">
+            <div>
+              <h3>Download Strata Account Manager</h3>
+              <p id="download-meta">Portable Single-Binary Releases • GNU GPLv3 • Verified SHA-256</p>
+              <div class="dl-tags">
+                <span class="chain-tag">Windows x64 (.exe)</span>
+                <span class="chain-tag">macOS ARM64 &amp; Intel</span>
+                <span class="chain-tag">Linux x64</span>
+                <span class="chain-tag">Android ARM64 (.apk)</span>
+                <span class="chain-tag">SHA256SUMS.txt</span>
+              </div>
+            </div>
+            <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases" target="_blank" rel="noopener noreferrer" class="pill-btn pill-white" id="release-download-link">
+              Get Latest Release
+            </a>
+          </div>
+
+          <div class="support-grid" id="donate">
+            <!-- VietQR Card -->
+            <div class="support-card">
+              <div>
+                <h4>VietQR (MB Bank)</h4>
+                <p class="support-sub">Instant VND bank transfer via Napas 24/7.</p>
+              </div>
+
+              <div class="qr-frame" id="vietqr-frame">
+                <img
+                  src="https://img.vietqr.io/image/MB-1114948631-compact2.png?addInfo=Support%20Strata%20Account%20Manager&amp;accountName=NGUYEN%20NHAT%20NAM%20THIEN"
+                  alt="VietQR MB Bank 1114948631 NGUYEN NHAT NAM THIEN - Support Strata Account Manager"
+                  loading="lazy"
+                  onerror="this.parentElement.classList.add('fallback')"
+                />
+                <div class="qr-fallback">
+                  MB Bank<br />
+                  1114948631<br />
+                  NGUYEN NHAT NAM THIEN<br />
+                  Support Strata Account Manager
+                </div>
+              </div>
+
+              <div class="bank-meta">
+                <div>Bank: <strong>MB Bank</strong></div>
+                <div>Account: <strong>1114948631</strong></div>
+                <div>Name: <strong>NGUYEN NHAT NAM THIEN</strong></div>
+                <div>Memo: <strong>Support Strata Account Manager</strong></div>
+              </div>
+
+              <button type="button" class="pill-btn pill-ghost copy-btn" data-copy="1114948631" data-label="Copy Account">
+                Copy Account
+              </button>
+            </div>
+
+            <!-- EVM Crypto Card -->
+            <div class="support-card">
+              <div>
+                <h4>EVM Crypto</h4>
+                <p class="support-sub">Scan or copy the multi-chain EVM address below.</p>
+              </div>
+
+              <div class="qr-frame" id="evm-qr-frame">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" width="186" height="186" role="img" aria-label="EVM Wallet QR 0x053604912E01Af67bfeE921Fd4c3BBAe0c3A523b" shape-rendering="crispEdges"><rect width="33" height="33" fill="#ffffff"/><path fill="#050608" d="M2 2h7v1h-7zM12 2h3v1h-3zM16 2h1v1h-1zM21 2h1v1h-1zM24 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM12 3h3v1h-3zM16 3h3v1h-3zM20 3h1v1h-1zM24 3h1v1h-1zM30 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM10 4h3v1h-3zM14 4h1v1h-1zM16 4h2v1h-2zM21 4h1v1h-1zM24 4h1v1h-1zM26 4h3v1h-3zM30 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h2v1h-2zM13 5h1v1h-1zM15 5h1v1h-1zM17 5h1v1h-1zM22 5h1v1h-1zM24 5h1v1h-1zM26 5h3v1h-3zM30 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM10 6h3v1h-3zM14 6h1v1h-1zM16 6h3v1h-3zM20 6h2v1h-2zM24 6h1v1h-1zM26 6h3v1h-3zM30 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM10 7h4v1h-4zM15 7h1v1h-1zM17 7h3v1h-3zM22 7h1v1h-1zM24 7h1v1h-1zM30 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h7v1h-7zM10 9h1v1h-1zM14 9h1v1h-1zM20 9h1v1h-1zM10 10h1v1h-1zM4 10h5v1h-5zM12 10h2v1h-2zM15 10h1v1h-1zM17 10h3v1h-3zM21 10h2v1h-2zM24 10h5v1h-5zM2 11h4v1h-4zM13 11h1v1h-1zM16 11h1v1h-1zM20 11h2v1h-2zM23 11h1v1h-1zM25 11h3v1h-3zM29 11h2v1h-2zM3 12h3v1h-3zM8 12h2v1h-2zM15 12h1v1h-1zM17 12h2v1h-2zM22 12h2v1h-2zM25 12h2v1h-2zM29 12h1v1h-1zM2 13h1v1h-1zM5 13h1v1h-1zM16 13h1v1h-1zM20 13h1v1h-1zM22 13h1v1h-1zM26 13h1v1h-1zM29 13h1v1h-1zM4 14h1v1h-1zM8 14h1v1h-1zM14 14h4v1h-4zM19 14h2v1h-2zM25 14h1v1h-1zM27 14h3v1h-3zM3 15h1v1h-1zM6 15h2v1h-2zM11 15h1v1h-1zM13 15h1v1h-1zM18 15h1v1h-1zM22 15h3v1h-3zM26 15h2v1h-2zM3 16h6v1h-6zM11 16h1v1h-1zM13 16h1v1h-1zM15 16h1v1h-1zM17 16h1v1h-1zM22 16h1v1h-1zM26 16h2v1h-2zM29 16h1v1h-1zM3 17h1v1h-1zM5 17h1v1h-1zM11 17h2v1h-2zM14 17h1v1h-1zM17 17h1v1h-1zM20 17h1v1h-1zM22 17h3v1h-3zM26 17h1v1h-1zM28 17h2v1h-2zM3 18h2v1h-2zM7 18h4v1h-4zM14 18h1v1h-1zM17 18h3v1h-3zM23 18h1v1h-1zM25 18h1v1h-1zM27 18h1v1h-1zM29 18h2v1h-2zM2 19h3v1h-3zM6 19h1v1h-1zM10 19h1v1h-1zM12 19h1v1h-1zM14 19h2v1h-2zM20 19h3v1h-3zM24 19h1v1h-1zM26 19h2v1h-2zM30 19h1v1h-1zM2 20h1v1h-1zM5 20h1v1h-1zM7 20h2v1h-2zM10 20h1v1h-1zM12 20h9v1h-9zM25 20h4v1h-4zM2 21h1v1h-1zM4 21h3v1h-3zM11 21h2v1h-2zM15 21h1v1h-1zM17 21h2v1h-2zM21 21h6v1h-6zM29 21h1v1h-1zM2 22h1v1h-1zM5 22h4v1h-4zM12 22h1v1h-1zM16 22h2v1h-2zM19 22h2v1h-2zM22 22h8v1h-8zM10 23h1v1h-1zM12 23h1v1h-1zM18 23h1v1h-1zM22 23h1v1h-1zM26 23h1v1h-1zM28 23h1v1h-1zM30 23h1v1h-1zM2 24h7v1h-7zM14 24h1v1h-1zM17 24h6v1h-6zM24 24h1v1h-1zM26 24h2v1h-2zM29 24h1v1h-1zM2 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM16 25h2v1h-2zM21 25h2v1h-2zM26 25h1v1h-1zM29 25h2v1h-2zM2 26h1v1h-1zM4 26h3v1h-3zM8 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM17 26h1v1h-1zM22 26h5v1h-5zM29 26h1v1h-1zM2 27h1v1h-1zM4 27h3v1h-3zM8 27h1v1h-1zM10 27h1v1h-1zM12 27h7v1h-7zM20 27h1v1h-1zM22 27h2v1h-2zM26 27h2v1h-2zM29 27h1v1h-1zM2 28h1v1h-1zM4 28h3v1h-3zM8 28h1v1h-1zM10 28h2v1h-2zM13 28h1v1h-1zM15 28h3v1h-3zM19 28h2v1h-2zM24 28h3v1h-3zM29 28h1v1h-1zM2 29h1v1h-1zM8 29h1v1h-1zM12 29h4v1h-4zM20 29h1v1h-1zM22 29h1v1h-1zM25 29h1v1h-1zM29 29h1v1h-1zM2 30h7v1h-7zM10 30h1v1h-1zM13 30h5v1h-5zM21 30h1v1h-1zM24 30h2v1h-2zM27 30h1v1h-1z"/></svg>
+              </div>
+
+              <div class="evm-chains">
+                <span class="chain-tag">Ethereum</span>
+                <span class="chain-tag">BNB Chain</span>
+                <span class="chain-tag">Polygon</span>
+                <span class="chain-tag">Base</span>
+                <span class="chain-tag">Arbitrum</span>
+              </div>
+
+              <div class="mono-pill" id="evm-address">0x053604912E01Af67bfeE921Fd4c3BBAe0c3A523b</div>
+
+              <button type="button" class="pill-btn pill-ghost copy-btn" data-copy="0x053604912E01Af67bfeE921Fd4c3BBAe0c3A523b" data-label="Copy Address">
+                Copy Address
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-stack">
+      <div class="footer-inner">
+        <div>Strata Account Manager (SAM) • GNU General Public License v3.0 (GPLv3)</div>
+        <div class="footer-links">
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="./guides/GETTING-STARTED.md">Guides</a>
+        </div>
+      </div>
+      <p class="disclaimer">
+        <strong>Disclaimer:</strong> Strata Account Manager (SAM) is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Roblox Corporation.
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      // Mobile menu toggle
+      var toggle = document.getElementById('nav-toggle');
+      var drawer = document.getElementById('mobile-drawer');
+      if (toggle && drawer) {
+        toggle.addEventListener('click', function () {
+          var isOpen = drawer.classList.toggle('open');
+          toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        });
+        drawer.querySelectorAll('a').forEach(function (link) {
+          link.addEventListener('click', function () {
+            drawer.classList.remove('open');
+            toggle.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
+
+      // Interactive App Preview tabs
+      document.querySelectorAll('.ptab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var targetId = tab.getAttribute('data-pane');
+          document.querySelectorAll('.ptab').forEach(function (t) { t.classList.remove('active'); });
+          document.querySelectorAll('.preview-pane').forEach(function (p) { p.classList.remove('active'); });
+          tab.classList.add('active');
+          var pane = targetId ? document.getElementById(targetId) : null;
+          if (pane) pane.classList.add('active');
+        });
+      });
+
+      // Interactive 24-Tool filter
+      document.querySelectorAll('.tool-filter').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var mode = btn.getAttribute('data-tfilter') || 'all';
+          document.querySelectorAll('.tool-filter').forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          document.querySelectorAll('#tool-catalog .tool-item').forEach(function (item) {
+            var cap = item.getAttribute('data-cap');
+            if (mode === 'all' || cap === mode) {
+              item.classList.remove('hidden');
+            } else {
+              item.classList.add('hidden');
+            }
+          });
+        });
+      });
+
+      // Scroll reveal
+      var revealEls = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries, observer) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('visible');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.08 });
+        revealEls.forEach(function (el) { io.observe(el); });
+      } else {
+        revealEls.forEach(function (el) { el.classList.add('visible'); });
+      }
+
+      // Clipboard copy buttons
+      function fallbackCopy(text, onDone) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          onDone();
+        } catch (e) {}
+        document.body.removeChild(ta);
+      }
+
+      function copyText(text, btn) {
+        var resetLabel = btn.getAttribute('data-label') || 'Copy';
+        function showCopied() {
+          btn.textContent = 'Copied!';
+          btn.classList.add('copied');
+          setTimeout(function () {
+            btn.textContent = resetLabel;
+            btn.classList.remove('copied');
+          }, 1800);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(showCopied).catch(function () {
+            fallbackCopy(text, showCopied);
+          });
+        } else {
+          fallbackCopy(text, showCopied);
+        }
+      }
+
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var value = btn.getAttribute('data-copy');
+          if (value) copyText(value, btn);
+        });
+      });
+
+      // Live GitHub Releases sync (graceful static fallback if repo is not yet public)
+      fetch('https://api.github.com/repos/Strata-Account-Manager/Strata-Account-Manager/releases/latest')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (rel) {
+          if (!rel || !rel.tag_name) return;
+          var badge = document.getElementById('live-version-badge');
+          if (badge) {
+            badge.textContent = 'Latest Release: ' + rel.tag_name + ' • Windows • macOS • Linux • Android';
+          }
+          var dl = document.getElementById('release-download-link');
+          if (dl && rel.html_url) {
+            dl.href = rel.html_url;
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
+</body>
+</html>

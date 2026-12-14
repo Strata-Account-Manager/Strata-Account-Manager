@@ -1,0 +1,24 @@
+# @version 1.0.2
+# Changelog:
+# - 1.0.2 (2026-12-14): Inherit official GitHub Pages homepage from workspace manifest.
+# - 1.0.1 (2026-12-13): Add serialization and async dependencies for Linux Sober runtime adapter.
+# - 1.0.0 (2026-12-13): Initial Linux (Sober/Wine) platform runtime adapter manifest.
+
+[package]
+name = "sam-platform-linux"
+description = "Native Linux (Sober/Secret Service) platform adapter for Strata Account Manager (SAM)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sam-core = { path = "../sam-core" }
+serde.workspace = true
+tokio.workspace = true

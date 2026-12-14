@@ -1,0 +1,28 @@
+//! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
+//!
+//! @version 1.0.6
+//! Changelog:
+//! - 1.0.6 (2026-12-14): Wire transfer_commands for 6-format portable account export/import.
+//! - 1.0.5 (2026-12-14): Wire outfit_commands and tool_params modules.
+//! - 1.0.4 (2026-12-14): Wire quick_login_commands and shared tool_executor modules.
+//! - 1.0.3 (2026-12-13): Wire desktop_integration_commands module.
+//! - 1.0.2 (2026-12-13): Wire auth_login_commands, servers_commands, and tools_dispatch_commands.
+//! - 1.0.1 (2026-12-13): Wire vault_dto and tools_batch_commands submodules.
+
+pub mod auth_commands;
+pub mod auth_login_commands;
+pub mod desktop_integration_commands;
+pub mod launcher_commands;
+pub mod outfit_commands;
+pub mod proxy_commands;
+pub mod quick_login_commands;
+pub mod servers_commands;
+pub mod system_commands;
+pub mod tool_executor;
+pub mod tool_params;
+pub mod tools_batch_commands;
+pub mod tools_commands;
+pub mod tools_dispatch_commands;
+pub mod transfer_commands;
+pub mod vault_commands;
+pub mod vault_dto;

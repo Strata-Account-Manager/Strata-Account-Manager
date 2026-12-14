@@ -1,0 +1,155 @@
+<!--
+  Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
+  @version 1.0.1
+  Changelog:
+  - 1.0.1 (2026-12-14): Add Sign In & Import tab and open ToolExecutionModal directly when picking a tool.
+  - 1.0.0 (2026-12-13): Initial CommandPalette overlay.
+-->
+<script lang="ts">
+  import { EN } from '../i18n/en';
+  import { appStore, type WorkspaceTab } from '../stores/app-state.svelte';
+
+  let query = $state('');
+
+  interface PaletteEntry {
+    id: string;
+    label: string;
+    detail: string;
+    run: () => void;
+  }
+
+  const baseEntries: PaletteEntry[] = [
+    { id: 'nav-accounts', label: EN.nav.accounts, detail: 'Switch workspace', run: () => go('accounts') },
+    { id: 'nav-signin', label: EN.nav.signin, detail: 'Credentials, Cookie, Official Roblox QR, Browser, Migration', run: () => go('signin') },
+    { id: 'nav-servers', label: EN.nav.servers, detail: 'Public/VIP servers, Player Finder, Outfits', run: () => go('servers') },
+    { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 24 Account Tools & Batch Runner', run: () => go('tools') },
+    { id: 'nav-proxies', label: EN.nav.proxies, detail: 'Manage Proxy Pool & 6 routing algorithms', run: () => go('proxies') },
+    { id: 'nav-remote', label: EN.nav.remote, detail: 'Mobile QR Pairing & Local Loopback API', run: () => go('remote') },
+    { id: 'nav-settings', label: EN.nav.settings, detail: 'Client channels, FastFlags, Theme Studio', run: () => go('settings') },
+    { id: 'nav-console', label: EN.nav.console, detail: 'Inspect live redacted audit logs', run: () => go('console') },
+  ];
+
+  let filtered = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    const toolEntries: PaletteEntry[] = appStore.toolsCatalog.map((t) => ({
+      id: `tool-${t.id}`,
+      label: `Tool: ${t.name}`,
+      detail: t.description,
+      run: () => {
+        appStore.activeTab = 'tools';
+        appStore.openToolModal(t, false);
+        close();
+      },
+    }));
+    const all = [...baseEntries, ...toolEntries];
+    if (!q) return all.slice(0, 12);
+    return all
+      .filter((e) => e.label.toLowerCase().includes(q) || e.detail.toLowerCase().includes(q))
+      .slice(0, 12);
+  });
+
+  function go(tab: WorkspaceTab) {
+    appStore.activeTab = tab;
+    close();
+  }
+
+  function close() {
+    query = '';
+    appStore.commandPaletteOpen = false;
+  }
+</script>
+
+{#if appStore.commandPaletteOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="backdrop" onclick={close}>
+    <div class="palette" onclick={(e) => e.stopPropagation()}>
+      <input
+        class="palette-input"
+        type="text"
+        bind:value={query}
+        placeholder="Type a workspace or tool name…"
+      />
+      <div class="results">
+        {#each filtered as entry}
+          <button type="button" class="row" onclick={entry.run}>
+            <span class="row-title">{entry.label}</span>
+            <span class="row-detail">{entry.detail}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 6, 8, 0.72);
+    backdrop-filter: blur(8px);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+    z-index: 60;
+  }
+
+  .palette {
+    width: 100%;
+    max-width: 560px;
+    background: var(--sam-surface-elevated);
+    border: 1px solid var(--sam-border-strong);
+    border-radius: var(--sam-radius-md);
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+
+  .palette-input {
+    width: 100%;
+    padding: 16px 18px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--sam-border);
+    color: var(--sam-ink);
+    font-size: 14px;
+    outline: none;
+  }
+
+  .results {
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row {
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    border: none;
+    border-radius: var(--sam-radius-sm);
+    background: transparent;
+    color: var(--sam-ink);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row:hover {
+    background: rgba(127, 178, 255, 0.14);
+  }
+
+  .row-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .row-detail {
+    font-size: 12px;
+    color: var(--sam-muted);
+  }
+</style>

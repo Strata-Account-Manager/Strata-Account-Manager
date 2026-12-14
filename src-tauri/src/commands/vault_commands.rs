@@ -1,0 +1,297 @@
+//! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
+//!
+//! @version 1.0.3
+//! Changelog:
+//! - 1.0.3 (2026-12-13): Replace deterministic path-hash DEK fallback with random 32-byte CSPRNG DEK sealed via Windows DPAPI (vault.key.dpapi).
+//! - 1.0.2 (2026-12-13): Align AccountInputParser::parse_lines, LegacyRamJsonAndIniImporter::import_account_data, and ExternalJsonBundleImporter::import calls.
+//! - 1.0.0 (2026-12-13): Initial vault_commands exposing secret-free AccountViewDto, bulk parser, and legacy importers.
+
+use crate::commands::vault_dto::{
+    AccountViewDto, UpdateAccountMetaInput, VaultStatusDto, load_or_create_os_sealed_dek,
+};
+use crate::state::{SamAppState, SamCommandResponse};
+use sam_core::account::AccountInputParser;
+use sam_core::diagnostics::AuditLevel;
+use sam_core::error::SamError;
+use sam_core::importers::{ExternalJsonBundleImporter, LegacyRamJsonAndIniImporter};
+use sam_core::security::{SecretString, VaultUnlockKey};
+use sam_core::storage::{AtomicVaultStore, VaultRepository};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::State;
+use uuid::Uuid;
+
+/// Returns whether the vault exists on disk and whether it is unlocked.
+#[tauri::command]
+pub async fn vault_status(state: State<'_, SamAppState>) -> Result<SamCommandResponse<VaultStatusDto>, ()> {
+    let exists = state.vault_file_path().is_file();
+    let unlocked_store = state.vault.read().await.clone();
+    let (unlocked, account_count) = match unlocked_store {
+        Some(store) => (true, store.list().await.map(|v| v.len()).unwrap_or(0)),
+        None => (false, 0),
+    };
+    Ok(SamCommandResponse::success(VaultStatusDto {
+        vault_exists: exists,
+        unlocked,
+        account_count,
+    }))
+}
+
+/// Unlocks an existing `vault.samv` or creates a fresh one using Master Password (Argon2id)
+/// or a random 32-byte CSPRNG DEK sealed via Windows DPAPI (`CurrentUser` scope).
+#[tauri::command]
+pub async fn vault_unlock_or_create(
+    state: State<'_, SamAppState>,
+    master_password: Option<String>,
+) -> Result<SamCommandResponse<VaultStatusDto>, ()> {
+    let key = match master_password.filter(|p| !p.trim().is_empty()) {
+        Some(pw) => VaultUnlockKey::MasterPassword(SecretString::new(pw)),
+        None => match load_or_create_os_sealed_dek(&state.data_dir) {
+            Ok(dek) => VaultUnlockKey::OsKeyringDek(dek),
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+        },
+    };
+
+    let res = AtomicVaultStore::open_or_create(state.vault_file_path(), key, true, 6);
+    match res {
+        Ok(store) => {
+            let count = store.list().await.map(|v| v.len()).unwrap_or(0);
+            *state.vault.write().await = Some(Arc::new(store));
+            state
+                .record_audit(
+                    AuditLevel::Info,
+                    "vault",
+                    &format!("Vault unlocked with {count} account(s)"),
+                )
+                .await;
+            Ok(SamCommandResponse::success(VaultStatusDto {
+                vault_exists: true,
+                unlocked: true,
+                account_count: count,
+            }))
+        }
+        Err(err) => Ok(SamCommandResponse::failure(err)),
+    }
+}
+
+/// Lists all accounts as secret-free `AccountViewDto` projections.
+#[tauri::command]
+pub async fn vault_list_accounts(
+    state: State<'_, SamAppState>,
+) -> Result<SamCommandResponse<Vec<AccountViewDto>>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    match store.list().await {
+        Ok(records) => {
+            let views = records.iter().map(AccountViewDto::from).collect();
+            Ok(SamCommandResponse::success(views))
+        }
+        Err(err) => Ok(SamCommandResponse::failure(err)),
+    }
+}
+
+/// Parses multi-line account text (`user:pass`, `user:pass:totp`, cookie, `user:cookie`) and saves to vault.
+#[tauri::command]
+pub async fn vault_add_accounts_bulk(
+    state: State<'_, SamAppState>,
+    raw_lines: String,
+    default_group: Option<String>,
+) -> Result<SamCommandResponse<usize>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let parsed = AccountInputParser::parse_lines(&raw_lines);
+    let mut added = 0usize;
+    for mut rec in parsed.records {
+        if let Some(ref grp) = default_group
+            && !grp.trim().is_empty()
+        {
+            rec.group = grp.trim().to_owned();
+        }
+        if let Err(err) = store.upsert_atomic(rec).await {
+            return Ok(SamCommandResponse::failure(err));
+        }
+        added += 1;
+    }
+
+    state
+        .record_audit(
+            AuditLevel::Info,
+            "vault",
+            &format!("Imported {added} account(s) via multi-format parser"),
+        )
+        .await;
+    Ok(SamCommandResponse::success(added))
+}
+
+/// Updates non-secret account metadata (alias, note, group, saved place/job, refresh opt-out).
+#[tauri::command]
+pub async fn vault_update_account_meta(
+    state: State<'_, SamAppState>,
+    input: UpdateAccountMetaInput,
+) -> Result<SamCommandResponse<AccountViewDto>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let mut rec = match store.get(input.account_id).await {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return Ok(SamCommandResponse::failure(SamError::invalid_input(
+                "Account not found",
+            )));
+        }
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    if let Some(alias) = input.alias {
+        rec.alias = alias.chars().take(50).collect();
+    }
+    if let Some(desc) = input.description {
+        rec.description = desc.chars().take(5_000).collect();
+    }
+    if let Some(group) = input.group {
+        rec.group = group;
+    }
+    if let Some(no_refresh) = input.no_cookie_refresh {
+        rec.no_cookie_refresh = no_refresh;
+    }
+    if let Some(place_id) = input.saved_place_id {
+        rec.saved_place_id = if place_id == 0 { None } else { Some(place_id) };
+    }
+    if let Some(job_id) = input.saved_job_id {
+        let trimmed = job_id.trim();
+        rec.saved_job_id = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        };
+    }
+
+    let dto = AccountViewDto::from(&rec);
+    match store.upsert_atomic(rec).await {
+        Ok(()) => Ok(SamCommandResponse::success(dto)),
+        Err(err) => Ok(SamCommandResponse::failure(err)),
+    }
+}
+
+/// Deletes accounts by UUID from the encrypted vault.
+#[tauri::command]
+pub async fn vault_delete_accounts(
+    state: State<'_, SamAppState>,
+    account_ids: Vec<Uuid>,
+) -> Result<SamCommandResponse<usize>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let mut deleted = 0usize;
+    for id in account_ids {
+        match store.delete_atomic(id).await {
+            Ok(true) => deleted += 1,
+            Ok(false) => {}
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+        }
+    }
+    Ok(SamCommandResponse::success(deleted))
+}
+
+/// Imports a legacy `AccountData.json` (Password, DPAPI on Windows, or Plain) into `SAM` vault.
+#[tauri::command]
+pub async fn vault_import_legacy_ram(
+    state: State<'_, SamAppState>,
+    account_data_path: String,
+    password: Option<String>,
+) -> Result<SamCommandResponse<usize>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let path = PathBuf::from(account_data_path);
+    let raw_bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
+    };
+    let pw_secret = password.filter(|p| !p.is_empty()).map(SecretString::new);
+
+    #[cfg(target_os = "windows")]
+    let dpapi_cb = |blob: &[u8], entropy: &[u8]| {
+        sam_platform_windows::WindowsDpapiProtector::unprotect(blob, Some(entropy))
+    };
+    #[cfg(target_os = "windows")]
+    let dpapi_fn: Option<sam_core::importers::DpapiUnprotectFn<'_>> = Some(&dpapi_cb);
+    #[cfg(not(target_os = "windows"))]
+    let dpapi_fn: Option<sam_core::importers::DpapiUnprotectFn<'_>> = None;
+
+    let imported = match LegacyRamJsonAndIniImporter::import_account_data(
+        &raw_bytes,
+        pw_secret.as_ref(),
+        dpapi_fn,
+    ) {
+        Ok(bundle) => bundle,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let count = imported.accounts.len();
+    for rec in imported.accounts {
+        if let Err(err) = store.upsert_atomic(rec).await {
+            return Ok(SamCommandResponse::failure(err));
+        }
+    }
+    state
+        .record_audit(
+            AuditLevel::Info,
+            "importer",
+            &format!("Imported {count} legacy account(s)"),
+        )
+        .await;
+    Ok(SamCommandResponse::success(count))
+}
+
+/// Imports an external JSON bundle (`accounts.json` + optional `proxies.json`).
+#[tauri::command]
+pub async fn vault_import_external_bundle(
+    state: State<'_, SamAppState>,
+    accounts_json_path: String,
+    proxies_json_path: Option<String>,
+) -> Result<SamCommandResponse<(usize, usize)>, ()> {
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let acc_raw = match std::fs::read_to_string(&accounts_json_path) {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
+    };
+    let prox_raw = match proxies_json_path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => match std::fs::read_to_string(&p) {
+            Ok(s) => Some(s),
+            Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
+        },
+        None => None,
+    };
+    let result = match ExternalJsonBundleImporter::import(Some(&acc_raw), prox_raw.as_deref()) {
+        Ok(r) => r,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+
+    let acc_count = result.accounts.len();
+    for rec in result.accounts {
+        if let Err(err) = store.upsert_atomic(rec).await {
+            return Ok(SamCommandResponse::failure(err));
+        }
+    }
+    let prox_count = result.proxies.len();
+    if prox_count > 0 {
+        let mut proxies = state.proxies.write().await;
+        for entry in result.proxies {
+            proxies.push(sam_core::proxy::ProxyProfile::from(entry));
+        }
+    }
+    Ok(SamCommandResponse::success((acc_count, prox_count)))
+}

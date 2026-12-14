@@ -1,0 +1,430 @@
+//! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, CSRF, and 2FA replay.
+//!
+//! @version 1.0.3
+//! Changelog:
+//! - 1.0.3 (2026-12-14): Reset CSRF retry budget after challenge resolution and add execute_bytes for binary downloads through ProxyRouter.
+//! - 1.0.2 (2026-12-13): Support raw binary/multipart bodies in PipelineRequest::raw_body.
+//! - 1.0.1 (2026-12-13): Extract PipelineRequest, PipelineResponse, and cookie extractor into pipeline/types.rs.
+//! - 1.0.0 (2026-12-13): Initial RobloxHttpPipeline with proxy enforcement, region gate, CSRF retry, 2FA replay, and cookie capture.
+
+use crate::error::{ErrorCode, SamError, SamResult};
+use crate::proxy::{ProxyRouter, ReqwestTransportFactory};
+use crate::region::{RegionLoginGate, RegionVerdict};
+use crate::roblox_api::pipeline::types::extract_rotated_roblosecurity;
+use crate::roblox_api::pipeline::{
+    ChallengeEnvelopeParser, ChallengeReplayHeaders, ChallengeResolution, CsrfTokenCache,
+    MAX_CHALLENGE_ATTEMPTS, PipelineRequest, PipelineResponse, RateLimitBackoffPolicy,
+    TwoStepAutoSolver,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Unified HTTP execution pipeline enforcing proxy routing, region checks, CSRF, and 2FA replay.
+pub struct RobloxHttpPipeline<R: RegionLoginGate> {
+    proxy_router: Arc<dyn ProxyRouter>,
+    transport_factory: Arc<ReqwestTransportFactory>,
+    region_gate: Arc<R>,
+    csrf_cache: Arc<CsrfTokenCache>,
+    rate_limit: RateLimitBackoffPolicy,
+    two_step_solver: TwoStepAutoSolver,
+}
+
+impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
+    /// Creates a pipeline wired to a [`ProxyRouter`], [`ReqwestTransportFactory`], and [`RegionLoginGate`].
+    pub fn new(
+        proxy_router: Arc<dyn ProxyRouter>,
+        transport_factory: Arc<ReqwestTransportFactory>,
+        region_gate: Arc<R>,
+        twostep_base_url: impl Into<String>,
+        apis_base_url: impl Into<String>,
+    ) -> Self {
+        Self {
+            proxy_router,
+            transport_factory,
+            region_gate,
+            csrf_cache: Arc::new(CsrfTokenCache::new()),
+            rate_limit: RateLimitBackoffPolicy::default(),
+            two_step_solver: TwoStepAutoSolver::new(twostep_base_url, apis_base_url),
+        }
+    }
+
+    /// Overrides the HTTP 429 retry/backoff policy (useful for tuning or fast tests).
+    pub fn with_rate_limit(mut self, policy: RateLimitBackoffPolicy) -> Self {
+        self.rate_limit = policy;
+        self
+    }
+
+    /// Returns a shared handle to the per-account CSRF token cache.
+    pub fn csrf_cache(&self) -> Arc<CsrfTokenCache> {
+        Arc::clone(&self.csrf_cache)
+    }
+
+    /// Executes `request` through the resolved proxy, evaluating region guard, CSRF, and 2FA replay.
+    pub async fn execute(&self, request: &PipelineRequest) -> SamResult<PipelineResponse> {
+        let transport = self.proxy_router.resolve_for_account(request.account_id)?;
+        let resolved_proxy_id = transport.proxy_id().map(str::to_owned);
+
+        if let Some(touchpoint) = request.login_touchpoint {
+            let probe_transport = transport.to_probe_transport();
+            let verdict = self
+                .region_gate
+                .evaluate_before_login(
+                    touchpoint,
+                    &probe_transport,
+                    request.vietnam_override.as_ref(),
+                )
+                .await?;
+            if let RegionVerdict::VietnamWarning(advisory) = verdict {
+                return Err(SamError::new(
+                    ErrorCode::VietnamRegionBlocked,
+                    format!("{}: {}", advisory.title, advisory.body),
+                ));
+            }
+        }
+
+        let client = self.transport_factory.client_for(&transport)?;
+        if let Some(pid) = resolved_proxy_id.as_deref() {
+            self.proxy_router.acquire_lease(pid);
+        }
+
+        let result = self
+            .execute_with_client(&client, request, resolved_proxy_id.clone())
+            .await;
+
+        if let Some(pid) = resolved_proxy_id.as_deref() {
+            self.proxy_router.release_lease(pid);
+        }
+        self.proxy_router.record_request_dispatched();
+        result
+    }
+
+    /// Executes a binary GET/POST request strictly through the resolved proxy and returns `(status, bytes)`.
+    pub async fn execute_bytes(&self, request: &PipelineRequest) -> SamResult<(u16, Vec<u8>)> {
+        let transport = self.proxy_router.resolve_for_account(request.account_id)?;
+        let resolved_proxy_id = transport.proxy_id().map(str::to_owned);
+        let client = self.transport_factory.client_for(&transport)?;
+        if let Some(pid) = resolved_proxy_id.as_deref() {
+            self.proxy_router.acquire_lease(pid);
+        }
+
+        let res = match self.send_single(&client, request, None).await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                resp.bytes()
+                    .await
+                    .map(|b| (status, b.to_vec()))
+                    .map_err(|err| SamError::network(format!("Failed reading binary body: {err}")))
+            }
+            Err(err) => Err(err),
+        };
+
+        if let Some(pid) = resolved_proxy_id.as_deref() {
+            self.proxy_router.release_lease(pid);
+        }
+        self.proxy_router.record_request_dispatched();
+        res
+    }
+
+    async fn execute_with_client(
+        &self,
+        client: &reqwest::Client,
+        request: &PipelineRequest,
+        resolved_proxy_id: Option<String>,
+    ) -> SamResult<PipelineResponse> {
+        let mut csrf_retried = false;
+        let mut rate_limit_attempt = 0usize;
+        let mut challenge_attempts = 0usize;
+        let mut replay_headers: Option<ChallengeReplayHeaders> = None;
+
+        loop {
+            let resp = self
+                .send_single(client, request, replay_headers.as_ref())
+                .await?;
+            let status = resp.status().as_u16();
+
+            if status == 429 {
+                let retry_after = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok());
+                if let Some(delay) = self.rate_limit.next_delay(rate_limit_attempt, retry_after) {
+                    rate_limit_attempt += 1;
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            }
+
+            if status == 403
+                && let (Some(cid), Some(ctype), Some(cmeta)) = (
+                    header_str(resp.headers(), "rblx-challenge-id"),
+                    header_str(resp.headers(), "rblx-challenge-type"),
+                    header_str(resp.headers(), "rblx-challenge-metadata"),
+                )
+            {
+                if challenge_attempts >= MAX_CHALLENGE_ATTEMPTS {
+                    return Err(SamError::roblox_api(format!(
+                        "Challenge verification exceeded maximum attempts ({MAX_CHALLENGE_ATTEMPTS})"
+                    )));
+                }
+                challenge_attempts += 1;
+
+                let envelope = ChallengeEnvelopeParser::parse(&cid, &ctype, &cmeta)?;
+                match self
+                    .two_step_solver
+                    .resolve_challenge(
+                        client,
+                        &self.csrf_cache,
+                        request.account_id,
+                        request.user_id,
+                        request.security_token.as_ref(),
+                        request.totp_secret.as_ref(),
+                        &envelope,
+                    )
+                    .await?
+                {
+                    ChallengeResolution::ReadyToReplay(headers) => {
+                        replay_headers = Some(headers);
+                        csrf_retried = false;
+                        continue;
+                    }
+                    ChallengeResolution::InteractiveRequired(signal) => {
+                        return Err(SamError::interactive_challenge(signal.reason));
+                    }
+                }
+            }
+
+            if status == 403
+                && !csrf_retried
+                && let Some(new_csrf) = header_str(resp.headers(), "x-csrf-token")
+            {
+                self.csrf_cache.set(request.account_id, new_csrf);
+                csrf_retried = true;
+                continue;
+            }
+
+            let rotated_security_token = extract_rotated_roblosecurity(resp.headers());
+            let mut headers_map = HashMap::new();
+            for (k, v) in resp.headers() {
+                if let Ok(val) = v.to_str() {
+                    headers_map.insert(k.as_str().to_ascii_lowercase(), val.to_owned());
+                }
+            }
+            let body = resp
+                .text()
+                .await
+                .map_err(|err| SamError::network(format!("Failed reading Roblox response body: {err}")))?;
+
+            return Ok(PipelineResponse {
+                status,
+                headers: headers_map,
+                body,
+                rotated_security_token,
+                resolved_proxy_id,
+            });
+        }
+    }
+
+    async fn send_single(
+        &self,
+        client: &reqwest::Client,
+        request: &PipelineRequest,
+        replay: Option<&ChallengeReplayHeaders>,
+    ) -> SamResult<reqwest::Response> {
+        let mut builder = client.request(request.method.clone(), &request.url);
+        if let Some(cookie) = &request.security_token {
+            builder = builder.header(
+                reqwest::header::COOKIE,
+                format!(".ROBLOSECURITY={}", cookie.expose_secret()),
+            );
+        }
+        if let Some(csrf) = self.csrf_cache.get(request.account_id) {
+            builder = builder.header("x-csrf-token", csrf);
+        }
+        if let Some(headers) = replay {
+            builder = builder
+                .header("rblx-challenge-id", &headers.challenge_id)
+                .header("rblx-challenge-type", &headers.challenge_type)
+                .header("rblx-challenge-metadata", &headers.challenge_metadata_b64);
+        }
+        for (name, value) in &request.extra_headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if let Some((content_type, bytes)) = &request.raw_body {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, content_type.as_str())
+                .body(bytes.clone());
+        } else if let Some(json) = &request.json_body {
+            builder = builder.json(json);
+        }
+
+        builder
+            .send()
+            .await
+            .map_err(|err| SamError::network(format!("Roblox HTTP request failed: {err}")))
+    }
+}
+
+fn header_str(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proxy::{ProxyAssignmentResolver, ProxyRoutingPolicy};
+    use crate::region::{
+        ContinueAnywayOnceToken, GeoIpObservation, GeoIpProber, LoginTouchpoint, ProbeTransport,
+        VietnamLoginGuard,
+    };
+    use crate::security::SecretString;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64_STD;
+    use reqwest::Method;
+    use uuid::Uuid;
+    use wiremock::matchers::{header, header_exists, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct AlwaysAllowGate;
+    impl RegionLoginGate for AlwaysAllowGate {
+        async fn evaluate_before_login(
+            &self,
+            _touchpoint: LoginTouchpoint,
+            _transport: &ProbeTransport,
+            _one_time_override: Option<&ContinueAnywayOnceToken>,
+        ) -> SamResult<RegionVerdict> {
+            Ok(RegionVerdict::Allowed {
+                observation: GeoIpObservation {
+                    exit_ip: "128.199.1.1".to_owned(),
+                    country_code: "SG".to_owned(),
+                    country_name: Some("Singapore".to_owned()),
+                    provider: "mock".to_owned(),
+                },
+                used_one_time_override: false,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_csrf_then_2fa_challenge_and_captures_rotated_cookie_in_one_call()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v2/user/passwords/change"))
+            .respond_with(ResponseTemplate::new(403).insert_header("x-csrf-token", "csrf-fresh-1"))
+            .up_to_n_times(1)
+            .with_priority(3)
+            .mount(&server)
+            .await;
+
+        let meta_obj = r#"{"userId":"999","challengeId":"inner-2fa","actionType":"PasswordChange","mediaType":"Authenticator"}"#;
+        let meta_str = serde_json::to_string(meta_obj)?;
+        let meta_b64 = BASE64_STD.encode(meta_str);
+        Mock::given(method("POST"))
+            .and(path("/v2/user/passwords/change"))
+            .and(header("x-csrf-token", "csrf-fresh-1"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("rblx-challenge-id", "outer-2fa")
+                    .insert_header("rblx-challenge-type", "twostepverification")
+                    .insert_header("rblx-challenge-metadata", meta_b64.as_str()),
+            )
+            .up_to_n_times(1)
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/users/999/challenges/authenticator/verify"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(r#"{"verificationToken":"vtok-12345"}"#),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/challenge/v1/continue"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/v2/user/passwords/change"))
+            .and(header_exists("rblx-challenge-id"))
+            .and(header_exists("rblx-challenge-metadata"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "set-cookie",
+                        ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.|_NEWCOOKIE999; Path=/; HttpOnly",
+                    )
+                    .set_body_string(r#"{"changed":true}"#),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+
+        let pipeline = RobloxHttpPipeline::new(
+            Arc::new(ProxyAssignmentResolver::new(
+                ProxyRoutingPolicy::AllowDirectFallback,
+            )),
+            Arc::new(ReqwestTransportFactory::new(5_000)),
+            Arc::new(AlwaysAllowGate),
+            server.uri(),
+            server.uri(),
+        );
+
+        let mut req = PipelineRequest::new(
+            Method::POST,
+            format!("{}/v2/user/passwords/change", server.uri()),
+        );
+        req.account_id = Some(Uuid::new_v4());
+        req.user_id = Some(999);
+        req.security_token = Some(SecretString::new("old-cookie"));
+        req.totp_secret = Some(SecretString::new("123456"));
+        req.json_body = Some(serde_json::json!({"currentPassword":"a","newPassword":"b"}));
+
+        let resp = pipeline.execute(&req).await?;
+        assert_eq!(resp.status, 200);
+        assert_eq!(
+            resp.rotated_security_token
+                .as_ref()
+                .map(SecretString::expose_secret),
+            Some("_|WARNING:-DO-NOT-SHARE-THIS.|_NEWCOOKIE999")
+        );
+
+        let vn_geo = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(r#"{"ip":"14.161.1.1","country":"VN"}"#),
+            )
+            .mount(&vn_geo)
+            .await;
+        let vn_guard = Arc::new(VietnamLoginGuard::new(
+            Arc::new(GeoIpProber::new(vn_geo.uri(), vn_geo.uri(), 1_000, 300)),
+            true,
+        ));
+        let guarded_pipeline = RobloxHttpPipeline::new(
+            Arc::new(ProxyAssignmentResolver::new(
+                ProxyRoutingPolicy::AllowDirectFallback,
+            )),
+            Arc::new(ReqwestTransportFactory::new(5_000)),
+            vn_guard,
+            server.uri(),
+            server.uri(),
+        );
+        let mut login_req = PipelineRequest::new(Method::POST, format!("{}/v2/login", server.uri()));
+        login_req.login_touchpoint = Some(LoginTouchpoint::PasswordLogin);
+        let blocked = guarded_pipeline
+            .execute(&login_req)
+            .await
+            .err()
+            .ok_or("expected VietnamRegionBlocked")?;
+        assert_eq!(blocked.code(), ErrorCode::VietnamRegionBlocked);
+        Ok(())
+    }
+}

@@ -1,0 +1,245 @@
+<!--
+  System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
+  @version 1.0.3
+  Changelog:
+  - 1.0.3 (2026-12-14): Add AccountTransferCard (6-format .tsv/.docx/.json and .zip/.tar.gz/.zstd export & import) to SettingsView.
+  - 1.0.2 (2026-12-14): Persist Log Watcher toggles via ConfigRegistry and add Ban Cleanup and Extensions Folder Sync controls.
+  - 1.0.1 (2026-12-13): Add Start with Windows (HKCU Run) toggle, Start Minimized option, Log Watcher config switches, and Extensions folder sync.
+  - 1.0.0 (2026-12-13): Initial SettingsView exposing channel discovery, FastFlags, 773-Fix, and ThemeEngine presets + INI import.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { EN } from '../../lib/i18n/en';
+  import { samApi } from '../../lib/api/tauri-client';
+  import { appStore } from '../../lib/stores/app-state.svelte';
+  import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import AccountTransferCard from './AccountTransferCard.svelte';
+
+  let activeTheme = $state<ThemePresetId>('dark-minimalist');
+  let fpsCap = $state(240);
+  let settingsDir = $state('');
+  let legacyIni = $state('');
+  let startMinimized = $state(false);
+  let closeBetaHomeMenu = $state(true);
+  let exitIfNoConnection = $state(true);
+
+  onMount(async () => {
+    await appStore.refreshConfig();
+    const beta = appStore.configEntries.find((c) => c.key === 'launch.close_beta_home_menu');
+    const disc = appStore.configEntries.find((c) => c.key === 'launch.exit_if_no_connection');
+    if (typeof beta?.value === 'boolean') closeBetaHomeMenu = beta.value;
+    if (typeof disc?.value === 'boolean') exitIfNoConnection = disc.value;
+  });
+
+  async function saveBoolConfig(key: string, value: boolean, label: string) {
+    const res = await samApi.systemSetConfigValue(key, value);
+    if (res.ok) {
+      appStore.pushToast('success', `${label}: ${value ? 'Enabled' : 'Disabled'}.`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? `Failed saving ${key}.`);
+    }
+  }
+
+  async function cleanBannedAccounts() {
+    const bannedIds = appStore.accounts
+      .filter((a) => a.status === 'banned_permanent' || a.status === 'banned_temporary')
+      .map((a) => a.account_id);
+    if (bannedIds.length === 0) {
+      appStore.pushToast('info', 'No banned accounts found in vault.');
+      return;
+    }
+    const res = await samApi.vaultDeleteAccounts(bannedIds);
+    if (res.ok) {
+      await appStore.refreshAccounts();
+      appStore.pushToast('success', `Removed ${res.data ?? 0} banned account(s) from vault.`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Ban cleanup failed.');
+    }
+  }
+
+  async function syncExtensions() {
+    const res = await samApi.authSyncExtensionsFolder();
+    if (res.ok && res.data) {
+      appStore.pushToast('success', `Synced ${res.data.active_dirs.length} Chromium extension(s) (${res.data.unpacked_count} unpacked).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Extension sync failed.');
+    }
+  }
+
+  async function toggleAutostart() {
+    const next = !appStore.autostartEnabled;
+    const res = await samApi.systemSetAutostart(next, startMinimized);
+    if (res.ok && res.data !== null) {
+      appStore.autostartEnabled = res.data;
+      appStore.pushToast(
+        'success',
+        res.data ? 'Start with Windows enabled (HKCU Run).' : 'Start with Windows disabled.',
+      );
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed updating Windows startup setting.');
+    }
+  }
+
+  async function toggle773() {
+    const next = !appStore.cookies773Locked;
+    const res = await samApi.launcherSetCookies773Lock(next);
+    if (res.ok && res.data !== null) {
+      appStore.cookies773Locked = res.data;
+      appStore.pushToast('info', res.data ? 'RobloxCookies.dat locked (Error 773 Fix active).' : 'RobloxCookies.dat unlocked.');
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed updating 773-Fix lock.');
+    }
+  }
+
+  async function applyFastFlags() {
+    const dir = settingsDir.trim() || appStore.clientChannels.find((c) => c.client_settings_dir)?.client_settings_dir || '';
+    if (!dir) {
+      appStore.pushToast('warn', 'Provide a ClientSettings directory path first.');
+      return;
+    }
+    const res = await samApi.launcherPatchFastFlags(dir, fpsCap, {});
+    if (res.ok) {
+      appStore.pushToast('success', `Atomically patched FastFlags (${fpsCap} FPS).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'FastFlags patch failed.');
+    }
+  }
+</script>
+
+<section class="view">
+  <h1>{EN.settings.title}</h1>
+
+  <div class="grid">
+    <AccountTransferCard />
+
+    <article class="card">
+      <h2>Windows Startup &amp; Log Watcher</h2>
+      <label class="toggle-row">
+        <input type="checkbox" checked={appStore.autostartEnabled} onchange={toggleAutostart} />
+        <span><strong>Start with Windows</strong> (runs automatically on Windows login)</span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" bind:checked={startMinimized} />
+        <span>Pass <code>--minimized</code> when starting with Windows</span>
+      </label>
+      <div class="divider"></div>
+      <label class="toggle-row">
+        <input type="checkbox" checked={appStore.cookies773Locked} onchange={toggle773} />
+        <span>{EN.settings.cookies773Label}</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={closeBetaHomeMenu}
+          onchange={() => saveBoolConfig('launch.close_beta_home_menu', closeBetaHomeMenu, 'Auto-close Beta Home Menu')}
+        />
+        <span>Auto-close Roblox Beta Home Menu (FLog Watcher)</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={exitIfNoConnection}
+          onchange={() => saveBoolConfig('launch.exit_if_no_connection', exitIfNoConnection, 'Auto-close Disconnected Clients')}
+        />
+        <span>Close disconnected / hanging clients automatically</span>
+      </label>
+      <div class="divider"></div>
+      <div class="preset-row">
+        <button type="button" class="btn ghost" onclick={syncExtensions}>Sync Extensions Folder</button>
+        <button type="button" class="btn ghost" onclick={cleanBannedAccounts}>Clean Banned Accounts</button>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2>{EN.settings.channelsHeading}</h2>
+      {#if appStore.clientChannels.length === 0}
+        <p class="muted">No local Roblox, Bloxstrap, Fishstrap, or Sober binaries detected yet.</p>
+      {:else}
+        {#each appStore.clientChannels as ch}
+          <div class="ch-row">
+            <div>
+              <strong>{ch.display_name}</strong>
+              <span class="sub">{ch.executable_path}</span>
+            </div>
+            <span class="pill" class:ok={ch.available}>{ch.available ? 'Installed' : 'Missing'}</span>
+          </div>
+        {/each}
+      {/if}
+      <div class="divider"></div>
+      <p class="muted">Portable Data Folder: <code>{appStore.runtimeSummary?.data_dir ?? 'SAMData'}</code></p>
+    </article>
+
+    <article class="card">
+      <h2>{EN.settings.fastFlagsHeading}</h2>
+      <input class="input" type="text" bind:value={settingsDir} placeholder="ClientSettings directory (auto-detected if blank)" />
+      <div class="fps-row">
+        <label for="fps-input">Target FPS (`DFIntTaskSchedulerTargetFps`)</label>
+        <input id="fps-input" class="input small" type="number" bind:value={fpsCap} min="15" max="999" />
+      </div>
+      <button type="button" class="btn primary" onclick={applyFastFlags}>Apply Atomic FastFlags Merge</button>
+    </article>
+
+    <article class="card">
+      <h2>{EN.settings.themeHeading}</h2>
+      <div class="preset-row">
+        {#each THEME_PRESETS as preset}
+          <button
+            type="button"
+            class="preset-btn"
+            class:active={activeTheme === preset.id}
+            onclick={() => {
+              activeTheme = preset.id;
+              applyThemePreset(preset.id);
+            }}
+          >
+            {preset.label}
+          </button>
+        {/each}
+      </div>
+      <textarea
+        class="area"
+        rows="3"
+        bind:value={legacyIni}
+        placeholder="Optional: paste RAMTheme.ini contents to import custom colors…"
+      ></textarea>
+      <button
+        type="button"
+        class="btn ghost"
+        onclick={() => {
+          const count = importLegacyThemeIni(legacyIni);
+          appStore.pushToast('info', `Applied ${count} color variable(s) from INI.`);
+        }}
+      >
+        Import Legacy Theme INI
+      </button>
+    </article>
+  </div>
+
+  <p class="disclaimer">{EN.brand.disclaimer}</p>
+</section>
+
+<style>
+  .view { height: 100%; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+  h1 { margin: 0; font-size: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+  .card { background: var(--sam-surface); border: 1px solid var(--sam-border); border-radius: var(--sam-radius-md); padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+  .card h2 { margin: 0; font-size: 15px; }
+  .muted { margin: 0; color: var(--sam-muted); font-size: 12.5px; }
+  .ch-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
+  .sub { display: block; font-size: 11px; color: var(--sam-dim); word-break: break-all; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }
+  .pill.ok { color: var(--sam-green); background: rgba(48, 209, 88, 0.14); }
+  .divider { height: 1px; background: var(--sam-border); }
+  .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .fps-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+  .input, .area { background: var(--sam-bg); border: 1px solid var(--sam-border-strong); border-radius: var(--sam-radius-sm); color: var(--sam-ink); padding: 8px 12px; font-size: 13px; }
+  .input.small { width: 96px; }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .preset-btn { height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--sam-border); background: rgba(255, 255, 255, 0.04); color: var(--sam-muted); font-size: 12px; cursor: pointer; }
+  .preset-btn.active { background: rgba(127, 178, 255, 0.18); border-color: rgba(127, 178, 255, 0.45); color: var(--sam-ink); }
+  .btn { height: 36px; padding: 0 14px; border-radius: var(--sam-radius-sm); border: 1px solid var(--sam-border); font-size: 12.5px; font-weight: 600; cursor: pointer; align-self: flex-start; }
+  .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
+  .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
+  .disclaimer { margin: 4px 0 0; color: var(--sam-dim); font-size: 11.5px; }
+</style>

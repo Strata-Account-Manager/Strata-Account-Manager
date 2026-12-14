@@ -1,0 +1,279 @@
+//! Application-wide managed Tauri state and redacted IPC response envelope.
+//!
+//! @version 1.0.3
+//! Changelog:
+//! - 1.0.3 (2026-12-14): Restore persisted Multi-Instance and 773-Fix toggle states from portable SAMData/config.toml on startup.
+//! - 1.0.2 (2026-12-14): Hold active inbound Quick Login session in memory and share recent_logs via Arc for live audit stream mirroring.
+//! - 1.0.1 (2026-12-13): Align ConfigRegistry RwLock, AuditLogEntry, GeoIpProber::from_config, and ProxyRouter trait object.
+//! - 1.0.0 (2026-12-13): Initial SamAppState wiring ConfigRegistry, AuditLogger, VietnamLoginGuard, ProxyRouter, Pipeline, Vault, and OS PlatformRuntime.
+
+use crate::browser::IsolatedWebviewManager;
+use sam_core::config::ConfigRegistry;
+use sam_core::diagnostics::{AuditLogEntry, StructuredAuditLogger};
+use sam_core::error::{SamError, SerializableError};
+use sam_core::launcher::PlatformClientRuntime;
+use sam_core::proxy::{
+    ProxyAssignmentResolver, ProxyPoolConfig, ProxyProfile, ProxyRouter, ProxyRoutingPolicy,
+    ReqwestTransportFactory,
+};
+use sam_core::region::{GeoIpProber, VietnamLoginGuard};
+use sam_core::remote::{LocalLoopbackApiServer, MobileCompanionPairingServer};
+use sam_core::roblox_api::auth::InboundQuickLoginSession;
+use sam_core::roblox_api::pipeline::RobloxHttpPipeline;
+use sam_core::storage::AtomicVaultStore;
+use sam_core::tools::ToolRegistry;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+
+/// Platform runtime alias selected at compile time for the current OS.
+#[cfg(target_os = "windows")]
+pub type HostPlatformRuntime = sam_platform_windows::WindowsPlatformRuntime;
+/// Platform runtime alias selected at compile time for macOS.
+#[cfg(target_os = "macos")]
+pub type HostPlatformRuntime = sam_platform_macos::MacOsPlatformRuntime;
+/// Platform runtime alias selected at compile time for Linux.
+#[cfg(target_os = "linux")]
+pub type HostPlatformRuntime = sam_platform_linux::LinuxPlatformRuntime;
+
+/// Typed IPC response wrapper returned by every Tauri command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SamCommandResponse<T> {
+    /// True if the command succeeded without error.
+    pub ok: bool,
+    /// Optional structured payload on success.
+    pub data: Option<T>,
+    /// Secret-redacted structured error on failure.
+    pub error: Option<SerializableError>,
+}
+
+impl<T> SamCommandResponse<T> {
+    /// Creates a successful typed IPC response.
+    pub fn success(data: T) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            error: None,
+        }
+    }
+
+    /// Creates a failed, secret-redacted IPC response from `SamError`.
+    pub fn failure(err: SamError) -> Self {
+        Self {
+            ok: false,
+            data: None,
+            error: Some(err.to_serializable()),
+        }
+    }
+
+    /// Converts a `SamResult<T>` directly into a `SamCommandResponse<T>`.
+    pub fn from_result(res: Result<T, SamError>) -> Self {
+        match res {
+            Ok(data) => Self::success(data),
+            Err(err) => Self::failure(err),
+        }
+    }
+}
+
+/// Shared managed runtime state held by Tauri across all windows and IPC commands.
+pub struct SamAppState {
+    /// Root application data directory (`vault.samv`, `logs/`, `profiles/`, `config.toml`).
+    pub data_dir: PathBuf,
+    /// Schema-validated runtime configuration registry.
+    pub config: RwLock<ConfigRegistry>,
+    /// Redaction-enforced JSONL audit logger and live console stream.
+    pub audit_logger: Arc<StructuredAuditLogger>,
+    /// In-memory ring buffer of recent redacted audit entries for instant Live Console hydration.
+    pub recent_logs: Arc<RwLock<Vec<AuditLogEntry>>>,
+    /// Mandatory Vietnam region login guard.
+    pub vietnam_guard: Arc<VietnamLoginGuard>,
+    /// Central per-account proxy router.
+    pub proxy_resolver: Arc<ProxyAssignmentResolver>,
+    /// Shared HTTP/SOCKS transport factory.
+    pub transport_factory: Arc<ReqwestTransportFactory>,
+    /// Unified Roblox HTTP pipeline enforcing proxy, CSRF, and 2FA challenge resolution.
+    pub pipeline: Arc<RobloxHttpPipeline<VietnamLoginGuard>>,
+    /// Built-in 24-tool metadata catalog.
+    pub tool_registry: Arc<ToolRegistry>,
+    /// Isolated per-account native WebView lifecycle manager.
+    pub webviews: Arc<IsolatedWebviewManager>,
+    /// Desktop QR pairing & E2E encrypted command server for Mobile Companion.
+    pub companion_server: Arc<MobileCompanionPairingServer>,
+    /// Active encrypted vault store (`None` while locked).
+    pub vault: RwLock<Option<Arc<AtomicVaultStore>>>,
+    /// Managed proxy inventory.
+    pub proxies: RwLock<Vec<ProxyProfile>>,
+    /// Managed proxy pools.
+    pub proxy_pools: RwLock<Vec<ProxyPoolConfig>>,
+    /// Optional running loopback HTTP API server (disabled by default).
+    pub loopback_server: RwLock<Option<LocalLoopbackApiServer>>,
+    /// Active batch tool cancellation token.
+    pub active_batch_cancel: RwLock<Option<CancellationToken>>,
+    /// Active inbound Roblox Quick Login session (holds zeroized `private_key` strictly in Rust).
+    pub inbound_quick_login: RwLock<Option<InboundQuickLoginSession>>,
+    /// Native host OS runtime adapter.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub platform_runtime: Arc<HostPlatformRuntime>,
+}
+
+impl SamAppState {
+    /// Initializes all core services rooted under `data_dir`.
+    pub fn initialize(data_dir: PathBuf) -> Result<Self, SamError> {
+        std::fs::create_dir_all(&data_dir)?;
+        let config_path = data_dir.join("config.toml");
+        let config_val = if config_path.is_file() {
+            ConfigRegistry::load_toml(&config_path).unwrap_or_else(|_| ConfigRegistry::with_defaults())
+        } else {
+            ConfigRegistry::with_defaults()
+        };
+
+        let logs_dir = data_dir.join("logs");
+        let audit_logger = Arc::new(StructuredAuditLogger::new(logs_dir, 2 * 1024 * 1024, 5)?);
+
+        let geo_prober = Arc::new(GeoIpProber::from_config(&config_val)?);
+        let vietnam_guard = Arc::new(VietnamLoginGuard::new(geo_prober, true));
+
+        let proxy_resolver = Arc::new(ProxyAssignmentResolver::new(
+            ProxyRoutingPolicy::AllowDirectFallback,
+        ));
+        let router_dyn: Arc<dyn ProxyRouter> = proxy_resolver.clone();
+        let transport_factory = Arc::new(ReqwestTransportFactory::new(15_000));
+
+        let twostep_url = config_val
+            .get_str("roblox.twostep_base_url")
+            .unwrap_or("https://twostepverification.roblox.com")
+            .to_owned();
+        let apis_url = config_val
+            .get_str("roblox.apis_base_url")
+            .unwrap_or("https://apis.roblox.com")
+            .to_owned();
+
+        let pipeline = Arc::new(RobloxHttpPipeline::new(
+            router_dyn,
+            Arc::clone(&transport_factory),
+            Arc::clone(&vietnam_guard),
+            twostep_url,
+            apis_url,
+        ));
+
+        let webviews = Arc::new(IsolatedWebviewManager::new(data_dir.join("profiles")));
+        let companion_server = Arc::new(MobileCompanionPairingServer::new(
+            "Strata Desktop",
+            "127.0.0.1:7964",
+        ));
+
+        #[cfg(target_os = "windows")]
+        let platform_runtime = Arc::new(sam_platform_windows::WindowsPlatformRuntime::new(Vec::new())?);
+        #[cfg(target_os = "macos")]
+        let platform_runtime = Arc::new(sam_platform_macos::MacOsPlatformRuntime::default());
+        #[cfg(target_os = "linux")]
+        let platform_runtime = Arc::new(sam_platform_linux::LinuxPlatformRuntime::default());
+
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            if config_val.get_bool("launch.multi_instance_enabled").unwrap_or(false) {
+                match platform_runtime.set_multi_instance(true) {
+                    Ok(_) => {
+                        let _ = audit_logger.log(
+                            sam_core::diagnostics::AuditLevel::Info,
+                            "launcher",
+                            "Restored persisted Multi-Instance state (ON) from SAMData/config.toml",
+                            None,
+                        );
+                    }
+                    Err(err) => {
+                        let _ = audit_logger.log(
+                            sam_core::diagnostics::AuditLevel::Warn,
+                            "launcher",
+                            &format!("Could not restore Multi-Instance on startup: {}", err.message()),
+                            None,
+                        );
+                    }
+                }
+            }
+            if config_val.get_bool("launch.cookies_773_lock_enabled").unwrap_or(false) {
+                let _ = platform_runtime.set_cookies_773_lock(true);
+            }
+        }
+
+        Ok(Self {
+            data_dir,
+            config: RwLock::new(config_val),
+            audit_logger,
+            recent_logs: Arc::new(RwLock::new(Vec::new())),
+            vietnam_guard,
+            proxy_resolver,
+            transport_factory,
+            pipeline,
+            tool_registry: Arc::new(ToolRegistry::with_builtin_tools()),
+            webviews,
+            companion_server,
+            vault: RwLock::new(None),
+            proxies: RwLock::new(Vec::new()),
+            proxy_pools: RwLock::new(Vec::new()),
+            loopback_server: RwLock::new(None),
+            active_batch_cancel: RwLock::new(None),
+            inbound_quick_login: RwLock::new(None),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            platform_runtime,
+        })
+    }
+
+    /// Spawns a background task mirroring every `StructuredAuditLogger` entry into `recent_logs`.
+    pub fn spawn_audit_mirror(&self) {
+        let mut rx = self.audit_logger.subscribe();
+        let recent = Arc::clone(&self.recent_logs);
+        tauri::async_runtime::spawn(async move {
+            while let Ok(entry) = rx.recv().await {
+                let mut buf = recent.write().await;
+                buf.push(entry);
+                if buf.len() > 500 {
+                    let excess = buf.len() - 500;
+                    buf.drain(..excess);
+                }
+            }
+        });
+    }
+
+    /// Appends a redacted audit log entry to disk and the live console stream.
+    pub async fn record_audit(
+        &self,
+        level: sam_core::diagnostics::AuditLevel,
+        component: &str,
+        message: &str,
+    ) {
+        let _ = self.audit_logger.log(level, component, message, None);
+    }
+
+    /// Returns the vault file path inside `data_dir`.
+    pub fn vault_file_path(&self) -> PathBuf {
+        self.data_dir.join("vault.samv")
+    }
+
+    /// Returns a cloned `Arc<AtomicVaultStore>` or `VaultLocked` if not yet unlocked.
+    pub async fn require_vault(&self) -> Result<Arc<AtomicVaultStore>, SamError> {
+        self.vault
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| SamError::vault_locked("Vault is locked; unlock vault first"))
+    }
+
+    /// Releases native locks, closes isolated WebViews, and stops background servers on exit.
+    pub async fn shutdown_cleanly(&self, app: &tauri::AppHandle) {
+        if let Some(cancel) = self.active_batch_cancel.write().await.take() {
+            cancel.cancel();
+        }
+        self.webviews.close_all(app).await;
+        if let Some(srv) = self.loopback_server.write().await.take() {
+            srv.shutdown().await;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            let _ = self.platform_runtime.set_multi_instance(false);
+            let _ = self.platform_runtime.set_cookies_773_lock(false);
+        }
+    }
+}

@@ -1,0 +1,266 @@
+//! Canonical `SAM` configuration descriptor table.
+//!
+//! @version 1.0.4
+//! Changelog:
+//! - 1.0.4 (2026-12-14): Register launch.multi_instance_enabled and launch.cookies_773_lock_enabled for persistent desktop state in SAMData/config.toml.
+//! - 1.0.3 (2026-12-14): Register roblox.inventory_base_url and launcher log-watcher persistence flags.
+//! - 1.0.2 (2026-12-13): Register remaining Roblox service base URLs for account tools.
+//! - 1.0.1 (2026-12-13): Normalize documentation comments for public release.
+//! - 1.0.0 (2026-12-13): Extract default_descriptors static table from descriptor.rs.
+
+use crate::config::{ConfigDescriptor, ConfigValue};
+use crate::{APP_ABBREVIATION, APP_NAME};
+
+fn str_desc(key: &'static str, description: &'static str, default: &str) -> ConfigDescriptor {
+    ConfigDescriptor {
+        key,
+        description,
+        default_value: ConfigValue::String(default.to_owned()),
+        min_i64: None,
+        max_i64: None,
+        immutable: false,
+    }
+}
+
+fn int_desc(
+    key: &'static str,
+    description: &'static str,
+    default: i64,
+    min: i64,
+    max: i64,
+) -> ConfigDescriptor {
+    ConfigDescriptor {
+        key,
+        description,
+        default_value: ConfigValue::Integer(default),
+        min_i64: Some(min),
+        max_i64: Some(max),
+        immutable: false,
+    }
+}
+
+fn bool_desc(key: &'static str, description: &'static str, default: bool) -> ConfigDescriptor {
+    ConfigDescriptor {
+        key,
+        description,
+        default_value: ConfigValue::Boolean(default),
+        min_i64: None,
+        max_i64: None,
+        immutable: false,
+    }
+}
+
+/// Returns the complete canonical descriptor list for `SAM`.
+pub fn default_descriptors() -> Vec<ConfigDescriptor> {
+    vec![
+        ConfigDescriptor {
+            key: "brand.app_name",
+            description: "Immutable official product display name.",
+            default_value: ConfigValue::String(APP_NAME.to_owned()),
+            min_i64: None,
+            max_i64: None,
+            immutable: true,
+        },
+        ConfigDescriptor {
+            key: "brand.abbreviation",
+            description: "Immutable official product abbreviation.",
+            default_value: ConfigValue::String(APP_ABBREVIATION.to_owned()),
+            min_i64: None,
+            max_i64: None,
+            immutable: true,
+        },
+        str_desc(
+            "region.geo_ip_primary_url",
+            "Primary cookie-free Geo-IP JSON endpoint for VietnamLoginGuard.",
+            "https://ipwho.is/",
+        ),
+        str_desc(
+            "region.geo_ip_fallback_url",
+            "Fallback cookie-free Geo-IP JSON endpoint when the primary provider fails.",
+            "https://api.country.is/",
+        ),
+        int_desc(
+            "region.geo_ip_timeout_ms",
+            "Hard per-provider timeout in milliseconds for Geo-IP exit checks.",
+            2_500,
+            500,
+            15_000,
+        ),
+        int_desc(
+            "region.geo_ip_cache_ttl_secs",
+            "Cache TTL in seconds per transport fingerprint for Geo-IP results.",
+            300,
+            10,
+            86_400,
+        ),
+        bool_desc(
+            "region.vietnam_guard_enabled",
+            "Enforces the Vietnam IP English warning gate before every login flow.",
+            true,
+        ),
+        bool_desc(
+            "vault.compress_zstd",
+            "Enables zstd compression inside encrypted vault.samv payloads.",
+            true,
+        ),
+        int_desc(
+            "vault.backup_interval_hours",
+            "Minimum interval in hours between rotating vault.samv.bak snapshots.",
+            6,
+            1,
+            168,
+        ),
+        int_desc(
+            "account.cookie_aging_warn_days",
+            "Number of idle days before an account cookie displays a yellow aging indicator.",
+            20,
+            1,
+            180,
+        ),
+        int_desc(
+            "account.cookie_aging_critical_days",
+            "Number of idle days before an account cookie reaches the red critical aging stage.",
+            60,
+            2,
+            365,
+        ),
+        bool_desc(
+            "account.auto_refresh_expired_cookies",
+            "Automatically attempts re-login with stored credentials when a cookie returns HTTP 401.",
+            true,
+        ),
+        bool_desc(
+            "account.save_passwords",
+            "Persists account passwords inside the encrypted vault when provided.",
+            true,
+        ),
+        str_desc(
+            "roblox.auth_base_url",
+            "Base URL for Roblox authentication API endpoints.",
+            "https://auth.roblox.com",
+        ),
+        str_desc(
+            "roblox.users_base_url",
+            "Base URL for Roblox users API endpoints.",
+            "https://users.roblox.com",
+        ),
+        str_desc(
+            "roblox.games_base_url",
+            "Base URL for Roblox games and server list API endpoints.",
+            "https://games.roblox.com",
+        ),
+        str_desc(
+            "roblox.economy_base_url",
+            "Base URL for Roblox economy and purchase API endpoints.",
+            "https://economy.roblox.com",
+        ),
+        str_desc(
+            "roblox.presence_base_url",
+            "Base URL for Roblox user presence batch API endpoints.",
+            "https://presence.roblox.com",
+        ),
+        str_desc(
+            "roblox.accountsettings_base_url",
+            "Base URL for Roblox account settings API endpoints.",
+            "https://accountsettings.roblox.com",
+        ),
+        str_desc(
+            "roblox.apis_base_url",
+            "Base URL for Roblox unified APIs gateway (challenges, Quick Login, game passes).",
+            "https://apis.roblox.com",
+        ),
+        str_desc(
+            "roblox.twostep_base_url",
+            "Base URL for Roblox two-step verification API endpoints.",
+            "https://twostepverification.roblox.com",
+        ),
+        str_desc(
+            "roblox.friends_base_url",
+            "Base URL for Roblox friends and social API endpoints.",
+            "https://friends.roblox.com",
+        ),
+        str_desc(
+            "roblox.avatar_base_url",
+            "Base URL for Roblox avatar and outfit API endpoints.",
+            "https://avatar.roblox.com",
+        ),
+        str_desc(
+            "roblox.develop_base_url",
+            "Base URL for Roblox creator universe and place API endpoints.",
+            "https://develop.roblox.com",
+        ),
+        str_desc(
+            "roblox.catalog_base_url",
+            "Base URL for Roblox catalog and bundle API endpoints.",
+            "https://catalog.roblox.com",
+        ),
+        str_desc(
+            "roblox.thumbnails_base_url",
+            "Base URL for Roblox thumbnails batch API endpoints.",
+            "https://thumbnails.roblox.com",
+        ),
+        str_desc(
+            "roblox.gamejoin_base_url",
+            "Base URL for Roblox game join instance discovery API endpoints.",
+            "https://gamejoin.roblox.com",
+        ),
+        str_desc(
+            "roblox.inventory_base_url",
+            "Base URL for Roblox user inventory and ownership check API endpoints.",
+            "https://inventory.roblox.com",
+        ),
+        bool_desc(
+            "launch.close_beta_home_menu",
+            "Automatically closes the Roblox Beta Home Menu when FLog Watcher detects return to app.",
+            true,
+        ),
+        bool_desc(
+            "launch.exit_if_no_connection",
+            "Automatically closes hanging or disconnected Roblox clients detected by FLog Watcher.",
+            true,
+        ),
+        bool_desc(
+            "launch.multi_instance_enabled",
+            "Persists whether native multi-instance mode should be automatically restored on startup.",
+            false,
+        ),
+        bool_desc(
+            "launch.cookies_773_lock_enabled",
+            "Persists whether RobloxCookies.dat exclusive lock (Error 773 Fix) is restored on startup.",
+            false,
+        ),
+        int_desc(
+            "launch.batch_join_delay_ms",
+            "Delay in milliseconds between sequential multi-account game launches.",
+            8_000,
+            0,
+            60_000,
+        ),
+        int_desc(
+            "launch.presence_poll_interval_secs",
+            "Polling interval in seconds for batch user presence updates.",
+            30,
+            5,
+            600,
+        ),
+        bool_desc(
+            "launch.shuffle_lowest_server",
+            "Selects the lowest-population non-empty server when shuffling JobIds.",
+            false,
+        ),
+        int_desc(
+            "tools.batch_max_concurrency",
+            "Maximum simultaneous workers for BatchToolRunner execution.",
+            5,
+            1,
+            32,
+        ),
+        int_desc(
+            "diagnostics.max_log_bytes",
+            "Maximum size in bytes per audit log file before rotation.",
+            5_242_880,
+            65_536,
+            104_857_600,
+        ),
+    ]
+}

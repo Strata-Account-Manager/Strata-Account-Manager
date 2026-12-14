@@ -1,0 +1,6 @@
+# @version 1.0.1
+# Changelog:
+# - 1.0.1 (2026-12-13): Use pnpm v11 allowBuilds map for esbuild.
+# - 1.0.0 (2026-12-13): Allow esbuild native binary postinstall under pnpm v11 policy.
+allowBuilds:
+  esbuild: true

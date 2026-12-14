@@ -1,0 +1,164 @@
+//! Tauri v2 application shell library for Strata Account Manager (`SAM`).
+//!
+//! @version 1.0.10
+//! Changelog:
+//! - 1.0.10 (2026-12-14): Register native OS Save As / Open File transfer commands (`vault_export_accounts_with_dialog`, `vault_import_accounts_with_dialog`).
+//! - 1.0.9 (2026-12-14): Register 6-format account export/import and Exports folder commands from transfer_commands.rs.
+//! - 1.0.8 (2026-12-14): Register batch multi-account avatar & profile inspector command (`servers_inspect_users_batch`).
+//! - 1.0.7 (2026-12-14): Register explorer state persistence commands (system_load_explorer_state, system_save_explorer_state).
+//! - 1.0.6 (2026-12-14): Route outfit lookup/equip commands through outfit_commands.rs.
+//! - 1.0.5 (2026-12-14): Wire quick_login_commands (start/poll/cancel/approve), tools_run_batch_generic, and live audit stream mirror on setup.
+//! - 1.0.4 (2026-12-13): Route desktop integration commands through desktop_integration_commands module.
+//! - 1.0.3 (2026-12-13): Register direct login, external Chromium + CRX sync, Server Explorer, full 24-tool dispatcher, and Start with Windows commands.
+//! - 1.0.2 (2026-12-13): Wire tools_batch_commands after splitting batch tool handlers.
+//! - 1.0.0 (2026-12-13): Initial thin Tauri shell wired to sam-core.
+
+/// Isolated per-account WebView manager and CRX2/CRX3 external Chromium extension sync.
+pub mod browser;
+/// Typed Tauri IPC command modules.
+pub mod commands;
+/// Managed application state and redacted IPC response envelope.
+pub mod state;
+
+use crate::commands::{
+    auth_commands, auth_login_commands, desktop_integration_commands, launcher_commands,
+    outfit_commands, proxy_commands, quick_login_commands, servers_commands, system_commands,
+    tools_batch_commands, tools_commands, tools_dispatch_commands, transfer_commands,
+    vault_commands,
+};
+use crate::state::SamAppState;
+use std::path::PathBuf;
+use tauri::Manager;
+
+/// Returns the immutable SAM runtime identity banner to the frontend.
+#[tauri::command]
+fn get_runtime_identity() -> String {
+    sam_core::runtime_identity()
+}
+
+/// Resolves a zero-install portable `SAMData/` folder next to the executable when writable,
+/// falling back to the OS app data directory on read-only installs.
+fn resolve_portable_data_dir(app: &tauri::App) -> PathBuf {
+    if let Ok(exe_path) = std::env::current_exe()
+        && let Some(exe_dir) = exe_path.parent()
+    {
+        let portable = exe_dir.join("SAMData");
+        if std::fs::create_dir_all(&portable).is_ok() {
+            return portable;
+        }
+    }
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("SAMData"))
+}
+
+/// Launches the Tauri v2 application runtime with clean exit teardown.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = resolve_portable_data_dir(app);
+            let app_state = SamAppState::initialize(data_dir)
+                .map_err(|err| std::io::Error::other(err.message().to_owned()))?;
+            app_state.spawn_audit_mirror();
+            app.manage(app_state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_runtime_identity,
+            // Vault & Importers
+            vault_commands::vault_status,
+            vault_commands::vault_unlock_or_create,
+            vault_commands::vault_list_accounts,
+            vault_commands::vault_add_accounts_bulk,
+            vault_commands::vault_update_account_meta,
+            vault_commands::vault_delete_accounts,
+            vault_commands::vault_import_legacy_ram,
+            vault_commands::vault_import_external_bundle,
+            transfer_commands::vault_export_accounts_with_dialog,
+            transfer_commands::vault_import_accounts_with_dialog,
+            transfer_commands::system_open_exports_folder,
+            // Auth, VietnamLoginGuard, Isolated WebView & Quick Login
+            auth_commands::auth_check_vietnam_guard,
+            auth_commands::auth_recheck_vietnam_guard,
+            auth_commands::auth_issue_vn_continue_once,
+            auth_commands::auth_open_isolated_webview,
+            auth_commands::auth_close_isolated_webview,
+            quick_login_commands::auth_start_quick_login,
+            quick_login_commands::auth_poll_quick_login,
+            quick_login_commands::auth_cancel_quick_login,
+            quick_login_commands::auth_approve_quick_login,
+            auth_login_commands::auth_login_credentials,
+            auth_login_commands::auth_login_cookie,
+            auth_login_commands::auth_launch_external_chromium,
+            auth_login_commands::auth_sync_extensions_folder,
+            // Servers, VIP, Player Finder, Universe Sub-Places & Outfits
+            servers_commands::servers_fetch_list,
+            servers_commands::servers_probe_region_ping,
+            servers_commands::servers_resolve_vip_link,
+            servers_commands::servers_player_finder_scan,
+            servers_commands::servers_list_universe_places,
+            outfit_commands::servers_fetch_user_outfits,
+            outfit_commands::servers_inspect_users_batch,
+            outfit_commands::servers_equip_outfit,
+            // Proxy Pool & Routing
+            proxy_commands::proxy_list_all,
+            proxy_commands::proxy_import_lines,
+            proxy_commands::proxy_delete,
+            proxy_commands::proxy_multi_check,
+            proxy_commands::proxy_upsert_pool,
+            proxy_commands::proxy_list_pools,
+            proxy_commands::proxy_assign_accounts,
+            // Launcher, Multi-Instance, 773-Fix, FastFlags & Window Grid
+            launcher_commands::launcher_discover_channels,
+            launcher_commands::launcher_set_multi_instance,
+            launcher_commands::launcher_multi_instance_status,
+            launcher_commands::launcher_set_cookies_773_lock,
+            launcher_commands::launcher_list_running_sessions,
+            launcher_commands::launcher_arrange_windows,
+            launcher_commands::launcher_patch_fast_flags,
+            launcher_commands::launcher_launch_account,
+            // 24 Account Tools & Batch Runner
+            tools_commands::tools_list_catalog,
+            tools_commands::tools_run_copy_password,
+            tools_commands::tools_run_copy_credentials,
+            tools_commands::tools_run_copy_username,
+            tools_commands::tools_run_export_text,
+            tools_batch_commands::tools_run_check_live_batch,
+            tools_batch_commands::tools_run_check_robux_batch,
+            tools_batch_commands::tools_run_batch_generic,
+            tools_batch_commands::tools_cancel_active_batch,
+            tools_dispatch_commands::tools_execute_single,
+            // System, Config, Mobile QR Pairing, Loopback API, Notch, Autostart & Console
+            system_commands::system_get_runtime_summary,
+            system_commands::system_get_config_entries,
+            system_commands::system_set_config_value,
+            system_commands::system_create_mobile_pairing_qr,
+            system_commands::system_list_paired_devices,
+            system_commands::system_revoke_paired_device,
+            system_commands::system_toggle_loopback_api,
+            system_commands::system_toggle_floating_notch,
+            system_commands::system_get_recent_audit_logs,
+            desktop_integration_commands::system_get_autostart,
+            desktop_integration_commands::system_set_autostart,
+            desktop_integration_commands::system_discover_external_browsers,
+            desktop_integration_commands::system_load_explorer_state,
+            desktop_integration_commands::system_save_explorer_state,
+        ]);
+
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("[SAM][FATAL] Failed building Tauri application: {err}");
+            return;
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event
+            && let Some(state) = app_handle.try_state::<SamAppState>()
+        {
+            tauri::async_runtime::block_on(state.shutdown_cleanly(app_handle));
+        }
+    });
+}

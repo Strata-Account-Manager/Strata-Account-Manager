@@ -1,0 +1,87 @@
+# ==============================================================================
+# Strata Account Manager (SAM) — .gitignore (Clean-Room Rust + Tauri v2 + Svelte)
+# ==============================================================================
+
+# Rust / Cargo build outputs
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Node / pnpm / Vite / Svelte build outputs
+node_modules/
+ui/node_modules/
+ui/dist/
+ui/.svelte-kit/
+*.tsbuildinfo
+.pnpm-store/
+
+# Tauri generated / staging bundles
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/apple/build/
+sam-update/
+
+# IDE & OS metadata
+.vscode/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local Governance Logs, Internal Agent Configs, Scratch & Diagnostics
+.agents/
+AGENTS.md
+docs/spec/
+LOG.md
+CHANGELOG_LOCAL.md
+scratch/
+temp_diag/
+trash/
+Temp/
+*.tmp
+*.log
+*.exe
+*.msi
+*.apk
+*.dmg
+
+# ==============================================================================
+# STRICT SECRET & USER RUNTIME DATA EXCLUSION (Zero-Leak Guard)
+# ==============================================================================
+SAMData/
+*.samv
+*.samv.tmp
+*.samv.bak
+vault.*
+AccountData.json
+AccountData.dat
+AccountData.json.bak
+AccountData.json.backup
+RAMSettings.ini
+RAMTheme.ini
+RecentGames.json
+FavoriteGames.json
+accounts.json
+proxies.json
+settings.json
+Accounts/
+data/
+account_profiles/
+extensions_unpacked/
+extension_storage_shared/
+*.cookie
+*.key
+*.pem
+*.dpapi
+system_proxy_recovery.journal
+.env
+.env.*
+**/.env
+**/.env.*
+*.token
+*.secret
+secrets.*
+secrets/
+Discord-Server-Setup/

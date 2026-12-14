@@ -1,0 +1,21 @@
+//! Cross-platform game client launcher contracts, URI builder, and batch launch coordinator.
+//!
+//! @version 1.0.1
+//! Changelog:
+//! - 1.0.1 (2026-12-14): Wire cross-platform FastFlagsPatcher for Windows, macOS, and Linux/Sober.
+//! - 1.0.0 (2026-12-13): Re-export PlatformClientRuntime, RobloxLaunchUriBuilder, and BatchLaunchCoordinator.
+
+mod batch_coordinator;
+mod fast_flags_patcher;
+mod runtime_contract;
+mod uri_builder;
+
+pub use batch_coordinator::{
+    BatchLaunchCoordinator, BatchLaunchItemOutcome, BatchLaunchStrategy, BatchLaunchSummary,
+};
+pub use fast_flags_patcher::{FastFlagsPatcher, TARGET_FPS_FAST_FLAG};
+pub use runtime_contract::{
+    ClientChannelInfo, LaunchRequest, LaunchTarget, LaunchedSessionHandle, MultiInstanceStatus,
+    PlatformClientRuntime, RunningSessionInfo, WindowRect,
+};
+pub use uri_builder::{BuiltLaunchUri, RobloxLaunchUriBuilder};
