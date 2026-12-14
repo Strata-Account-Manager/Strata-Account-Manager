@@ -1,7 +1,8 @@
-# Transparent CI-First Release workflow producing Windows, Linux, macOS, and Android APK artifacts
+# Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.2
+# @version 1.0.3
 # Changelog:
+# - 1.0.3 (2026-12-14): Add iOS ARM64 unsigned IPA build job (for AltStore/SideStore/Sideloadly/TrollStore) and bypass redundant beforeBuildCommand in mobile Tauri builds.
 # - 1.0.2 (2026-12-14): Restrict Release workflow to manual workflow_dispatch only so builds only run on explicit command.
 # - 1.0.1 (2026-12-14): Add macOS Intel x64, Android ARM64 APK build job, GitHub Build Provenance Attestation, and automated GitHub Release publishing.
 # - 1.0.0 (2026-12-13): Initial multi-platform release workflow generating reproducible SHA256SUMS.txt.
@@ -115,7 +116,7 @@ jobs:
         run: |
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           cargo tauri android init --ci
-          cargo tauri android build --apk --target aarch64 --ci
+          cargo tauri android build --apk --target aarch64 --ci --config '{"build":{"beforeBuildCommand":""}}'
           mkdir -p release-staging
           APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           cp "${APK_FILE}" release-staging/strata-account-manager-android-arm64.apk
@@ -124,9 +125,58 @@ jobs:
           name: release-android-arm64
           path: release-staging/strata-account-manager-android-arm64.apk
 
+  build-ios-ipa:
+    name: Build iOS ARM64 IPA (Unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Tauri v2 CLI & build Svelte UI
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui build
+      - name: Generate Xcode project and build unsigned iOS ARM64 IPA
+        shell: bash
+        run: |
+          sed -i '' 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
+          sed -i '' 's/"beforeBuildCommand": "pnpm --dir ui build"/"beforeBuildCommand": ""/' src-tauri/tauri.conf.json
+          cargo tauri ios init --ci
+          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -list -project "${XCODEPROJ}" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
+          echo "Building iOS project=${XCODEPROJ} scheme=${SCHEME}"
+          xcodebuild \
+            -project "${XCODEPROJ}" \
+            -scheme "${SCHEME}" \
+            -configuration release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="${PWD}/ios-build-out" \
+            build
+          mkdir -p ios-ipa-stage/Payload release-staging
+          APP_BUNDLE=$(find ios-build-out -maxdepth 2 -name "*.app" | head -n 1)
+          cp -R "${APP_BUNDLE}" ios-ipa-stage/Payload/
+          (cd ios-ipa-stage && zip -qry ../release-staging/strata-account-manager-ios-arm64-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios-arm64
+          path: release-staging/strata-account-manager-ios-arm64-unsigned.ipa
+
   publish-release:
     name: Attest, Checksum & Publish Release
-    needs: [build-desktop, build-android-apk]
+    needs: [build-desktop, build-android-apk, build-ios-ipa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
