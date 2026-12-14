@@ -1,7 +1,8 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.5
+# @version 1.0.6
 # Changelog:
+# - 1.0.6 (2026-12-14): Link libresolv + SystemConfiguration/Security/Network frameworks and set IPHONEOS_DEPLOYMENT_TARGET=15.0 for iOS ARM64 IPA linking.
 # - 1.0.5 (2026-12-14): Match escaped quotes inside Xcode project.pbxproj shellScript when bypassing interactive xcode-script phase and assert replacement count > 0.
 # - 1.0.4 (2026-12-14): Pre-build aarch64-apple-ios Rust staticlib and stub interactive xcode-script phase so unsigned iOS IPA builds cleanly in headless CI.
 # - 1.0.3 (2026-12-14): Add iOS ARM64 unsigned IPA build job (for AltStore/SideStore/Sideloadly/TrollStore) and bypass redundant beforeBuildCommand in mobile Tauri builds.
@@ -152,7 +153,7 @@ jobs:
           sed -i '' 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           sed -i '' 's/"beforeBuildCommand": "pnpm --dir ui build"/"beforeBuildCommand": ""/' src-tauri/tauri.conf.json
           cargo tauri ios init --ci
-          cargo build --release --target aarch64-apple-ios --manifest-path src-tauri/Cargo.toml --lib
+          IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build --release --target aarch64-apple-ios --manifest-path src-tauri/Cargo.toml --lib
           mkdir -p src-tauri/gen/apple/Externals/arm64/release src-tauri/gen/apple/assets
           cp src-tauri/target/aarch64-apple-ios/release/libsam_app_lib.a src-tauri/gen/apple/Externals/arm64/release/libsam_app_lib.a
           cp src-tauri/target/aarch64-apple-ios/release/libsam_app_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
@@ -179,6 +180,7 @@ jobs:
             -sdk iphoneos \
             -arch arm64 \
             LIBRARY_SEARCH_PATHS="${PWD}/src-tauri/gen/apple/Externals/arm64/release \$(inherited)" \
+            OTHER_LDFLAGS="\$(inherited) -lresolv -framework SystemConfiguration -framework Security -framework Network -Wl,-U,_SCDynamicStoreCopyValue -Wl,-U,_SCDynamicStoreCreateWithOptions -Wl,-U,_kSCDynamicStoreUseSessionKeys" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
