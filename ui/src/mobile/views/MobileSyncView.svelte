@@ -2,8 +2,9 @@
   Purpose-built Mobile Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC)
   with 1-tap Clipboard Paste + automatic 6-digit PIN extraction, P2P QUIC/DERP status,
   Two-Way / directional One-Way sync selector, and instant Unpair controls.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Add native bottom-sheet confirmation for Unpair, Unpair All, and Confirm Peer Disconnect, display DisconnectedByPeer alert cards & Recent Disconnects history, and add Mobile sync interval setting.
   - 1.0.1 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh, zero-typing automatic PIN extraction from pasted JSON, symmetric two-sided direction propagation + Flip button, and offline sync error alerts.
   - 1.0.0 (2026-12-14): Initial MobileSyncView designed specifically for iOS & Android touch screens.
 -->
@@ -197,18 +198,60 @@
   }
 
   async function unpair(sessionId: string, name: string) {
+    const ok = await appStore.requestConfirm({
+      title: `Disconnect "${name}"?`,
+      message: `Immediately revoke sync for "${name}" and notify it that you disconnected.`,
+      detail: 'If the other device is offline, it will see the disconnect status as soon as it tries to reconnect.',
+      confirmLabel: 'Confirm Unpair',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.syncUnpairDevice(sessionId);
     if (res.ok) {
       await refreshState();
-      appStore.pushToast('info', `Unpaired "${name}".`);
+      await appStore.refreshSyncBadgeCount();
+      const ts = res.data?.disconnected_at_utc ? new Date(res.data.disconnected_at_utc).toLocaleTimeString() : 'now';
+      appStore.pushToast('info', `Disconnected "${name}" at ${ts}.`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed unpairing device.');
     }
   }
 
+  async function confirmPeerDisconnect(sessionId: string, name: string, byName: string | null) {
+    const ok = await appStore.requestConfirm({
+      title: `Confirm Disconnect from "${name}"?`,
+      message: `"${byName ?? name}" disconnected from this device. Tap Confirm to remove this pairing.`,
+      confirmLabel: 'Confirm Disconnect',
+      tone: 'warn',
+    });
+    if (!ok) return;
+    const res = await samApi.syncConfirmPeerDisconnect(sessionId);
+    if (res.ok) {
+      await refreshState();
+      await appStore.refreshSyncBadgeCount();
+      appStore.pushToast('info', `Confirmed disconnect and removed "${name}".`);
+    }
+  }
+
+  async function dismissDisconnectNotice(sessionId?: string) {
+    const res = await samApi.syncDismissDisconnectNotice(sessionId);
+    if (res.ok) await refreshState();
+  }
+
   async function unpairAll() {
+    const count = syncState?.peers.length ?? 0;
+    const ok = await appStore.requestConfirm({
+      title: `Disconnect All ${count} Device(s)?`,
+      message: 'Every paired device will be immediately revoked and notified.',
+      confirmLabel: 'Unpair All',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.syncUnpairAll();
     if (res.ok) {
       await refreshState();
-      appStore.pushToast('info', `Unpaired ${res.data ?? 0} device(s).`);
+      await appStore.refreshSyncBadgeCount();
+      appStore.pushToast('info', `Disconnected ${res.data ?? 0} device(s).`);
     }
   }
 
@@ -240,6 +283,7 @@
 
     <div class="name-row">
       <input class="in" type="text" bind:value={deviceName} placeholder="Device Name (e.g. Shiroz-iPhone)" />
+      <input class="in int-in" type="number" min="10" max="3600" bind:value={syncIntervalSecs} aria-label="Sync interval seconds" title="Auto-sync interval (sec)" />
       <button type="button" class="btn ghost" onclick={() => saveSettings()}>Save</button>
     </div>
   </article>
@@ -319,48 +363,87 @@
       <p class="sub">No paired devices yet. Pair with your PC or another phone on the same Wi-Fi above.</p>
     {:else}
       {#each syncState.peers as peer (peer.session_id)}
-        <div class="peer">
+        {@const remoteDisc = peer.peer_status === 'disconnected_by_peer'}
+        <div class="peer" class:peer-disc={remoteDisc}>
           <div class="peer-head">
             <span class="kind">{peer.peer_kind === 'mobile' ? 'Mobile' : 'Desktop'}</span>
             <strong>{peer.peer_name}</strong>
-          </div>
-          <span class="meta">
-            {#if peer.iroh_node_id}Cross-Net P2P Ready • {/if}
-            {peer.last_sync_utc
-              ? `Synced ${new Date(peer.last_sync_utc).toLocaleTimeString()} (${(peer.last_sync_transport ?? 'p2p').toUpperCase()})`
-              : 'Not synced yet'}
-          </span>
-          {#if peer.last_sync_error}
-            <div class="sync-err">⚠ {peer.last_sync_error}</div>
-          {/if}
-
-          <select
-            class="in"
-            aria-label={`Sync direction for ${peer.peer_name}`}
-            value={peer.sync_mode}
-            onchange={(e) => changeMode(peer.session_id, e.currentTarget.value as SyncMode)}
-          >
-            <option value="two_way">Two-Way Merge ({localName} ↔ {peer.peer_name})</option>
-            <option value="one_way_local_to_peer">One-Way ({localName} → {peer.peer_name})</option>
-            <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localName})</option>
-            <option value="paused">Paused (Off)</option>
-          </select>
-
-          <div class="peer-btns">
-            {#if peer.sync_mode === 'one_way_local_to_peer' || peer.sync_mode === 'one_way_peer_to_local'}
-              <button type="button" class="mini" disabled={busy} onclick={() => flipDirection(peer.session_id, peer.sync_mode)}>
-                ⇄ Flip
-              </button>
+            {#if remoteDisc}
+              <span class="disc-pill">Disconnected</span>
             {/if}
-            <button type="button" class="mini" disabled={busy || peer.sync_mode === 'paused'} onclick={() => syncNow(peer.session_id)}>
-              Sync Now
-            </button>
-            <button type="button" class="mini danger" disabled={busy} onclick={() => unpair(peer.session_id, peer.peer_name)}>
-              Unpair
-            </button>
           </div>
+          {#if remoteDisc}
+            <div class="disc-msg">
+              Disconnected by <strong>{peer.disconnected_by_name ?? peer.peer_name}</strong>
+              {#if peer.disconnected_at_utc}
+                at <strong>{new Date(peer.disconnected_at_utc).toLocaleString()}</strong>
+              {/if}
+              — tap below to confirm removal.
+            </div>
+            <button
+              type="button"
+              class="btn danger-full"
+              disabled={busy}
+              onclick={() => confirmPeerDisconnect(peer.session_id, peer.peer_name, peer.disconnected_by_name)}
+            >
+              Confirm Disconnect &amp; Remove
+            </button>
+          {:else}
+            <span class="meta">
+              {#if peer.iroh_node_id}Cross-Net P2P Ready • {/if}
+              {peer.last_sync_utc
+                ? `Synced ${new Date(peer.last_sync_utc).toLocaleTimeString()} (${(peer.last_sync_transport ?? 'p2p').toUpperCase()})`
+                : 'Not synced yet'}
+            </span>
+            {#if peer.last_sync_error}
+              <div class="sync-err">⚠ {peer.last_sync_error}</div>
+            {/if}
+
+            <select
+              class="in"
+              aria-label={`Sync direction for ${peer.peer_name}`}
+              value={peer.sync_mode}
+              onchange={(e) => changeMode(peer.session_id, e.currentTarget.value as SyncMode)}
+            >
+              <option value="two_way">Two-Way Merge ({localName} ↔ {peer.peer_name})</option>
+              <option value="one_way_local_to_peer">One-Way ({localName} → {peer.peer_name})</option>
+              <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localName})</option>
+              <option value="paused">Paused (Off)</option>
+            </select>
+
+            <div class="peer-btns">
+              {#if peer.sync_mode === 'one_way_local_to_peer' || peer.sync_mode === 'one_way_peer_to_local'}
+                <button type="button" class="mini" disabled={busy} onclick={() => flipDirection(peer.session_id, peer.sync_mode)}>
+                  ⇄ Flip
+                </button>
+              {/if}
+              <button type="button" class="mini" disabled={busy || peer.sync_mode === 'paused'} onclick={() => syncNow(peer.session_id)}>
+                Sync Now
+              </button>
+              <button type="button" class="mini danger" disabled={busy} onclick={() => unpair(peer.session_id, peer.peer_name)}>
+                Unpair
+              </button>
+            </div>
+          {/if}
         </div>
       {/each}
+    {/if}
+
+    {#if (syncState?.recent_disconnects?.length ?? 0) > 0}
+      <div class="disc-hist">
+        <div class="peers-top">
+          <h4>Recent Disconnects</h4>
+          <button type="button" class="mini" onclick={() => dismissDisconnectNotice()}>Clear</button>
+        </div>
+        {#each syncState?.recent_disconnects ?? [] as notice (notice.session_id)}
+          <div class="disc-hist-row">
+            <span>
+              Disconnected <strong>{notice.peer_name}</strong> at {new Date(notice.disconnected_at_utc).toLocaleString()}
+            </span>
+            <button type="button" class="mini" onclick={() => dismissDisconnectNotice(notice.session_id)}>OK</button>
+          </div>
+        {/each}
+      </div>
     {/if}
   </article>
 </section>
@@ -424,6 +507,14 @@
   .switch-row input { width: 22px; height: 22px; flex-shrink: 0; }
 
   .name-row { display: flex; gap: 8px; }
+  .int-in { width: 74px; flex-shrink: 0; text-align: center; }
+  .peer.peer-disc { border-color: rgba(255, 69, 58, 0.55); background: rgba(255, 69, 58, 0.09); }
+  .disc-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255, 69, 58, 0.22); color: var(--sam-red); margin-left: auto; }
+  .disc-msg { font-size: 12.5px; color: #ffb4ae; line-height: 1.45; }
+  .btn.danger-full { width: 100%; height: 44px; background: var(--sam-red); color: #fff; border: none; }
+  .disc-hist { margin-top: 4px; padding: 10px; border-radius: 11px; background: rgba(255, 159, 10, 0.08); border: 1px solid rgba(255, 159, 10, 0.3); display: flex; flex-direction: column; gap: 8px; }
+  .disc-hist h4 { margin: 0; font-size: 12.5px; color: var(--sam-amber); }
+  .disc-hist-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--sam-muted); }
   .in, .area {
     width: 100%;
     min-width: 0;

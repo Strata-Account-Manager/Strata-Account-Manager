@@ -1,7 +1,8 @@
 //! Lightweight LAN HTTP listener for same-network device pairing and direct E2E vault sync.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Return structured HTTP 410 Gone (PeerUnpairedNoticePayload) for revoked session IDs and emit disconnected_by_peer live event when an incoming unpair frame is processed.
 //! - 1.0.2 (2026-12-14): Add `on_sync_event` notification callback on `SyncVaultBridge` so Host UI updates live on incoming pairing, mode changes, unpair, and vault merges.
 //! - 1.0.1 (2026-12-14): Import LAN pairing DTOs from `device_sync_lan.rs`.
 //! - 1.0.0 (2026-12-14): Initial DeviceSyncServerHandle enforcing ConnectInfo LAN-only pairing and ChaCha20-Poly1305 vault sync exchange.
@@ -12,6 +13,7 @@ use crate::remote::companion_protocol::EncryptedCompanionFrame;
 use crate::remote::device_sync_engine::DeviceSyncEngine;
 use crate::remote::device_sync_exchange::process_incoming_sync_frame;
 use crate::remote::device_sync_lan::{DevicePairAcceptRequest, DevicePairAcceptResponse};
+use crate::remote::device_sync_models::{PeerConnectionStatus, PeerUnpairedNoticePayload};
 use axum::extract::{ConnectInfo, State};
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -120,6 +122,18 @@ async fn handle_exchange(
     State(state): State<SyncServerState>,
     Json(frame): Json<EncryptedCompanionFrame>,
 ) -> Result<Json<EncryptedCompanionFrame>, (StatusCode, String)> {
+    // Authenticated 128-bit session_id check: inform revoked peer immediately with HTTP 410 Gone
+    // (works even if the host vault is currently locked).
+    if let Some(revoked) = state.engine.find_revoked_by_session(frame.session_id) {
+        let payload = PeerUnpairedNoticePayload {
+            code: "peer_unpaired".to_owned(),
+            session_id: revoked.session_id,
+            disconnected_by: revoked.disconnected_by_name,
+            disconnected_at_utc: revoked.disconnected_at_utc,
+        };
+        let body = serde_json::to_string(&payload).unwrap_or_else(|_| "peer_unpaired".to_owned());
+        return Err((StatusCode::GONE, body));
+    }
     let local_accounts = state
         .vault_bridge
         .load_accounts()
@@ -128,6 +142,16 @@ async fn handle_exchange(
     let (merged, modified, _stats, reply) =
         process_incoming_sync_frame(&state.engine, &frame, &local_accounts, "lan")
             .map_err(|err| (StatusCode::UNAUTHORIZED, err.message().to_owned()))?;
+    if let Some(peer) = state
+        .engine
+        .list_peers()
+        .into_iter()
+        .find(|p| p.session_id == frame.session_id && p.peer_status == PeerConnectionStatus::DisconnectedByPeer)
+    {
+        let who = peer.disconnected_by_name.unwrap_or(peer.peer_name);
+        state.vault_bridge.on_sync_event("disconnected_by_peer", &who);
+        return Ok(Json(reply));
+    }
     if modified {
         state
             .vault_bridge

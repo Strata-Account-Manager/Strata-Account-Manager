@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.7
+ * @version 1.0.8
  * Changelog:
+ * - 1.0.8 (2026-12-15): Add native ConfirmActionModal state, opt-in Debug Lab state & event log, disconnectedPeerCount badge tracking, non-blocking startup Geo-IP check, mobile-optimized hydrateAll, and disconnected_by_peer / challenge-queue-updated listeners.
  * - 1.0.7 (2026-12-14): Add vietnamPendingUses counter for bounded single-batch VietnamLoginGuard override grants.
  * - 1.0.6 (2026-12-14): Add persistent Quick Login controller (survives tab/app switches with auto-refresh & retry), global 2FA challengeQueue, unlocked openAccountBrowser helper, multi-account copyBatchWithGuard, and sam://browser-cookie-captured listener.
  * - 1.0.5 (2026-12-14): Persist `searchQuery`, `selectedGroup`, and `activeTab` across sessions in localStorage on all OSes.
@@ -16,6 +17,7 @@
 import { listen } from '@tauri-apps/api/event';
 import {
   samApi,
+  setIpcTelemetryEnabled,
   type AccountViewDto,
   type AuditEntry,
   type ChallengeReplayResultDto,
@@ -40,7 +42,23 @@ export type WorkspaceTab =
   | 'proxies'
   | 'remote'
   | 'settings'
-  | 'console';
+  | 'console'
+  | 'debug';
+
+export interface ConfirmDialogRequest {
+  title: string;
+  message: string;
+  detail?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone: 'danger' | 'warn' | 'primary';
+}
+
+export interface DebugEventLogEntry {
+  at: string;
+  event: string;
+  detail: string;
+}
 
 export interface ToastNotice {
   id: number;
@@ -138,6 +156,17 @@ class SamAppStore {
   challengeReplayListener: ((res: ChallengeReplayResultDto) => void) | null = null;
   toasts = $state<ToastNotice[]>([]);
   syncEventTick = $state(0);
+  disconnectedPeerCount = $state(0);
+
+  // Reusable native confirmation modal state (Desktop & Mobile)
+  confirmDialog = $state<ConfirmDialogRequest | null>(null);
+  private confirmResolver: ((accepted: boolean) => void) | null = null;
+
+  // Opt-in Debug Lab state (OFF by default in standard mode)
+  debugMode = $state(false);
+  debugHasSnapshot = $state(false);
+  debugSnapshotCount = $state(0);
+  debugEvents = $state<DebugEventLogEntry[]>([]);
 
   // Persistent Quick Login session state (survives tab/app switches on Desktop & Mobile)
   quickLoginCode = $state('');
@@ -208,27 +237,95 @@ class SamAppStore {
     }
   }
 
+  recordDebugEvent(event: string, detail: string): void {
+    if (!this.debugMode) return;
+    this.debugEvents = [{ at: new Date().toLocaleTimeString(), event, detail }, ...this.debugEvents.slice(0, 49)];
+  }
+
+  requestConfirm(req: ConfirmDialogRequest): Promise<boolean> {
+    if (this.confirmResolver) {
+      this.confirmResolver(false);
+      this.confirmResolver = null;
+    }
+    this.confirmDialog = req;
+    return new Promise<boolean>((resolve) => {
+      this.confirmResolver = resolve;
+    });
+  }
+
+  resolveConfirm(accepted: boolean): void {
+    const fn = this.confirmResolver;
+    this.confirmResolver = null;
+    this.confirmDialog = null;
+    if (fn) fn(accepted);
+  }
+
+  async refreshDebugStatus(): Promise<void> {
+    const res = await samApi.debugGetMode();
+    if (res.ok && res.data) {
+      this.debugMode = res.data.enabled;
+      this.debugHasSnapshot = res.data.has_vault_snapshot;
+      this.debugSnapshotCount = res.data.snapshot_account_count;
+      setIpcTelemetryEnabled(res.data.enabled);
+    }
+  }
+
+  async setDebugMode(enabled: boolean): Promise<void> {
+    const res = await samApi.debugSetMode(enabled);
+    if (res.ok && res.data) {
+      this.debugMode = res.data.enabled;
+      this.debugHasSnapshot = res.data.has_vault_snapshot;
+      this.debugSnapshotCount = res.data.snapshot_account_count;
+      setIpcTelemetryEnabled(res.data.enabled);
+      if (enabled) {
+        this.recordDebugEvent('debug_mode', 'SAM Debug Lab activated');
+        this.activeTab = 'debug';
+        this.pushToast('warn', 'Debug Lab Mode enabled — interactive diagnostic controls unlocked.');
+      } else {
+        if (this.activeTab === 'debug') this.activeTab = 'accounts';
+        this.pushToast('info', 'Exited Debug Lab Mode.');
+      }
+    }
+  }
+
+  async refreshSyncBadgeCount(): Promise<void> {
+    const res = await samApi.syncGetState();
+    if (res.ok && res.data) {
+      this.disconnectedPeerCount = res.data.peers.filter((p) => p.peer_status === 'disconnected_by_peer').length;
+    }
+  }
+
+  async refreshChallengeQueue(): Promise<void> {
+    const res = await samApi.challengeListPending();
+    if (res.ok && res.data) {
+      this.challengeQueue = res.data;
+    }
+  }
+
   async hydrateAll(): Promise<void> {
-    const [summaryRes, vaultRes, toolsRes, channelsRes, miRes, proxiesRes, autoRes, extRes, cfgRes] = await Promise.all([
+    const [summaryRes, vaultRes, toolsRes, proxiesRes, cfgRes, dbgRes, syncRes] = await Promise.all([
       samApi.systemGetRuntimeSummary(),
       samApi.vaultStatus(),
       samApi.toolsListCatalog(),
-      samApi.launcherDiscoverChannels(),
-      samApi.launcherMultiInstanceStatus(),
       samApi.proxyListAll(),
-      samApi.systemGetAutostart(),
-      samApi.systemDiscoverExternalBrowsers(),
       samApi.systemGetConfigEntries(),
+      samApi.debugGetMode(),
+      samApi.syncGetState(),
     ]);
 
     if (summaryRes.ok && summaryRes.data) this.runtimeSummary = summaryRes.data;
     if (vaultRes.ok && vaultRes.data) this.vaultStatus = vaultRes.data;
     if (toolsRes.ok && toolsRes.data) this.toolsCatalog = toolsRes.data;
-    if (channelsRes.ok && channelsRes.data) this.clientChannels = channelsRes.data;
-    if (miRes.ok && miRes.data) this.multiInstance = miRes.data;
     if (proxiesRes.ok && proxiesRes.data) this.proxies = proxiesRes.data;
-    if (autoRes.ok && autoRes.data !== null) this.autostartEnabled = autoRes.data;
-    if (extRes.ok && extRes.data) this.externalBrowsers = extRes.data;
+    if (dbgRes.ok && dbgRes.data) {
+      this.debugMode = dbgRes.data.enabled;
+      this.debugHasSnapshot = dbgRes.data.has_vault_snapshot;
+      this.debugSnapshotCount = dbgRes.data.snapshot_account_count;
+      setIpcTelemetryEnabled(dbgRes.data.enabled);
+    }
+    if (syncRes.ok && syncRes.data) {
+      this.disconnectedPeerCount = syncRes.data.peers.filter((p) => p.peer_status === 'disconnected_by_peer').length;
+    }
     if (cfgRes.ok && cfgRes.data) {
       this.configEntries = cfgRes.data;
       const lockEntry = cfgRes.data.find((e) => e.key === 'launch.cookies_773_lock_enabled');
@@ -237,10 +334,27 @@ class SamAppStore {
       }
     }
 
+    const os = (this.runtimeSummary?.os_platform ?? '').toLowerCase();
+    const isDesktop = os !== 'ios' && os !== 'android';
+    if (isDesktop) {
+      void Promise.all([
+        samApi.launcherDiscoverChannels(),
+        samApi.launcherMultiInstanceStatus(),
+        samApi.systemGetAutostart(),
+        samApi.systemDiscoverExternalBrowsers(),
+      ]).then(([channelsRes, miRes, autoRes, extRes]) => {
+        if (channelsRes.ok && channelsRes.data) this.clientChannels = channelsRes.data;
+        if (miRes.ok && miRes.data) this.multiInstance = miRes.data;
+        if (autoRes.ok && autoRes.data !== null) this.autostartEnabled = autoRes.data;
+        if (extRes.ok && extRes.data) this.externalBrowsers = extRes.data;
+      });
+    }
+
     if (this.vaultStatus.unlocked) {
       await this.refreshAccounts();
     }
-    await this.refreshRegionStatus();
+    // Non-blocking background Geo-IP check so cold startup on Mobile & Desktop never stalls.
+    void this.refreshRegionStatus();
   }
 
   async attachSyncEvents(): Promise<void> {
@@ -253,11 +367,21 @@ class SamAppStore {
           this.syncEventTick += 1;
           const payload = event.payload;
           if (!payload) return;
+          this.recordDebugEvent('sam://sync-state-changed', `${payload.kind}: ${payload.detail}`);
           if (payload.kind === 'paired') {
             this.pushToast('success', `Paired with "${payload.detail}" — Two-Way sync active.`);
+            void this.refreshSyncBadgeCount();
+          } else if (payload.kind === 'disconnected_by_peer') {
+            void this.refreshSyncBadgeCount();
+            this.pushToast(
+              'warn',
+              payload.error ?? `Device "${payload.detail}" disconnected from you — open Sync to confirm removal.`,
+            );
+          } else if (payload.kind === 'unpaired') {
+            void this.refreshSyncBadgeCount();
           } else if (payload.kind === 'offline_error' && payload.error) {
             const now = Date.now();
-            if (now - this.lastOfflineToastAt > 4000) {
+            if (now - this.lastOfflineToastAt > 6000) {
               this.lastOfflineToastAt = now;
               this.pushToast('warn', payload.error);
             }
@@ -265,15 +389,20 @@ class SamAppStore {
         },
       );
       await listen('sam://vault-updated', () => {
-        this.syncEventTick += 1;
+        this.recordDebugEvent('sam://vault-updated', 'Vault state changed');
         if (this.vaultStatus.unlocked) {
           void this.refreshAccounts();
         }
+      });
+      await listen('sam://challenge-queue-updated', () => {
+        this.recordDebugEvent('sam://challenge-queue-updated', 'Interactive 2FA challenge queued');
+        void this.refreshChallengeQueue();
       });
       await listen<{ account_id: string; username: string }>(
         'sam://browser-cookie-captured',
         (event) => {
           const uname = event.payload?.username || 'account';
+          this.recordDebugEvent('sam://browser-cookie-captured', `@${uname}`);
           this.pushToast('success', `Captured live cookie for @${uname} and released browser memory.`);
           void this.refreshAccounts();
           void this.refreshLogs();

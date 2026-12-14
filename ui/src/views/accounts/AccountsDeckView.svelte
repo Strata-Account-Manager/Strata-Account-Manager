@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Require native confirmation modal before Delete Selected and optimize large account lists with content-visibility: auto.
   - 1.0.7 (2026-12-14): Unlock per-card Copy Password and Copy User:Pass buttons for expired UserPass accounts (cookie-only accounts still trigger strict English WARN + Popup).
   - 1.0.6 (2026-12-14): Unlock Open Browser for all account states (CAPTCHA/expired recovery), unlock Check Live across all selected/filtered accounts, and add multi-account batch copy actions (User:Pass, Full Credentials, Password) 1-per-line.
   - 1.0.5 (2026-12-14): Add full mobile responsive layout below 820px (single-column account grid, wrapped Quick Launch Dock, touch-friendly spacing, zero horizontal overflow).
@@ -123,6 +124,14 @@
 
   async function deleteSelected() {
     if (appStore.selectedAccountIds.length === 0) return;
+    const count = appStore.selectedAccountIds.length;
+    const ok = await appStore.requestConfirm({
+      title: `Delete ${count} Selected Account(s)?`,
+      message: 'Selected accounts will be permanently removed from your encrypted vault.',
+      confirmLabel: 'Delete Accounts',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.vaultDeleteAccounts(appStore.selectedAccountIds);
     if (res.ok) {
       appStore.selectedAccountIds = [];

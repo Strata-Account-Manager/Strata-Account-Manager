@@ -7,8 +7,9 @@
 //! - Double-layer E2E: application payloads remain encrypted with the pairing `ChaCha20-Poly1305` key.
 //! - Warm QUIC connection pool + Zstd frame compression + hard 8 MiB anti-DoS frame cap.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Close revoked TLS-authenticated peers with QUIC 410 UNPAIRED|<name>|<timestamp>, add fast 1.8s send_unpair_frame_fast, and emit disconnected_by_peer events.
 //! - 1.0.3 (2026-12-14): Emit `vault_bridge.on_sync_event` immediately after P2P pairing and P2P incoming sync frames so Host UI updates live.
 //! - 1.0.2 (2026-12-14): Add `SAM_PAIR_ALPN` same-LAN P2P pairing handshake fallback when Windows Firewall / AP Isolation / iOS blocks TCP port 7964.
 //! - 1.0.1 (2026-12-14): Align module doc with `tls-ring` TLS 1.3 transport feature.
@@ -19,6 +20,8 @@ use crate::remote::companion_protocol::EncryptedCompanionFrame;
 use crate::remote::device_sync_engine::DeviceSyncEngine;
 use crate::remote::device_sync_exchange::process_incoming_sync_frame;
 use crate::remote::device_sync_lan::{DevicePairAcceptRequest, DevicePairAcceptResponse};
+use crate::remote::device_sync_models::PeerConnectionStatus;
+use crate::remote::device_sync_revocation::encode_revoked_quic_reason;
 use crate::remote::device_sync_server::SyncVaultBridge;
 use iroh::endpoint::{Connection, VarInt, presets};
 use iroh::{Endpoint, EndpointId, SecretKey};
@@ -44,6 +47,7 @@ const MAX_SYNC_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PAIR_PAYLOAD_BYTES: usize = 64 * 1024;
 const P2P_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const P2P_STREAM_TIMEOUT: Duration = Duration::from_secs(15);
+const P2P_FAST_UNPAIR_TIMEOUT: Duration = Duration::from_millis(1800);
 
 /// Running persistent `iroh` P2P endpoint with warm QUIC connection pooling and strict peer allowlisting.
 pub struct IrohP2pSyncNode {
@@ -109,12 +113,10 @@ impl IrohP2pSyncNode {
     }
 
     /// Sends an encrypted sync frame over a warm (or freshly dialed) QUIC stream and returns the reply.
-    pub async fn exchange_with_peer(
-        &self, peer_iroh_id: &str, frame: &EncryptedCompanionFrame,
-    ) -> SamResult<EncryptedCompanionFrame> {
+    pub async fn exchange_with_peer(&self, peer_iroh_id: &str, frame: &EncryptedCompanionFrame) -> SamResult<EncryptedCompanionFrame> {
         let encoded = encode_compressed_frame(frame)?;
-        let cached = self.warm_conns.read().await.get(peer_iroh_id).cloned();
-        if let Some(conn) = cached && conn.close_reason().is_none()
+        if let Some(conn) = self.warm_conns.read().await.get(peer_iroh_id).cloned()
+            && conn.close_reason().is_none()
             && let Ok(reply) = run_bi_exchange(&conn, &encoded).await
         {
             return Ok(reply);
@@ -122,33 +124,42 @@ impl IrohP2pSyncNode {
         let target_id = EndpointId::from_str(peer_iroh_id.trim())
             .map_err(|err| SamError::invalid_input(format!("Invalid peer P2P EndpointId: {err}")))?;
         let conn = tokio::time::timeout(P2P_CONNECT_TIMEOUT, self.endpoint.connect(target_id, SAM_SYNC_ALPN))
-            .await
-            .map_err(|_| SamError::network("P2P QUIC connect timed out (peer offline or unreachable)"))?
+            .await.map_err(|_| SamError::network("P2P QUIC connect timed out (peer offline or unreachable)"))?
             .map_err(|err| SamError::network(format!("P2P QUIC dial failed: {err}")))?;
         let reply = run_bi_exchange(&conn, &encoded).await?;
         self.warm_conns.write().await.insert(peer_iroh_id.to_owned(), conn);
         Ok(reply)
     }
 
-    /// Immediately closes and evicts any warm QUIC connection for an unpaired peer.
-    pub async fn disconnect_peer(&self, peer_iroh_id: &str) {
+    /// Fast bounded (<=1.8s) delivery of a final encrypted unpair frame, followed by QUIC teardown.
+    pub async fn send_unpair_frame_fast(&self, peer_iroh_id: &str, frame: &EncryptedCompanionFrame) {
+        let Ok(encoded) = encode_compressed_frame(frame) else { self.disconnect_peer(peer_iroh_id).await; return; };
         if let Some(conn) = self.warm_conns.write().await.remove(peer_iroh_id) {
-            conn.close(VarInt::from_u32(403), b"unpaired");
+            if conn.close_reason().is_none() {
+                let _ = tokio::time::timeout(P2P_FAST_UNPAIR_TIMEOUT, run_bi_exchange(&conn, &encoded)).await;
+            }
+            conn.close(VarInt::from_u32(410), b"unpaired");
+            return;
+        }
+        if let Ok(target_id) = EndpointId::from_str(peer_iroh_id.trim())
+            && let Ok(Ok(conn)) = tokio::time::timeout(P2P_FAST_UNPAIR_TIMEOUT, self.endpoint.connect(target_id, SAM_SYNC_ALPN)).await
+        {
+            let _ = tokio::time::timeout(Duration::from_millis(900), run_bi_exchange(&conn, &encoded)).await;
+            conn.close(VarInt::from_u32(410), b"unpaired");
         }
     }
 
+    /// Immediately closes and evicts any warm QUIC connection for an unpaired peer.
+    pub async fn disconnect_peer(&self, peer_iroh_id: &str) {
+        if let Some(conn) = self.warm_conns.write().await.remove(peer_iroh_id) { conn.close(VarInt::from_u32(403), b"unpaired"); }
+    }
     /// Immediately closes all active warm QUIC connections (called on Unpair All).
     pub async fn disconnect_all_peers(&self) {
-        let drained: Vec<Connection> = self.warm_conns.write().await.drain().map(|(_, c)| c).collect();
-        for conn in drained { conn.close(VarInt::from_u32(403), b"unpaired_all"); }
+        for (_, conn) in self.warm_conns.write().await.drain() { conn.close(VarInt::from_u32(403), b"unpaired_all"); }
     }
-
     /// Gracefully shuts down the P2P QUIC endpoint and accept loop.
     pub async fn shutdown(&self) {
-        self.cancel.cancel();
-        self.disconnect_all_peers().await;
-        self.endpoint.close().await;
-        self.accept_task.abort();
+        self.cancel.cancel(); self.disconnect_all_peers().await; self.endpoint.close().await; self.accept_task.abort();
     }
 }
 
@@ -171,7 +182,12 @@ fn spawn_accept_loop(
                     return;
                 }
                 if !eng.is_paired_iroh_peer(&remote_id) {
-                    conn.close(VarInt::from_u32(403), b"unpaired_peer");
+                    if let Some(rev) = eng.find_revoked_by_iroh_id(&remote_id) {
+                        let reason = encode_revoked_quic_reason(&rev.disconnected_by_name, rev.disconnected_at_utc);
+                        conn.close(VarInt::from_u32(410), &reason);
+                    } else {
+                        conn.close(VarInt::from_u32(403), b"unpaired_peer");
+                    }
                     return;
                 }
                 cache.write().await.insert(remote_id.clone(), conn.clone());
@@ -218,7 +234,10 @@ async fn handle_peer_connection(
         }
         let Ok(local_accounts) = vault_bridge.load_accounts().await else { continue };
         let Ok((merged, modified, _stats, reply)) = process_incoming_sync_frame(&engine, &frame, &local_accounts, "p2p") else { continue };
-        if modified {
+        if let Some(peer) = engine.list_peers().into_iter().find(|p| p.session_id == frame.session_id && p.peer_status == PeerConnectionStatus::DisconnectedByPeer) {
+            let who = peer.disconnected_by_name.unwrap_or(peer.peer_name);
+            vault_bridge.on_sync_event("disconnected_by_peer", &who);
+        } else if modified {
             if vault_bridge.save_accounts(merged).await.is_err() { continue; }
             vault_bridge.on_sync_event("vault_updated", "p2p");
         } else {
@@ -265,10 +284,7 @@ fn load_or_create_node_key(data_dir: &Path) -> SamResult<SecretKey> {
     let mut raw = Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(raw.as_mut());
     let tmp = key_path.with_extension("key.tmp");
-    let mut file = std::fs::File::create(&tmp)?;
-    file.write_all(raw.as_ref())?;
-    file.sync_all()?;
-    drop(file);
+    { let mut f = std::fs::File::create(&tmp)?; f.write_all(raw.as_ref())?; f.sync_all()?; }
     if key_path.exists() { std::fs::remove_file(&key_path)?; }
     std::fs::rename(&tmp, &key_path)?;
     Ok(SecretKey::from_bytes(&raw))

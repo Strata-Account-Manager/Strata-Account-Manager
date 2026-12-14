@@ -2,8 +2,9 @@
  * Reactive device & viewport classifier adapting SAM's dedicated Mobile UI across every iOS & Android form factor
  * (iPhone SE 375px, standard 390-430px phones, Android 360-412px, Foldables/Landscape, and iPad/Android Tablets).
  *
- * @version 1.0.1
+ * @version 1.0.2
  * Changelog:
+ * - 1.0.2 (2026-12-15): Fix Android landscape false-positive keyboardOpen detection by comparing visualViewport.height against window.innerHeight on both iOS and Android.
  * - 1.0.1 (2026-12-14): Add Android soft-keyboard detection (`keyboardOpen`) and Desktop OS classifier (`windows` / `macos` / `linux`) for OS-tailored UI layouts.
  * - 1.0.0 (2026-12-14): Initial reactive DeviceProfile store using Svelte 5 Runes and VisualViewport tracking.
  */
@@ -16,7 +17,8 @@ export type DesktopOsClass = 'windows' | 'macos' | 'linux';
 class DeviceProfileStore {
   width = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
   height = $state(typeof window !== 'undefined' ? window.innerHeight : 800);
-  private maxPortraitHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
+  viewportHeight = $state(typeof window !== 'undefined' ? (window.visualViewport?.height ?? window.innerHeight) : 800);
+  private layoutHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
 
   private initialized = false;
 
@@ -44,14 +46,14 @@ class DeviceProfileStore {
     return 'windows';
   });
 
-  /** True on Android when the on-screen soft keyboard shrinks the visual viewport significantly. */
-  keyboardOpen = $derived(
-    this.osPlatform === 'android' &&
-      this.maxPortraitHeight > 0 &&
-      this.height < this.maxPortraitHeight - 150,
-  );
-
   isNativeMobile = $derived(this.osPlatform === 'ios' || this.osPlatform === 'android');
+
+  /** True on iOS/Android when the on-screen soft keyboard shrinks visualViewport without false triggers in landscape. */
+  keyboardOpen = $derived(
+    this.isNativeMobile &&
+      this.layoutHeight > 0 &&
+      this.viewportHeight < this.layoutHeight - 140,
+  );
 
   /** Activates the dedicated Mobile Shell on native iOS/Android devices and narrow viewports <= 860px. */
   isMobileShell = $derived(this.isNativeMobile || this.width <= 860);
@@ -101,11 +103,12 @@ class DeviceProfileStore {
     if (this.initialized || typeof window === 'undefined') return;
     this.initialized = true;
     const sync = () => {
+      const innerH = window.innerHeight;
+      const vvH = window.visualViewport?.height ?? innerH;
       this.width = window.visualViewport?.width ?? window.innerWidth;
-      this.height = window.visualViewport?.height ?? window.innerHeight;
-      if (this.height > this.maxPortraitHeight) {
-        this.maxPortraitHeight = this.height;
-      }
+      this.height = vvH;
+      this.viewportHeight = vvH;
+      this.layoutHeight = innerH;
     };
     sync();
     window.addEventListener('resize', sync, { passive: true });

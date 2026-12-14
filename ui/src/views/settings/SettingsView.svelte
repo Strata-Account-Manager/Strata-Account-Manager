@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-15): Hydrate saved Theme Preset on mount, add confirmation modal before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle.
   - 1.0.6 (2026-12-14): Adapt System Integration card cleanly per Desktop OS (Windows Registry & 773-Fix on Windows, native client channels & FLog Watcher on macOS and Linux/Sober).
   - 1.0.5 (2026-12-14): Clamp Settings grid cards and padding below 820px so SettingsView scrolls cleanly with zero horizontal clipping on iOS/Android.
   - 1.0.4 (2026-12-14): Mount compact DeviceSyncPanel in SettingsView for direct Auto-Sync toggle, directional sync mode selection, and unpair controls.
@@ -15,7 +16,7 @@
   import { EN } from '../../lib/i18n/en';
   import { samApi } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
-  import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, loadSavedThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
   import DeviceSyncPanel from './DeviceSyncPanel.svelte';
   import { deviceProfile } from '../../mobile/device-profile.svelte';
@@ -29,7 +30,7 @@
         : 'Windows Startup & Log Watcher',
   );
 
-  let activeTheme = $state<ThemePresetId>('dark-minimalist');
+  let activeTheme = $state<ThemePresetId>(loadSavedThemePreset());
   let fpsCap = $state(240);
   let settingsDir = $state('');
   let legacyIni = $state('');
@@ -62,6 +63,13 @@
       appStore.pushToast('info', 'No banned accounts found in vault.');
       return;
     }
+    const ok = await appStore.requestConfirm({
+      title: `Remove ${bannedIds.length} Banned Account(s)?`,
+      message: 'This permanently deletes all temporarily or permanently banned accounts from your vault.',
+      confirmLabel: 'Remove Banned',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.vaultDeleteAccounts(bannedIds);
     if (res.ok) {
       await appStore.refreshAccounts();
@@ -190,6 +198,14 @@
       {/if}
       <div class="divider"></div>
       <p class="muted">Portable Data Folder: <code>{appStore.runtimeSummary?.data_dir ?? 'SAMData'}</code></p>
+      <div class="divider"></div>
+      <button
+        type="button"
+        class="btn ghost"
+        onclick={() => appStore.setDebugMode(!appStore.debugMode)}
+      >
+        {appStore.debugMode ? 'Disable Debug Lab Mode' : 'Enable Debug Lab Mode (Diagnostic Sandbox)'}
+      </button>
     </article>
 
     <article class="card">

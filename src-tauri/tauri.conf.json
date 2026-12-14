@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://tr.rbxcdn.com https://t0.rbxcdn.com https://t1.rbxcdn.com https://t2.rbxcdn.com https://t3.rbxcdn.com https://t4.rbxcdn.com https://t5.rbxcdn.com https://t6.rbxcdn.com https://t7.rbxcdn.com data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' https://tr.rbxcdn.com https://t0.rbxcdn.com https://t1.rbxcdn.com https://t2.rbxcdn.com https://t3.rbxcdn.com https://t4.rbxcdn.com https://t5.rbxcdn.com https://t6.rbxcdn.com https://t7.rbxcdn.com data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

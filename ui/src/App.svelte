@@ -1,7 +1,8 @@
 <!--
   Root responsive application shell for Strata Account Manager (SAM).
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-15): Mount ConfirmActionModal, hydrate persisted theme preset on startup, add amber Debug Lab top ribbon, and route opt-in DebugLabView workspace.
   - 1.0.9 (2026-12-14): Attach cross-OS automatic form draft persistence (`attachGlobalFormDraftPersistence`) so user inputs persist across sessions on Windows, macOS, Linux, Android, and iOS.
   - 1.0.8 (2026-12-14): Attach real-time Multi-Device Sync event listeners on mount and expose desktop OS attribute on `.app-frame`.
   - 1.0.7 (2026-12-14): Route iOS, Android, and compact screens into dedicated adaptive `MobileAppShell` while preserving the Desktop shell for Windows, macOS, and Linux.
@@ -22,6 +23,7 @@
   import ToolWarningModal from './lib/modals/ToolWarningModal.svelte';
   import ToolExecutionModal from './lib/modals/ToolExecutionModal.svelte';
   import InteractiveChallengeModal from './lib/modals/InteractiveChallengeModal.svelte';
+  import ConfirmActionModal from './lib/modals/ConfirmActionModal.svelte';
   import VaultUnlockView from './views/accounts/VaultUnlockView.svelte';
   import AccountsDeckView from './views/accounts/AccountsDeckView.svelte';
   import SignInHubView from './views/auth/SignInHubView.svelte';
@@ -31,7 +33,9 @@
   import RemoteHubView from './views/settings/RemoteHubView.svelte';
   import SettingsView from './views/settings/SettingsView.svelte';
   import LiveConsoleView from './views/console/LiveConsoleView.svelte';
+  import DebugLabView from './views/debug/DebugLabView.svelte';
   import { appStore } from './lib/stores/app-state.svelte';
+  import { applyThemePreset, loadSavedThemePreset } from './lib/theme/theme-engine';
   import { attachGlobalFormDraftPersistence } from './lib/utils/form-draft-persistence';
   import MobileAppShell from './mobile/MobileAppShell.svelte';
   import { deviceProfile } from './mobile/device-profile.svelte';
@@ -46,6 +50,7 @@
   }
 
   onMount(() => {
+    applyThemePreset(loadSavedThemePreset());
     deviceProfile.attach();
     const detachDrafts = attachGlobalFormDraftPersistence(() => appStore.activeTab);
     void appStore.attachSyncEvents();
@@ -61,7 +66,16 @@
 {#if deviceProfile.isMobileShell}
   <MobileAppShell />
 {:else}
-  <div class="app-frame" data-desktop-os={deviceProfile.desktopOs}>
+  <div class="app-frame" class:debug-frame={appStore.debugMode} data-desktop-os={deviceProfile.desktopOs}>
+    {#if appStore.debugMode}
+      <div class="debug-ribbon">
+        <span><strong>DEBUG LAB MODE</strong> — Diagnostic controls unlocked</span>
+        <div class="ribbon-btns">
+          <button type="button" onclick={() => (appStore.activeTab = 'debug')}>Open Debug Lab</button>
+          <button type="button" class="exit" onclick={() => appStore.setDebugMode(false)}>Exit</button>
+        </div>
+      </div>
+    {/if}
     <TopBar />
 
     <div class="workspace-body">
@@ -83,6 +97,8 @@
           <RemoteHubView />
         {:else if appStore.activeTab === 'settings'}
           <SettingsView />
+        {:else if appStore.activeTab === 'debug' && appStore.debugMode}
+          <DebugLabView />
         {:else}
           <LiveConsoleView />
         {/if}
@@ -96,6 +112,7 @@
 <VietnamWarningModal />
 <ToolWarningModal />
 <InteractiveChallengeModal />
+<ConfirmActionModal />
 <ToastStack />
 
 <style>
@@ -108,6 +125,46 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .app-frame.debug-frame {
+    box-shadow: inset 0 0 0 2px rgba(255, 159, 10, 0.55);
+  }
+
+  .debug-ribbon {
+    flex-shrink: 0;
+    background: linear-gradient(90deg, rgba(255, 159, 10, 0.25), rgba(56, 189, 248, 0.2));
+    border-bottom: 1px solid rgba(255, 159, 10, 0.5);
+    padding: 5px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+    color: #ffd166;
+  }
+
+  .ribbon-btns {
+    display: flex;
+    gap: 6px;
+  }
+
+  .ribbon-btns button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 159, 10, 0.5);
+    background: rgba(255, 159, 10, 0.16);
+    color: #ffd166;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .ribbon-btns button.exit {
+    border-color: rgba(255, 69, 58, 0.5);
+    color: var(--sam-red);
+    background: rgba(255, 69, 58, 0.14);
   }
 
   .workspace-body {
@@ -126,7 +183,47 @@
   }
 
   @media (max-width: 820px) {
-    .workspace-body {
+    .app-frame.debug-frame {
+    box-shadow: inset 0 0 0 2px rgba(255, 159, 10, 0.55);
+  }
+
+  .debug-ribbon {
+    flex-shrink: 0;
+    background: linear-gradient(90deg, rgba(255, 159, 10, 0.25), rgba(56, 189, 248, 0.2));
+    border-bottom: 1px solid rgba(255, 159, 10, 0.5);
+    padding: 5px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+    color: #ffd166;
+  }
+
+  .ribbon-btns {
+    display: flex;
+    gap: 6px;
+  }
+
+  .ribbon-btns button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 159, 10, 0.5);
+    background: rgba(255, 159, 10, 0.16);
+    color: #ffd166;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .ribbon-btns button.exit {
+    border-color: rgba(255, 69, 58, 0.5);
+    color: var(--sam-red);
+    background: rgba(255, 69, 58, 0.14);
+  }
+
+  .workspace-body {
       flex-direction: column-reverse;
     }
 

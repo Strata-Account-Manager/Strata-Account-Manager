@@ -1,7 +1,8 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Share reusable DeviceSyncClient across commands/runtime and hold opt-in debug_mode_enabled flag + debug_vault_snapshot for Debug Lab.
 //! - 1.0.6 (2026-12-14): Hold global interactive 2FA pending_challenges queue and maintenance_shutdown token in SamAppState.
 //! - 1.0.5 (2026-12-14): Hold `DeviceSyncRuntimeHandles` (LAN server + Iroh P2P QUIC node + cancellation) cleanly in a single field.
 //! - 1.0.4 (2026-12-14): Add Multi-Device E2E Sync engine, LAN listener handle, cancellation token, and Arc-shared vault handle for background auto-sync.
@@ -13,6 +14,7 @@
 use crate::browser::IsolatedWebviewManager;
 use crate::commands::challenge_commands::PendingChallengeEntry;
 use crate::commands::sync_runtime::DeviceSyncRuntimeHandles;
+use sam_core::account::AccountRecord;
 use sam_core::config::ConfigRegistry;
 use sam_core::diagnostics::{AuditLogEntry, StructuredAuditLogger};
 use sam_core::error::{SamError, SerializableError};
@@ -23,7 +25,7 @@ use sam_core::proxy::{
 };
 use sam_core::region::{GeoIpProber, VietnamLoginGuard};
 use sam_core::remote::{
-    DeviceSyncEngine, LocalLoopbackApiServer, MobileCompanionPairingServer,
+    DeviceSyncClient, DeviceSyncEngine, LocalLoopbackApiServer, MobileCompanionPairingServer,
 };
 use sam_core::roblox_api::auth::InboundQuickLoginSession;
 use sam_core::roblox_api::pipeline::RobloxHttpPipeline;
@@ -32,6 +34,7 @@ use sam_core::tools::ToolRegistry;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -58,29 +61,12 @@ pub struct SamCommandResponse<T> {
 
 impl<T> SamCommandResponse<T> {
     /// Creates a successful typed IPC response.
-    pub fn success(data: T) -> Self {
-        Self {
-            ok: true,
-            data: Some(data),
-            error: None,
-        }
-    }
-
+    pub fn success(data: T) -> Self { Self { ok: true, data: Some(data), error: None } }
     /// Creates a failed, secret-redacted IPC response from `SamError`.
-    pub fn failure(err: SamError) -> Self {
-        Self {
-            ok: false,
-            data: None,
-            error: Some(err.to_serializable()),
-        }
-    }
-
+    pub fn failure(err: SamError) -> Self { Self { ok: false, data: None, error: Some(err.to_serializable()) } }
     /// Converts a `SamResult<T>` directly into a `SamCommandResponse<T>`.
     pub fn from_result(res: Result<T, SamError>) -> Self {
-        match res {
-            Ok(data) => Self::success(data),
-            Err(err) => Self::failure(err),
-        }
+        match res { Ok(data) => Self::success(data), Err(err) => Self::failure(err) }
     }
 }
 
@@ -110,8 +96,14 @@ pub struct SamAppState {
     pub companion_server: Arc<MobileCompanionPairingServer>,
     /// Multi-device LAN pairing & 3-tier E2E vault sync engine.
     pub device_sync: Arc<DeviceSyncEngine>,
+    /// Shared HTTP client reused across all LAN/Relay sync and bounded unpair dispatches.
+    pub sync_client: Arc<DeviceSyncClient>,
     /// Active LAN HTTP listener, persistent Iroh P2P QUIC node, and auto-sync cancel handle.
     pub sync_handles: Arc<DeviceSyncRuntimeHandles>,
+    /// Opt-in Debug Lab mode flag (`--debug-mode`, `SAM_DEBUG_MODE=1`, or explicit runtime toggle).
+    pub debug_mode_enabled: Arc<AtomicBool>,
+    /// Optional in-memory vault snapshot captured inside Debug Lab for 1-click rollback.
+    pub debug_vault_snapshot: Arc<RwLock<Option<Vec<AccountRecord>>>>,
     /// Active encrypted vault store (`None` while locked).
     pub vault: Arc<RwLock<Option<Arc<AtomicVaultStore>>>>,
     /// Managed proxy inventory.
@@ -191,28 +183,19 @@ impl SamAppState {
         {
             if config_val.get_bool("launch.multi_instance_enabled").unwrap_or(false) {
                 match platform_runtime.set_multi_instance(true) {
-                    Ok(_) => {
-                        let _ = audit_logger.log(
-                            sam_core::diagnostics::AuditLevel::Info,
-                            "launcher",
-                            "Restored persisted Multi-Instance state (ON) from SAMData/config.toml",
-                            None,
-                        );
-                    }
-                    Err(err) => {
-                        let _ = audit_logger.log(
-                            sam_core::diagnostics::AuditLevel::Warn,
-                            "launcher",
-                            &format!("Could not restore Multi-Instance on startup: {}", err.message()),
-                            None,
-                        );
-                    }
+                    Ok(_) => { let _ = audit_logger.log(sam_core::diagnostics::AuditLevel::Info, "launcher", "Restored persisted Multi-Instance state (ON) from SAMData/config.toml", None); }
+                    Err(err) => { let _ = audit_logger.log(sam_core::diagnostics::AuditLevel::Warn, "launcher", &format!("Could not restore Multi-Instance on startup: {}", err.message()), None); }
                 }
             }
             if config_val.get_bool("launch.cookies_773_lock_enabled").unwrap_or(false) {
                 let _ = platform_runtime.set_cookies_773_lock(true);
             }
         }
+
+        let debug_env = std::env::var("SAM_DEBUG_MODE")
+            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+            .unwrap_or(false)
+            || std::env::args().any(|a| a == "--debug-mode" || a == "--debug");
 
         Ok(Self {
             data_dir,
@@ -227,7 +210,10 @@ impl SamAppState {
             webviews,
             companion_server,
             device_sync,
+            sync_client: Arc::new(DeviceSyncClient::new()),
             sync_handles: Arc::new(DeviceSyncRuntimeHandles::new()),
+            debug_mode_enabled: Arc::new(AtomicBool::new(debug_env)),
+            debug_vault_snapshot: Arc::new(RwLock::new(None)),
             vault: Arc::new(RwLock::new(None)),
             proxies: RwLock::new(Vec::new()),
             proxy_pools: RwLock::new(Vec::new()),

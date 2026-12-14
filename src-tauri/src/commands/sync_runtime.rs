@@ -1,7 +1,8 @@
 //! Background auto-sync runtime loop, LAN listener + Iroh P2P QUIC bootstrap, and vault bridge.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Reuse shared DeviceSyncClient, skip DisconnectedByPeer peers, emit disconnected_by_peer live events, and apply battery-friendly exponential offline backoff (15s -> 30s -> 60s).
 //! - 1.0.3 (2026-12-14): Emit real-time Tauri events (`sam://sync-state-changed`, `sam://vault-updated`) on pairing/sync/offline errors, add `trigger_sync_signal` for instant event-driven pushes, and fast-retry (10s) offline peers until back online.
 //! - 1.0.2 (2026-12-14): Add `DeviceSyncRuntimeHandles` hosting both `DeviceSyncServerHandle` and persistent `IrohP2pSyncNode` (Tailscale-style P2P QUIC + DERP) for zero-config cross-network sync.
 //! - 1.0.1 (2026-12-14): Use `sam_core::remote::DeviceSyncClient` instead of direct `reqwest` crate reference.
@@ -12,8 +13,8 @@ use sam_core::account::AccountRecord;
 use sam_core::diagnostics::{AuditLevel, StructuredAuditLogger};
 use sam_core::error::{SamError, SamResult};
 use sam_core::remote::{
-    DeviceSyncClient, DeviceSyncEngine, DeviceSyncServerHandle, IrohP2pSyncNode, SyncMode,
-    SyncPeerOutcome, SyncVaultBridge,
+    DeviceSyncClient, DeviceSyncEngine, DeviceSyncServerHandle, IrohP2pSyncNode,
+    PeerConnectionStatus, SyncMode, SyncPeerOutcome, SyncVaultBridge,
 };
 use sam_core::storage::{AtomicVaultStore, VaultRepository};
 use serde::Serialize;
@@ -58,29 +59,18 @@ pub struct DeviceSyncRuntimeHandles {
 impl DeviceSyncRuntimeHandles {
     /// Creates an idle handle container initialized before background startup.
     pub fn new() -> Self {
-        Self {
-            lan_server: RwLock::new(None),
-            p2p_node: RwLock::new(None),
-            cancel: CancellationToken::new(),
-        }
+        Self { lan_server: RwLock::new(None), p2p_node: RwLock::new(None), cancel: CancellationToken::new() }
     }
-
     /// Gracefully stops background auto-sync, the LAN listener, and the Iroh P2P QUIC endpoint.
     pub async fn shutdown(&self) {
         self.cancel.cancel();
-        if let Some(p2p) = self.p2p_node.write().await.take() {
-            p2p.shutdown().await;
-        }
-        if let Some(srv) = self.lan_server.write().await.take() {
-            srv.shutdown().await;
-        }
+        if let Some(p2p) = self.p2p_node.write().await.take() { p2p.shutdown().await; }
+        if let Some(srv) = self.lan_server.write().await.take() { srv.shutdown().await; }
     }
 }
 
 impl Default for DeviceSyncRuntimeHandles {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 struct TauriVaultSyncBridge {
@@ -146,22 +136,24 @@ pub fn trigger_sync_signal(app: AppHandle, state: &SamAppState, reason: &'static
         return;
     }
     let engine = Arc::clone(&state.device_sync);
+    let client = Arc::clone(&state.sync_client);
     let vault = Arc::clone(&state.vault);
     let handles = Arc::clone(&state.sync_handles);
     let audit = Arc::clone(&state.audit_logger);
     tauri::async_runtime::spawn(async move {
         let Some(store) = vault.read().await.clone() else { return };
         let p2p = handles.p2p_node.read().await.clone();
-        let client = DeviceSyncClient::new();
         if let Ok(outcomes) = run_sync_cycle(&engine, &store, &client, p2p.as_deref(), &audit, None).await {
             if outcomes.iter().any(|o| o.local_modified) {
                 let _ = app.emit("sam://vault-updated", outcomes.len());
             }
-            if let Some(failed) = outcomes.iter().find(|o| o.error.is_some()) {
+            if let Some(disc) = outcomes.iter().find(|o| o.peer_disconnected) {
+                emit_sync_event(&app, "disconnected_by_peer", &disc.peer_name, disc.error.clone());
+            } else if let Some(failed) = outcomes.iter().find(|o| o.error.is_some()) {
                 let err_msg = failed.error.clone().unwrap_or_else(|| "Peer offline".to_owned());
                 let _ = audit.log(AuditLevel::Warn, "device_sync", &format!("Sync signal ({reason}) failed for '{}': {err_msg}", failed.peer_name), None);
                 emit_sync_event(&app, "offline_error", &failed.peer_name, Some(format!("Sync error ({}): {err_msg}", failed.peer_name)));
-            } else {
+            } else if !outcomes.is_empty() {
                 emit_sync_event(&app, "synced", reason, None);
             }
         }
@@ -172,6 +164,7 @@ pub fn trigger_sync_signal(app: AppHandle, state: &SamAppState, reason: &'static
 pub fn spawn_device_sync_runtime(app: AppHandle, state: &SamAppState) {
     let data_dir = state.data_dir.clone();
     let engine = Arc::clone(&state.device_sync);
+    let client = Arc::clone(&state.sync_client);
     let vault = Arc::clone(&state.vault);
     let handles = Arc::clone(&state.sync_handles);
     let audit = Arc::clone(&state.audit_logger);
@@ -203,11 +196,17 @@ pub fn spawn_device_sync_runtime(app: AppHandle, state: &SamAppState) {
             }
         }
 
-        let client = DeviceSyncClient::new();
+        let mut offline_streak: u32 = 0;
         loop {
             let snap = engine.snapshot_config();
-            let has_offline_retry = snap.peers.iter().any(|p| p.last_sync_error.is_some());
-            let sleep_secs = if has_offline_retry { 10 } else { snap.sync_interval_secs.clamp(10, 3600) };
+            let active_peers: Vec<_> = snap.peers.iter()
+                .filter(|p| p.sync_mode != SyncMode::Paused && p.peer_status == PeerConnectionStatus::Active)
+                .collect();
+            let has_offline_retry = active_peers.iter().any(|p| p.last_sync_error.is_some());
+            let base = snap.sync_interval_secs.clamp(10, 3600);
+            let sleep_secs = if has_offline_retry {
+                match offline_streak { 0 => 15, 1 => 30, _ => 60.max(base) }
+            } else { offline_streak = 0; base };
             tokio::select! {
                 _ = handles.cancel.cancelled() => break,
                 _ = tokio::time::sleep(Duration::from_secs(sleep_secs)) => {}
@@ -220,7 +219,14 @@ pub fn spawn_device_sync_runtime(app: AppHandle, state: &SamAppState) {
                 if outcomes.iter().any(|o| o.local_modified) {
                     let _ = app.emit("sam://vault-updated", outcomes.len());
                 }
-                emit_sync_event(&app, "synced", "background", None);
+                if let Some(disc) = outcomes.iter().find(|o| o.peer_disconnected) {
+                    emit_sync_event(&app, "disconnected_by_peer", &disc.peer_name, disc.error.clone());
+                } else if outcomes.iter().any(|o| o.error.is_some()) {
+                    offline_streak = offline_streak.saturating_add(1);
+                } else if !outcomes.is_empty() {
+                    offline_streak = 0;
+                    emit_sync_event(&app, "synced", "background", None);
+                }
             }
         }
     });
@@ -240,7 +246,7 @@ pub async fn run_sync_cycle(
         .peers
         .iter()
         .filter(|p| target_session_id.is_none_or(|id| id == p.session_id))
-        .filter(|p| p.sync_mode != SyncMode::Paused)
+        .filter(|p| p.sync_mode != SyncMode::Paused && p.peer_status == PeerConnectionStatus::Active)
         .map(|p| (p.session_id, p.peer_name.clone()))
         .collect();
 

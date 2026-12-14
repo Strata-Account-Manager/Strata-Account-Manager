@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-15): Hydrate saved Theme Preset on mount, require confirmation before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle for iOS & Android.
   - 1.0.0 (2026-12-14): Initial MobileSettingsView removing Windows/desktop-only settings and adding Android Multi-Instance package slot management.
 -->
 <script lang="ts">
@@ -10,11 +11,11 @@
   import { EN } from '../../lib/i18n/en';
   import { samApi, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
-  import { THEME_PRESETS, applyThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import { THEME_PRESETS, applyThemePreset, loadSavedThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
   import AccountTransferCard from '../../views/settings/AccountTransferCard.svelte';
   import { deviceProfile } from '../device-profile.svelte';
 
-  let activeTheme = $state<ThemePresetId>('dark-minimalist');
+  let activeTheme = $state<ThemePresetId>(loadSavedThemePreset());
   let androidSlots = $state<AndroidPackageSlotDto[]>([]);
   let newSlotLabel = $state('');
   let newSlotPkg = $state('');
@@ -62,6 +63,13 @@
       appStore.pushToast('info', 'No banned accounts in vault.');
       return;
     }
+    const ok = await appStore.requestConfirm({
+      title: `Remove ${bannedIds.length} Banned Account(s)?`,
+      message: 'This permanently deletes all banned accounts from your mobile vault.',
+      confirmLabel: 'Remove Banned',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.vaultDeleteAccounts(bannedIds);
     if (res.ok) {
       await appStore.refreshAccounts();
@@ -114,6 +122,9 @@
       </button>
       <button type="button" class="btn ghost" onclick={cleanBannedAccounts}>
         Clean Banned Accounts
+      </button>
+      <button type="button" class="btn ghost" onclick={() => appStore.setDebugMode(!appStore.debugMode)}>
+        {appStore.debugMode ? 'Disable Debug Lab Mode' : 'Enable Debug Lab Mode'}
       </button>
     </div>
   </article>

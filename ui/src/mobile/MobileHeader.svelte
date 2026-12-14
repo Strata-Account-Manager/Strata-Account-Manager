@@ -1,7 +1,8 @@
 <!--
   Native-style iOS & Android frosted top bar with automatic safe-area notch / Dynamic Island insets.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Add Debug Lab title, red disconnect alert indicator on P2P chip when a peer disconnected, and quick DBG chip in Debug Mode.
   - 1.0.1 (2026-12-14): Add Android status-bar top inset safeguard and compact 360px phone header refinement without changing iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileHeader designed specifically for iOS and Android screens without desktop clutter.
 -->
@@ -18,6 +19,7 @@
     proxies: 'Proxy Pool',
     settings: 'Settings',
     console: 'Live Console',
+    debug: 'Debug Lab',
   };
 
   const title = $derived(
@@ -63,9 +65,13 @@
       type="button"
       class="sync-chip"
       class:active={appStore.activeTab === 'remote'}
+      class:alert={appStore.disconnectedPeerCount > 0}
       onclick={() => (appStore.activeTab = 'remote')}
       aria-label="Open Multi-Device Sync"
     >
+      {#if appStore.disconnectedPeerCount > 0}
+        <span class="alert-dot"></span>
+      {/if}
       P2P
     </button>
   </div>
@@ -189,5 +195,16 @@
     background: rgba(127, 178, 255, 0.2);
     border-color: rgba(127, 178, 255, 0.5);
     color: var(--sam-blue);
+  }
+  .sync-chip.alert {
+    border-color: rgba(255, 69, 58, 0.65);
+    background: rgba(255, 69, 58, 0.16);
+    color: var(--sam-red);
+  }
+  .alert-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--sam-red);
   }
 </style>

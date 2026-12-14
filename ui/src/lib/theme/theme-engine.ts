@@ -1,8 +1,9 @@
 /**
  * Theme engine supporting Dark Minimalist, Midnight Violet, Clean Light, and legacy RAMTheme.ini import.
  *
- * @version 1.0.0
+ * @version 1.0.1
  * Changelog:
+ * - 1.0.1 (2026-12-15): Persist selected theme preset to localStorage and expose loadSavedThemePreset for cross-OS startup hydration.
  * - 1.0.0 (2026-12-13): Initial ThemeEngine with presets and INI color variable parser.
  */
 
@@ -56,6 +57,20 @@ export const THEME_PRESETS: ThemePalette[] = [
   },
 ];
 
+const THEME_STORAGE_KEY = 'sam.ui.v1:themePreset';
+
+export function loadSavedThemePreset(): ThemePresetId {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(THEME_STORAGE_KEY) : null;
+    if (raw && THEME_PRESETS.some((p) => p.id === raw)) {
+      return raw as ThemePresetId;
+    }
+  } catch {
+    // Ignore storage restriction.
+  }
+  return 'dark-minimalist';
+}
+
 export function applyThemePreset(id: ThemePresetId): void {
   const preset = THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[0];
   const root = document.documentElement;
@@ -63,6 +78,13 @@ export function applyThemePreset(id: ThemePresetId): void {
     root.style.setProperty(key, value);
   }
   root.style.colorScheme = id === 'slate-light' ? 'light' : 'dark';
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(THEME_STORAGE_KEY, preset.id);
+    }
+  } catch {
+    // Ignore storage restriction.
+  }
 }
 
 /**

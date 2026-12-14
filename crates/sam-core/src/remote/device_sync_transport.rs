@@ -1,7 +1,8 @@
 //! 3-tier sync transport waterfall: Tier 1 Direct LAN -> Tier 2 Iroh P2P QUIC (Hole Punch + DERP) -> Tier 3 Custom E2E Relay.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Add bounded non-blocking unpair frame delivery (<=2.5s), detect HTTP 410 Gone and QUIC 410 UNPAIRED notices to transition peers into DisconnectedByPeer, and add automated 2-way disconnect tests.
 //! - 1.0.4 (2026-12-14): Add `push_control_signal` for symmetric direction/unpair propagation and persist offline peer errors automatically.
 //! - 1.0.3 (2026-12-14): Add automatic P2P QUIC (`SAM_PAIR_ALPN`) same-LAN pairing fallback when LAN HTTP port 7964 is blocked by Windows Firewall / AP Isolation / iOS.
 //! - 1.0.2 (2026-12-14): Add Tier 2 Tailscale-style `IrohP2pSyncNode` (QUIC + UDP Hole Punching + DERP fallback) and tune LAN fast-fail timeout to 800ms.
@@ -17,8 +18,11 @@ use crate::remote::device_sync_exchange::{
 };
 use crate::remote::device_sync_lan::{DevicePairAcceptResponse, DevicePairingOffer};
 use crate::remote::device_sync_merge::SyncMergeStats;
-use crate::remote::device_sync_models::{PairedPeerView, SyncMode};
+use crate::remote::device_sync_models::{
+    PairedPeerView, PeerUnpairedNoticePayload, SyncMode,
+};
 use crate::remote::device_sync_p2p::IrohP2pSyncNode;
+use crate::remote::device_sync_revocation::{UnpairPreparation, parse_revoked_quic_reason};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -38,74 +42,81 @@ impl DeviceSyncClient {
 
     /// Joiner handshake over LAN HTTP with automatic P2P QUIC same-LAN fallback if port 7964 is blocked.
     pub async fn join_pairing_over_lan(
-        &self,
-        engine: &DeviceSyncEngine,
-        p2p_node: Option<&IrohP2pSyncNode>,
-        offer: &DevicePairingOffer,
-        pin_input: &str,
-        local_port_override: Option<u16>,
+        &self, engine: &DeviceSyncEngine, p2p_node: Option<&IrohP2pSyncNode>,
+        offer: &DevicePairingOffer, pin_input: &str, local_port_override: Option<u16>,
     ) -> SamResult<PairedPeerView> {
         join_pairing_over_lan(engine, &self.http, p2p_node, offer, pin_input, local_port_override).await
     }
-
     /// Synchronizes with one paired peer via Direct LAN -> Iroh P2P QUIC (Hole Punch + DERP) -> Optional Custom Relay.
     pub async fn sync_with_peer(
-        &self,
-        engine: &DeviceSyncEngine,
-        p2p_node: Option<&IrohP2pSyncNode>,
-        session_id: Uuid,
-        local_accounts: &[AccountRecord],
+        &self, engine: &DeviceSyncEngine, p2p_node: Option<&IrohP2pSyncNode>,
+        session_id: Uuid, local_accounts: &[AccountRecord],
     ) -> SamResult<(Vec<AccountRecord>, SyncPeerOutcome)> {
         let res = sync_with_peer_dual_transport(engine, &self.http, p2p_node, session_id, local_accounts).await;
-        if let Err(ref err) = res {
-            engine.record_peer_sync_error(session_id, Some(err.message().to_owned()));
-        }
+        if let Err(ref err) = res { engine.record_peer_sync_error(session_id, Some(err.message().to_owned())); }
         res
     }
-
     /// Sends an encrypted control signal (direction change or unpair notice) across LAN -> P2P QUIC/DERP -> Relay.
     pub async fn push_control_signal(
-        &self,
-        engine: &DeviceSyncEngine,
-        p2p_node: Option<&IrohP2pSyncNode>,
-        session_id: Uuid,
-        unpair_requested: bool,
+        &self, engine: &DeviceSyncEngine, p2p_node: Option<&IrohP2pSyncNode>,
+        session_id: Uuid, unpair_requested: bool,
     ) -> SamResult<String> {
         let (frame, peer, local_device_id) = build_encrypted_control_frame(engine, session_id, unpair_requested)?;
         let lan_url = format!("{}/sam-sync/v1/exchange", peer.lan_endpoint.trim_end_matches('/'));
-        if let Ok(resp) = self.http.post(&lan_url).timeout(Duration::from_millis(900)).json(&frame).send().await
-            && resp.status().is_success()
-        {
-            if !unpair_requested {
-                engine.record_peer_sync_error(session_id, None);
-            }
+        if let Ok(resp) = self.http.post(&lan_url).timeout(Duration::from_millis(900)).json(&frame).send().await && resp.status().is_success() {
+            if !unpair_requested { engine.record_peer_sync_error(session_id, None); }
             return Ok("lan".to_owned());
         }
         if let (Some(node), Some(peer_iroh_id)) = (p2p_node, peer.iroh_node_id.as_deref())
             && node.exchange_with_peer(peer_iroh_id, &frame).await.is_ok()
         {
-            if !unpair_requested {
-                engine.record_peer_sync_error(session_id, None);
-            }
+            if !unpair_requested { engine.record_peer_sync_error(session_id, None); }
             return Ok("p2p".to_owned());
         }
         if let Some(base) = peer.relay_url.clone().or_else(|| engine.snapshot_config().default_relay_url).filter(|u| !u.trim().is_empty()) {
             let put_url = format!("{}/v1/mailbox/{}/{}", base.trim_end_matches('/'), peer.relay_channel_id, local_device_id);
-            if let Ok(r) = self.http.put(&put_url).timeout(Duration::from_secs(5)).json(&frame).send().await
-                && r.status().is_success()
-            {
-                if !unpair_requested {
-                    engine.record_peer_sync_error(session_id, None);
-                }
+            if let Ok(r) = self.http.put(&put_url).timeout(Duration::from_secs(5)).json(&frame).send().await && r.status().is_success() {
+                if !unpair_requested { engine.record_peer_sync_error(session_id, None); }
                 return Ok("relay".to_owned());
             }
         }
         let msg = format!("Peer '{}' offline — change will sync automatically when back online", peer.peer_name);
-        if !unpair_requested {
-            engine.record_peer_sync_error(session_id, Some(msg.clone()));
-        }
+        if !unpair_requested { engine.record_peer_sync_error(session_id, Some(msg.clone())); }
         Err(SamError::network(msg))
     }
+
+    /// Fast bounded (<=2.5s) best-effort delivery of a pre-encrypted unpair notice over LAN -> P2P -> Relay.
+    pub async fn deliver_unpair_frame_bounded(&self, p2p_node: Option<&IrohP2pSyncNode>, prep: &UnpairPreparation) {
+        let Some(ref frame) = prep.frame else {
+            if let (Some(node), Some(id)) = (p2p_node, prep.iroh_node_id.as_deref()) { node.disconnect_peer(id).await; }
+            return;
+        };
+        let lan_url = format!("{}/sam-sync/v1/exchange", prep.lan_endpoint.trim_end_matches('/'));
+        if let Ok(r) = self.http.post(&lan_url).timeout(Duration::from_millis(600)).json(frame).send().await && r.status().is_success() {
+            if let (Some(node), Some(id)) = (p2p_node, prep.iroh_node_id.as_deref()) { node.disconnect_peer(id).await; }
+            return;
+        }
+        if let (Some(node), Some(id)) = (p2p_node, prep.iroh_node_id.as_deref()) {
+            node.send_unpair_frame_fast(id, frame).await;
+            return;
+        }
+        if let Some(base) = prep.relay_url.as_deref().filter(|u| !u.trim().is_empty()) {
+            let put_url = format!("{}/v1/mailbox/{}/{}", base.trim_end_matches('/'), prep.relay_channel_id, prep.local_device_id);
+            let _ = self.http.put(&put_url).timeout(Duration::from_secs(2)).json(frame).send().await;
+        }
+    }
+}
+
+fn disconnected_outcome(
+    engine: &DeviceSyncEngine, session_id: Uuid, peer_name: String, transport: &str,
+    by_name: String, at_utc: chrono::DateTime<Utc>, local_accounts: &[AccountRecord],
+) -> (Vec<AccountRecord>, SyncPeerOutcome) {
+    let _ = engine.mark_peer_disconnected_by_remote(session_id, by_name.clone(), at_utc);
+    let err = format!("Disconnected by '{by_name}' at {}", at_utc.format("%Y-%m-%d %H:%M:%S UTC"));
+    (local_accounts.to_vec(), SyncPeerOutcome {
+        session_id, peer_name, transport: transport.to_owned(), local_modified: false,
+        stats: SyncMergeStats::default(), error: Some(err), peer_disconnected: true,
+    })
 }
 
 /// Outcome of a single peer synchronization round over LAN, P2P QUIC/DERP, or Custom Relay.
@@ -123,6 +134,9 @@ pub struct SyncPeerOutcome {
     pub stats: SyncMergeStats,
     /// Optional error message if sync failed.
     pub error: Option<String>,
+    /// True when the remote peer signaled an explicit disconnect (`410` or encrypted unpair frame).
+    #[serde(default)]
+    pub peer_disconnected: bool,
 }
 
 /// Joiner handshake over Direct LAN HTTP with automatic same-LAN P2P QUIC fallback (`SAM_PAIR_ALPN`).
@@ -178,15 +192,21 @@ pub async fn sync_with_peer_dual_transport(
 
     // Tier 1: Direct LAN exchange (800ms snappy timeout so off-LAN devices fail over immediately).
     let lan_url = format!("{}/sam-sync/v1/exchange", peer.lan_endpoint.trim_end_matches('/'));
-    if let Ok(resp) = http.post(&lan_url).timeout(Duration::from_millis(800)).json(&frame).send().await
-        && resp.status().is_success()
-        && let Ok(reply) = resp.json::<EncryptedCompanionFrame>().await
-    {
-        let (merged, modified, stats) = apply_peer_reply_frame(engine, &reply, local_accounts, "lan")?;
-        return Ok((merged, SyncPeerOutcome {
-            session_id, peer_name: peer.peer_name, transport: "lan".to_owned(),
-            local_modified: modified, stats, error: None,
-        }));
+    if let Ok(resp) = http.post(&lan_url).timeout(Duration::from_millis(800)).json(&frame).send().await {
+        if resp.status() == reqwest::StatusCode::GONE {
+            let body = resp.text().await.unwrap_or_default();
+            let (by_name, at_utc) = serde_json::from_str::<PeerUnpairedNoticePayload>(&body)
+                .map(|p| (p.disconnected_by, p.disconnected_at_utc))
+                .unwrap_or_else(|_| (peer.peer_name.clone(), Utc::now()));
+            return Ok(disconnected_outcome(engine, session_id, peer.peer_name, "lan", by_name, at_utc, local_accounts));
+        }
+        if resp.status().is_success() && let Ok(reply) = resp.json::<EncryptedCompanionFrame>().await {
+            let (merged, modified, stats) = apply_peer_reply_frame(engine, &reply, local_accounts, "lan")?;
+            return Ok((merged, SyncPeerOutcome {
+                session_id, peer_name: peer.peer_name, transport: "lan".to_owned(),
+                local_modified: modified, stats, error: None, peer_disconnected: false,
+            }));
+        }
     }
 
     // Tier 2: Zero-config Tailscale-style P2P QUIC (UDP Hole Punching + automatic DERP Relay).
@@ -194,14 +214,17 @@ pub async fn sync_with_peer_dual_transport(
     if let (Some(node), Some(peer_iroh_id)) = (p2p_node, peer.iroh_node_id.as_deref()) {
         match node.exchange_with_peer(peer_iroh_id, &frame).await {
             Ok(reply) => {
-                let (merged, modified, stats) =
-                    apply_peer_reply_frame(engine, &reply, local_accounts, "p2p")?;
+                let (merged, modified, stats) = apply_peer_reply_frame(engine, &reply, local_accounts, "p2p")?;
                 return Ok((merged, SyncPeerOutcome {
                     session_id, peer_name: peer.peer_name, transport: "p2p".to_owned(),
-                    local_modified: modified, stats, error: None,
+                    local_modified: modified, stats, error: None, peer_disconnected: false,
                 }));
             }
             Err(err) => {
+                if let Some((by_name, at_utc)) = parse_revoked_quic_reason(err.message()) {
+                    node.disconnect_peer(peer_iroh_id).await;
+                    return Ok(disconnected_outcome(engine, session_id, peer.peer_name, "p2p", by_name, at_utc, local_accounts));
+                }
                 p2p_err_note = Some(err.message().to_owned());
             }
         }
@@ -236,7 +259,7 @@ pub async fn sync_with_peer_dual_transport(
         let (merged, modified, stats) = apply_peer_reply_frame(engine, &peer_frame, local_accounts, "relay")?;
         return Ok((merged, SyncPeerOutcome {
             session_id, peer_name: peer.peer_name, transport: "relay".to_owned(),
-            local_modified: modified, stats, error: None,
+            local_modified: modified, stats, error: None, peer_disconnected: false,
         }));
     }
 
@@ -257,6 +280,7 @@ pub async fn sync_with_peer_dual_transport(
             ..SyncMergeStats::default()
         },
         error: None,
+        peer_disconnected: false,
     }))
 }
 
@@ -364,5 +388,57 @@ mod tests {
         assert!(outcome.local_modified);
         assert_eq!(merged_b.len(), 1);
         assert_eq!(merged_b[0].username, "synced_across_nets");
+    }
+
+    #[tokio::test]
+    async fn fast_unpair_records_revocation_and_transitions_reconnecting_peer_via_http_410() {
+        let lan_mock = MockServer::start().await;
+        let dir_a = tempdir().expect("dir_a");
+        let dir_b = tempdir().expect("dir_b");
+        let dev_a = DeviceSyncEngine::load_or_create(dir_a.path().to_path_buf());
+        let dev_b = DeviceSyncEngine::load_or_create(dir_b.path().to_path_buf());
+        dev_a.update_settings(Some("Shiroz-PC".into()), Some(true), Some(30), None).expect("a");
+        dev_b.update_settings(Some("Shiroz-iPhone".into()), Some(true), Some(30), None).expect("b");
+
+        let mut offer = dev_a.create_pairing_offer(120, None).expect("offer");
+        offer.lan_endpoint = lan_mock.uri();
+        let (sec_b, req_b) = dev_b.prepare_join_request(&offer, &offer.one_time_pin, None).expect("req");
+        let resp = dev_a.accept_lan_pairing(IpAddr::V4(Ipv4Addr::LOCALHOST), &req_b).expect("accept");
+        dev_b.finalize_join_pairing(&offer, &sec_b, &resp).expect("finalize");
+
+        // Device A unpairs instantly (<50ms) while Device B is offline.
+        let prep = dev_a.unpair_peer_fast(resp.session_id).expect("unpair").expect("prep");
+        assert!(dev_a.list_peers().is_empty());
+        assert!(dev_a.find_revoked_by_session(resp.session_id).is_some());
+        assert_eq!(dev_a.snapshot_config().recent_disconnects.len(), 1);
+
+        // Device B wakes up later and tries to sync over LAN -> Device A responds HTTP 410 Gone.
+        let payload = PeerUnpairedNoticePayload {
+            code: "peer_unpaired".to_owned(),
+            session_id: prep.notice.session_id,
+            disconnected_by: prep.notice.disconnected_by_name.clone(),
+            disconnected_at_utc: prep.notice.disconnected_at_utc,
+        };
+        Mock::given(method("POST"))
+            .and(path("/sam-sync/v1/exchange"))
+            .respond_with(ResponseTemplate::new(410).set_body_json(&payload))
+            .mount(&lan_mock)
+            .await;
+
+        let http = reqwest::Client::new();
+        let (_, outcome) = sync_with_peer_dual_transport(&dev_b, &http, None, resp.session_id, &[])
+            .await
+            .expect("410 handled cleanly");
+        assert!(outcome.peer_disconnected);
+
+        let peer_b = dev_b.list_peers().into_iter().next().expect("peer stays until confirmed");
+        assert_eq!(peer_b.peer_status, crate::remote::PeerConnectionStatus::DisconnectedByPeer);
+        assert_eq!(peer_b.disconnected_by_name.as_deref(), Some("Shiroz-PC"));
+        assert!(peer_b.disconnected_at_utc.is_some());
+
+        // User on Device B confirms disconnect -> peer removed cleanly.
+        let (removed, _) = dev_b.confirm_peer_disconnect(resp.session_id).expect("confirm");
+        assert!(removed);
+        assert!(dev_b.list_peers().is_empty());
     }
 }

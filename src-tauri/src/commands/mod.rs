@@ -1,7 +1,8 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.10
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-15): Wire debug_commands module for opt-in Debug Lab mode.
 //! - 1.0.10 (2026-12-14): Wire challenge_commands and maintenance_runtime modules.
 //! - 1.0.9 (2026-12-14): Wire mobile_launch_commands for Android Multi-Instance package slots and mobile deep-links.
 //! - 1.0.8 (2026-12-14): Wire sync_runtime alongside sync_commands.
@@ -16,6 +17,8 @@
 pub mod auth_commands;
 pub mod auth_login_commands;
 pub mod challenge_commands;
+pub mod debug_commands;
+pub mod debug_sim_commands;
 pub mod desktop_integration_commands;
 pub mod launcher_commands;
 pub mod maintenance_runtime;

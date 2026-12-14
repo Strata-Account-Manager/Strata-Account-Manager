@@ -1,12 +1,14 @@
 <!--
   Multi-Device E2E Sync, Mobile Companion QR Pairing, and hardened Local Loopback HTTP API hub.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Hydrate active Loopback API state & paired companion devices on mount so switching tabs never resets server toggle status.
   - 1.0.2 (2026-12-14): Clamp grid minimum width and stack inputs/permissions cleanly below 820px for mobile viewports.
   - 1.0.1 (2026-12-14): Mount full DeviceSyncPanel for multi-device LAN pairing, Two-Way / directional One-Way sync, cross-network E2E relay, and unpair controls.
   - 1.0.0 (2026-12-13): Initial RemoteHubView for X25519 QR pairing and 127.0.0.1 Bearer API controls.
 -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { EN } from '../../lib/i18n/en';
   import { samApi, type QrPairingPayload } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
@@ -23,6 +25,21 @@
   let allowEdit = $state(false);
   let allowGetCookie = $state(false);
   let boundAddr = $state<string | null>(null);
+
+  onMount(async () => {
+    const [sumRes, listRes] = await Promise.all([
+      samApi.systemGetRuntimeSummary(),
+      samApi.systemListPairedDevices(),
+    ]);
+    if (sumRes.ok && sumRes.data) {
+      appStore.runtimeSummary = sumRes.data;
+      loopbackEnabled = sumRes.data.loopback_api_running;
+      boundAddr = sumRes.data.loopback_api_addr;
+    }
+    if (listRes.ok && listRes.data) {
+      pairedDevices = listRes.data;
+    }
+  });
 
   async function createQrOffer() {
     const res = await samApi.systemCreateMobilePairingQr(180);

@@ -1,7 +1,8 @@
 <!--
   25-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-15): Include copy_username, copy_password, and copy_credentials as status-agnostic local vault tools so expired UserPass accounts can still copy credentials safely.
   - 1.0.6 (2026-12-14): Allow selecting accounts in any status for Check Live Status and Get Cookies, highlight Variables support on both Change Display Name and Change Password, and display all 25 built-in tools.
   - 1.0.5 (2026-12-14): Add single-column mobile card grid and full-width search bar below 820px.
   - 1.0.4 (2026-12-14): Lock unauthenticated/error/cookie-less accounts in the Target Accounts picker and block all tools when no live authenticated account is selected.
@@ -31,7 +32,13 @@
   let multiAnySelected = $derived(selectedAnyCount > 1);
 
   function isStatusAgnosticTool(toolId: string): boolean {
-    return toolId === 'check_live' || toolId === 'get_cookies';
+    return (
+      toolId === 'check_live' ||
+      toolId === 'get_cookies' ||
+      toolId === 'copy_username' ||
+      toolId === 'copy_password' ||
+      toolId === 'copy_credentials'
+    );
   }
 
   let visibleTools = $derived.by(() => {

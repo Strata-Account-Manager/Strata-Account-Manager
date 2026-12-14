@@ -1,7 +1,8 @@
 //! Multi-device E2E sync domain models and persistent configuration schema.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Add PeerConnectionStatus (Active / DisconnectedByPeer), RevokedPeerNotice tombstones, PeerUnpairedNoticePayload (HTTP/QUIC 410), and disconnected_at_utc for fast 2-way disconnect confirmation.
 //! - 1.0.4 (2026-12-14): Add `SyncMode::mirror_for_remote`, `policy_updated_utc`, `last_sync_error`, and `unpair_requested` for symmetric two-sided direction & unpair propagation and live offline error reporting.
 //! - 1.0.3 (2026-12-14): Add optional `iroh_node_id` to `PairedPeerRecord` and `PairedPeerView` for P2P QUIC hole-punching + DERP sync.
 //! - 1.0.2 (2026-12-14): Split LAN pairing DTOs and IP guard into `device_sync_lan.rs` to keep model definitions concise.
@@ -12,6 +13,48 @@ use crate::account::AccountRecord;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+/// Connection lifecycle status of a paired peer device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerConnectionStatus {
+    /// Pairing is active and authorized for synchronization.
+    #[default]
+    Active,
+    /// Remote device explicitly unpaired this device; awaiting local user confirmation to remove.
+    DisconnectedByPeer,
+}
+
+/// Secret-free revocation / disconnect notice persisted after unpairing a peer device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokedPeerNotice {
+    /// Original pairing session UUID (128-bit secret token matching LAN reconnect probes).
+    pub session_id: Uuid,
+    /// Remote peer device UUID.
+    pub peer_device_id: Uuid,
+    /// Human-readable name of the peer that was disconnected.
+    pub peer_name: String,
+    /// Optional peer P2P EndpointId for TLS-authenticated QUIC 410 rejection.
+    #[serde(default)]
+    pub peer_iroh_id: Option<String>,
+    /// Name of the device that initiated the disconnect.
+    pub disconnected_by_name: String,
+    /// UTC timestamp when the disconnect occurred.
+    pub disconnected_at_utc: DateTime<Utc>,
+}
+
+/// Structured HTTP 410 Gone payload returned over LAN when a revoked peer attempts to sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerUnpairedNoticePayload {
+    /// Fixed machine-readable code (`"peer_unpaired"`).
+    pub code: String,
+    /// Revoked pairing session UUID.
+    pub session_id: Uuid,
+    /// Device name that initiated the disconnect.
+    pub disconnected_by: String,
+    /// UTC timestamp of the disconnect.
+    pub disconnected_at_utc: DateTime<Utc>,
+}
 
 /// Classifies a participating SAM device (Phone-PC, Phone-Phone, and PC-PC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,39 +149,36 @@ pub struct PairedPeerRecord {
     pub peer_kind: DeviceKind,
     /// Last known direct LAN endpoint (`http://192.168.x.x:7964`).
     pub lan_endpoint: String,
-    /// Persistent `iroh` P2P QUIC `EndpointId` exchanged during LAN pairing for zero-config cross-network sync.
-    #[serde(default)]
-    pub iroh_node_id: Option<String>,
+    /// Persistent `iroh` P2P QUIC `EndpointId` exchanged during LAN pairing for cross-network sync.
+    #[serde(default)] pub iroh_node_id: Option<String>,
     /// Optional E2E-encrypted cross-network relay URL used when LAN is unreachable.
-    #[serde(default)]
-    pub relay_url: Option<String>,
+    #[serde(default)] pub relay_url: Option<String>,
     /// Anonymous BLAKE3 channel identifier derived from the shared key for blind relay routing.
     pub relay_channel_id: String,
     /// Base64-encoded 32-byte X25519-derived ChaCha20-Poly1305 shared secret key.
     pub shared_key_b64: String,
     /// Configured sync mode for this specific peer.
-    #[serde(default)]
-    pub sync_mode: SyncMode,
+    #[serde(default)] pub sync_mode: SyncMode,
     /// Last-write-wins UTC timestamp whenever either device updates `sync_mode`.
-    #[serde(default)]
-    pub policy_updated_utc: Option<DateTime<Utc>>,
+    #[serde(default)] pub policy_updated_utc: Option<DateTime<Utc>>,
     /// Timestamp when LAN pairing succeeded.
     pub paired_at_utc: DateTime<Utc>,
     /// Timestamp of the last successful sync round.
-    #[serde(default)]
-    pub last_sync_utc: Option<DateTime<Utc>>,
+    #[serde(default)] pub last_sync_utc: Option<DateTime<Utc>>,
     /// Transport used during the last successful sync (`"lan"`, `"p2p"`, or `"relay"`).
-    #[serde(default)]
-    pub last_sync_transport: Option<String>,
+    #[serde(default)] pub last_sync_transport: Option<String>,
     /// Most recent sync error (e.g. peer offline); cleared automatically once sync succeeds.
-    #[serde(default)]
-    pub last_sync_error: Option<String>,
+    #[serde(default)] pub last_sync_error: Option<String>,
+    /// Current pairing lifecycle status (`active` or `disconnected_by_peer`).
+    #[serde(default)] pub peer_status: PeerConnectionStatus,
+    /// Device name that initiated a remote disconnect, when `peer_status == DisconnectedByPeer`.
+    #[serde(default)] pub disconnected_by_name: Option<String>,
+    /// UTC timestamp of a remote disconnect, when `peer_status == DisconnectedByPeer`.
+    #[serde(default)] pub disconnected_at_utc: Option<DateTime<Utc>>,
     /// Last accepted incoming anti-replay sequence number.
-    #[serde(default)]
-    pub last_rx_sequence: u64,
+    #[serde(default)] pub last_rx_sequence: u64,
     /// Next outgoing anti-replay sequence number.
-    #[serde(default = "default_tx_seq")]
-    pub next_tx_sequence: u64,
+    #[serde(default = "default_tx_seq")] pub next_tx_sequence: u64,
 }
 
 fn default_tx_seq() -> u64 { 1 }
@@ -172,24 +212,24 @@ pub struct PairedPeerView {
     pub last_sync_transport: Option<String>,
     /// Most recent offline or transport sync error, if any.
     pub last_sync_error: Option<String>,
+    /// Current pairing lifecycle status (`active` or `disconnected_by_peer`).
+    #[serde(default)] pub peer_status: PeerConnectionStatus,
+    /// Device name that initiated remote disconnect, if any.
+    #[serde(default)] pub disconnected_by_name: Option<String>,
+    /// UTC timestamp of remote disconnect, if any.
+    #[serde(default)] pub disconnected_at_utc: Option<DateTime<Utc>>,
 }
 
 impl From<&PairedPeerRecord> for PairedPeerView {
     fn from(p: &PairedPeerRecord) -> Self {
         Self {
-            session_id: p.session_id,
-            peer_device_id: p.peer_device_id,
-            peer_name: p.peer_name.clone(),
-            peer_kind: p.peer_kind,
-            lan_endpoint: p.lan_endpoint.clone(),
-            iroh_node_id: p.iroh_node_id.clone(),
-            relay_url: p.relay_url.clone(),
-            sync_mode: p.sync_mode,
-            policy_updated_utc: p.policy_updated_utc,
-            paired_at_utc: p.paired_at_utc,
-            last_sync_utc: p.last_sync_utc,
-            last_sync_transport: p.last_sync_transport.clone(),
-            last_sync_error: p.last_sync_error.clone(),
+            session_id: p.session_id, peer_device_id: p.peer_device_id, peer_name: p.peer_name.clone(),
+            peer_kind: p.peer_kind, lan_endpoint: p.lan_endpoint.clone(), iroh_node_id: p.iroh_node_id.clone(),
+            relay_url: p.relay_url.clone(), sync_mode: p.sync_mode, policy_updated_utc: p.policy_updated_utc,
+            paired_at_utc: p.paired_at_utc, last_sync_utc: p.last_sync_utc,
+            last_sync_transport: p.last_sync_transport.clone(), last_sync_error: p.last_sync_error.clone(),
+            peer_status: p.peer_status, disconnected_by_name: p.disconnected_by_name.clone(),
+            disconnected_at_utc: p.disconnected_at_utc,
         }
     }
 }
@@ -200,23 +240,21 @@ pub struct DeviceSyncConfig {
     /// Local device identity.
     pub identity: DeviceIdentity,
     /// Global switch enabling automatic background synchronization across paired peers.
-    #[serde(default = "default_true")]
-    pub auto_sync_enabled: bool,
+    #[serde(default = "default_true")] pub auto_sync_enabled: bool,
     /// Auto-sync polling interval in seconds (`10..=3600`).
-    #[serde(default = "default_interval")]
-    pub sync_interval_secs: u64,
+    #[serde(default = "default_interval")] pub sync_interval_secs: u64,
     /// Optional default E2E relay URL shared during new pairings for cross-network sync.
-    #[serde(default)]
-    pub default_relay_url: Option<String>,
+    #[serde(default)] pub default_relay_url: Option<String>,
     /// Local LAN sync HTTP port (`7964` by default).
-    #[serde(default = "default_port")]
-    pub listen_port: u16,
+    #[serde(default = "default_port")] pub listen_port: u16,
     /// All paired peer devices (supports multiple concurrent devices).
-    #[serde(default)]
-    pub peers: Vec<PairedPeerRecord>,
+    #[serde(default)] pub peers: Vec<PairedPeerRecord>,
     /// Account UUIDs explicitly deleted locally (tombstones prevent resurrection during 2-way sync).
-    #[serde(default)]
-    pub deleted_tombstones: Vec<(Uuid, DateTime<Utc>)>,
+    #[serde(default)] pub deleted_tombstones: Vec<(Uuid, DateTime<Utc>)>,
+    /// Secret-free revocation tombstones so offline peers receive an authenticated 410 disconnect notice on reconnect.
+    #[serde(default)] pub revoked_sessions: Vec<RevokedPeerNotice>,
+    /// Recent user-facing disconnect notices shown on the initiating device until dismissed.
+    #[serde(default)] pub recent_disconnects: Vec<RevokedPeerNotice>,
 }
 
 fn default_true() -> bool { true }
@@ -226,13 +264,9 @@ fn default_port() -> u16 { 7964 }
 impl Default for DeviceSyncConfig {
     fn default() -> Self {
         Self {
-            identity: DeviceIdentity::default_for_host(),
-            auto_sync_enabled: true,
-            sync_interval_secs: 30,
-            default_relay_url: None,
-            listen_port: 7964,
-            peers: Vec::new(),
-            deleted_tombstones: Vec::new(),
+            identity: DeviceIdentity::default_for_host(), auto_sync_enabled: true, sync_interval_secs: 30,
+            default_relay_url: None, listen_port: 7964, peers: Vec::new(), deleted_tombstones: Vec::new(),
+            revoked_sessions: Vec::new(), recent_disconnects: Vec::new(),
         }
     }
 }
@@ -252,6 +286,9 @@ pub struct VaultSyncSnapshot {
     /// When true, notifies the remote peer that this device has unpaired it so both sides stay consistent.
     #[serde(default)]
     pub unpair_requested: bool,
+    /// Optional exact UTC timestamp when an unpair was initiated.
+    #[serde(default)]
+    pub disconnected_at_utc: Option<DateTime<Utc>>,
     /// Snapshot creation timestamp.
     pub generated_at_utc: DateTime<Utc>,
     /// Account records (empty when sender is in pull-only mode).

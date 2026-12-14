@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Stamp last_checked_utc on HTTP 401 auto-demotion so Multi-Device Sync deterministically propagates Live -> Die transitions.
 //! - 1.0.7 (2026-12-14): Allow local vault copy tools (copy_username, copy_password, copy_credentials) on accounts with expired cookies while keeping strict UserPass+password guards.
 //! - 1.0.6 (2026-12-14): Auto-demote stale accounts returning HTTP 401 to InvalidCredentials in vault with clear Open Browser recovery guidance.
 //! - 1.0.5 (2026-12-14): Register copy_full_credentials (25th tool), unlock check_live/get_cookies for any account status, wire batch Change Password with template & old-password overrides, wire BuyGamepass users_url, and add capture_pending_challenge helper.
@@ -253,6 +254,7 @@ pub async fn execute_tool_for_account(
     {
         rec.status = AccountHealthStatus::InvalidCredentials;
         rec.status_detail = "Session expired (HTTP 401) — click Open Browser or Check Live to sign in again".to_owned();
+        rec.last_checked_utc = Some(chrono::Utc::now());
         let _ = store.upsert_atomic(rec.clone()).await;
         return ToolOutcome::Failed {
             reason: format!("{reason} — session cookie expired; click Open Browser to re-login"),

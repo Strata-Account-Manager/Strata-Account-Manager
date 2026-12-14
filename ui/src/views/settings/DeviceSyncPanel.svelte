@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Add native confirmation modal for Unpair, Unpair All, and Confirm Peer Disconnect, display dedicated DisconnectedByPeer alert cards with timestamps, and show Recent Disconnects history with Dismiss.
   - 1.0.4 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh so both devices update instantly, auto-extract PIN without manual typing, add symmetric 2-sided direction propagation + Flip button, and display offline sync error badges.
   - 1.0.3 (2026-12-14): Auto-extract 6-digit PIN when pasting a Pairing Offer JSON and explain automatic firewall-proof P2P QUIC pairing fallback.
   - 1.0.2 (2026-12-14): Clamp DeviceSyncPanel grids, inputs, and peer direction selects cleanly below 820px for iOS/Android screens.
@@ -205,20 +206,62 @@
   }
 
   async function unpairPeer(sessionId: string, name: string) {
+    const ok = await appStore.requestConfirm({
+      title: `Disconnect "${name}"?`,
+      message: `This immediately revokes sync access for "${name}" and notifies it that you disconnected.`,
+      detail: 'If the device is offline, it will receive the disconnect notice the next time it tries to connect.',
+      confirmLabel: 'Confirm Unpair',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.syncUnpairDevice(sessionId);
     if (res.ok) {
       await refreshState();
-      appStore.pushToast('info', `Unpaired "${name}".`);
+      await appStore.refreshSyncBadgeCount();
+      const ts = res.data?.disconnected_at_utc ? new Date(res.data.disconnected_at_utc).toLocaleTimeString() : 'now';
+      appStore.pushToast('info', `Disconnected device "${name}" at ${ts}.`);
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed unpairing device.');
     }
   }
 
+  async function confirmPeerDisconnect(sessionId: string, name: string, byName: string | null) {
+    const ok = await appStore.requestConfirm({
+      title: `Confirm Disconnect from "${name}"?`,
+      message: `"${byName ?? name}" disconnected from this device. Confirming will remove this pairing cleanly.`,
+      confirmLabel: 'Confirm Disconnect',
+      tone: 'warn',
+    });
+    if (!ok) return;
+    const res = await samApi.syncConfirmPeerDisconnect(sessionId);
+    if (res.ok) {
+      await refreshState();
+      await appStore.refreshSyncBadgeCount();
+      appStore.pushToast('info', `Confirmed disconnect and removed "${name}".`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed confirming disconnect.');
+    }
+  }
+
+  async function dismissDisconnectNotice(sessionId?: string) {
+    const res = await samApi.syncDismissDisconnectNotice(sessionId);
+    if (res.ok) await refreshState();
+  }
+
   async function unpairAll() {
+    const count = syncState?.peers.length ?? 0;
+    const ok = await appStore.requestConfirm({
+      title: `Disconnect All ${count} Paired Device(s)?`,
+      message: 'Every paired device will be immediately revoked and notified of the disconnect.',
+      confirmLabel: 'Unpair All',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.syncUnpairAll();
     if (res.ok) {
       await refreshState();
-      appStore.pushToast('info', `Unpaired ${res.data ?? 0} device(s).`);
+      await appStore.refreshSyncBadgeCount();
+      appStore.pushToast('info', `Disconnected ${res.data ?? 0} device(s).`);
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed unpairing all devices.');
     }
@@ -359,68 +402,112 @@
     {:else}
       <div class="peer-list">
         {#each syncState.peers as peer (peer.session_id)}
-          <div class="peer-row">
+          {@const remoteDisc = peer.peer_status === 'disconnected_by_peer'}
+          <div class="peer-row" class:peer-disconnected={remoteDisc}>
             <div class="peer-info">
               <div class="peer-title">
                 <span class="kind-tag">{peer.peer_kind === 'mobile' ? 'Mobile' : 'Desktop'}</span>
                 <strong>{peer.peer_name}</strong>
-              </div>
-              <div class="meta">
-                LAN: {peer.lan_endpoint}
-                {#if peer.iroh_node_id}
-                  • Cross-Net P2P Ready
-                {/if}
-                {#if peer.last_sync_utc}
-                  • Last sync: {new Date(peer.last_sync_utc).toLocaleTimeString()} ({(peer.last_sync_transport ?? 'lan').toUpperCase()})
-                {:else}
-                  • Not synced yet
+                {#if remoteDisc}
+                  <span class="disc-badge">Disconnected by Peer</span>
                 {/if}
               </div>
-              {#if peer.last_sync_error}
-                <div class="sync-err-line">⚠ {peer.last_sync_error}</div>
+              {#if remoteDisc}
+                <div class="disc-banner">
+                  Disconnected by <strong>{peer.disconnected_by_name ?? peer.peer_name}</strong>
+                  {#if peer.disconnected_at_utc}
+                    at <strong>{new Date(peer.disconnected_at_utc).toLocaleString()}</strong>
+                  {/if}
+                  — confirm to disconnect and remove this device.
+                </div>
+              {:else}
+                <div class="meta">
+                  LAN: {peer.lan_endpoint}
+                  {#if peer.iroh_node_id}
+                    • Cross-Net P2P Ready
+                  {/if}
+                  {#if peer.last_sync_utc}
+                    • Last sync: {new Date(peer.last_sync_utc).toLocaleTimeString()} ({(peer.last_sync_transport ?? 'lan').toUpperCase()})
+                  {:else}
+                    • Not synced yet
+                  {/if}
+                </div>
+                {#if peer.last_sync_error}
+                  <div class="sync-err-line">⚠ {peer.last_sync_error}</div>
+                {/if}
               {/if}
             </div>
 
             <div class="peer-controls">
-              <select
-                class="select"
-                aria-label={`Sync direction for ${peer.peer_name}`}
-                value={peer.sync_mode}
-                onchange={(e) => changePeerMode(peer.session_id, e.currentTarget.value as SyncMode)}
-              >
-                <option value="two_way">Two-Way Merge ({localLabel} ↔ {peer.peer_name})</option>
-                <option value="one_way_local_to_peer">One-Way ({localLabel} → {peer.peer_name})</option>
-                <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localLabel})</option>
-                <option value="paused">Paused (Sync Off)</option>
-              </select>
-              {#if peer.sync_mode === 'one_way_local_to_peer' || peer.sync_mode === 'one_way_peer_to_local'}
+              {#if remoteDisc}
+                <button
+                  type="button"
+                  class="btn danger"
+                  disabled={busy}
+                  onclick={() => confirmPeerDisconnect(peer.session_id, peer.peer_name, peer.disconnected_by_name)}
+                >
+                  Confirm Disconnect
+                </button>
+              {:else}
+                <select
+                  class="select"
+                  aria-label={`Sync direction for ${peer.peer_name}`}
+                  value={peer.sync_mode}
+                  onchange={(e) => changePeerMode(peer.session_id, e.currentTarget.value as SyncMode)}
+                >
+                  <option value="two_way">Two-Way Merge ({localLabel} ↔ {peer.peer_name})</option>
+                  <option value="one_way_local_to_peer">One-Way ({localLabel} → {peer.peer_name})</option>
+                  <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localLabel})</option>
+                  <option value="paused">Paused (Sync Off)</option>
+                </select>
+                {#if peer.sync_mode === 'one_way_local_to_peer' || peer.sync_mode === 'one_way_peer_to_local'}
+                  <button
+                    type="button"
+                    class="mini"
+                    disabled={busy}
+                    title="Swap One-Way direction on both devices"
+                    onclick={() => flipDirection(peer.session_id, peer.sync_mode)}
+                  >
+                    ⇄ Flip
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="mini"
-                  disabled={busy}
-                  title="Swap One-Way direction on both devices"
-                  onclick={() => flipDirection(peer.session_id, peer.sync_mode)}
+                  disabled={busy || peer.sync_mode === 'paused'}
+                  onclick={() => runSyncNow(peer.session_id)}
                 >
-                  ⇄ Flip
+                  Sync
+                </button>
+                <button
+                  type="button"
+                  class="mini danger"
+                  disabled={busy}
+                  onclick={() => unpairPeer(peer.session_id, peer.peer_name)}
+                >
+                  Unpair
                 </button>
               {/if}
-              <button
-                type="button"
-                class="mini"
-                disabled={busy || peer.sync_mode === 'paused'}
-                onclick={() => runSyncNow(peer.session_id)}
-              >
-                Sync
-              </button>
-              <button
-                type="button"
-                class="mini danger"
-                disabled={busy}
-                onclick={() => unpairPeer(peer.session_id, peer.peer_name)}
-              >
-                Unpair
-              </button>
             </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if (syncState?.recent_disconnects?.length ?? 0) > 0}
+      <div class="disconnect-history">
+        <div class="peers-head">
+          <h4>Recent Disconnect Notices</h4>
+          <button type="button" class="mini" onclick={() => dismissDisconnectNotice()}>Clear All</button>
+        </div>
+        {#each syncState?.recent_disconnects ?? [] as notice (notice.session_id)}
+          <div class="history-row">
+            <span>
+              Disconnected device <strong>{notice.peer_name}</strong>
+              at <strong>{new Date(notice.disconnected_at_utc).toLocaleString()}</strong>
+              (initiated by {notice.disconnected_by_name})
+            </span>
+            <button type="button" class="mini" onclick={() => dismissDisconnectNotice(notice.session_id)}>Dismiss</button>
           </div>
         {/each}
       </div>
@@ -560,6 +647,45 @@
     background: rgba(127, 178, 255, 0.16);
     color: var(--sam-blue);
     font-weight: 600;
+  }
+
+  .peer-row.peer-disconnected {
+    border-color: rgba(255, 69, 58, 0.55);
+    background: rgba(255, 69, 58, 0.08);
+  }
+  .disc-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 69, 58, 0.2);
+    color: var(--sam-red);
+  }
+  .disc-banner {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #ffb4ae;
+    line-height: 1.4;
+  }
+  .disconnect-history {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: var(--sam-radius-sm);
+    background: rgba(255, 159, 10, 0.06);
+    border: 1px solid rgba(255, 159, 10, 0.28);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .disconnect-history h4 { margin: 0; font-size: 12.5px; color: var(--sam-amber); }
+  .history-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--sam-muted);
   }
 
   .peer-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

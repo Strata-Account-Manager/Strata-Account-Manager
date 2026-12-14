@@ -4,8 +4,9 @@
 //! operators can sign in, solve CAPTCHAs, and automatically capture fresh `.ROBLOSECURITY` cookies
 //! across Windows, macOS, Linux, Android, and iOS with automatic window closure and RAM cleanup.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Stamp last_checked_utc when pre-browser live health check demotes an expired account so Multi-Device Sync propagates Live -> Die transitions accurately.
 //! - 1.0.6 (2026-12-14): Verify live cookie freshness before Open Browser so expired 401 accounts open directly in auto-capture /login mode, always pass login prefill credentials, and support bounded batch uses in auth_issue_vn_continue_once.
 //! - 1.0.5 (2026-12-14): Gate desktop-only AuditLevel import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
 //! - 1.0.4 (2026-12-14): Unlock Open Browser for all account states, wire desktop cookie capture watcher + auto-close, and wire native iOS/Android mobile browser plugin.
@@ -123,6 +124,7 @@ pub async fn auth_open_isolated_webview(
             is_live = false;
             rec.status = rep.status;
             rec.status_detail = rep.detail;
+            rec.last_checked_utc = Some(chrono::Utc::now());
             let _ = store.upsert_atomic(rec.clone()).await;
             let _ = app.emit("sam://vault-updated", ());
         }

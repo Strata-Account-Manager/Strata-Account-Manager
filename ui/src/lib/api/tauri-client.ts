@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.13
+ * @version 1.0.14
  * Changelog:
+ * - 1.0.14 (2026-12-15): Add PeerConnectionStatus, RevokedPeerNotice, syncConfirmPeerDisconnect, syncDismissDisconnectNotice, Debug Lab IPC bindings, and lightweight opt-in IPC latency telemetry.
  * - 1.0.13 (2026-12-14): Add optional batch uses parameter to authIssueVnContinueOnce and fix serversListUniversePlaces field name (`id` matching Rust UniverseSubPlace).
  * - 1.0.12 (2026-12-14): Add typed bindings for multi-account batch copy (tools_run_copy_batch) and global 7-method interactive 2FA challenge queue (challenge_list_pending, challenge_send_code, challenge_submit_and_replay, challenge_dismiss).
  * - 1.0.11 (2026-12-14): Add `policy_updated_utc` and `last_sync_error` to `PairedPeerView` and make `pin` optional in `syncJoinPairingOffer` for automatic PIN extraction.
@@ -345,6 +346,17 @@ export type DeviceKind = 'desktop' | 'mobile';
 
 export type SyncMode = 'two_way' | 'one_way_local_to_peer' | 'one_way_peer_to_local' | 'paused';
 
+export type PeerConnectionStatus = 'active' | 'disconnected_by_peer';
+
+export interface RevokedPeerNotice {
+  session_id: string;
+  peer_device_id: string;
+  peer_name: string;
+  peer_iroh_id: string | null;
+  disconnected_by_name: string;
+  disconnected_at_utc: string;
+}
+
 export interface PairedPeerView {
   session_id: string;
   peer_device_id: string;
@@ -359,6 +371,9 @@ export interface PairedPeerView {
   last_sync_utc: string | null;
   last_sync_transport: string | null;
   last_sync_error: string | null;
+  peer_status: PeerConnectionStatus;
+  disconnected_by_name: string | null;
+  disconnected_at_utc: string | null;
 }
 
 export interface DevicePairingOffer {
@@ -388,6 +403,7 @@ export interface DeviceSyncStateDto {
   sync_interval_secs: number;
   default_relay_url: string | null;
   peers: PairedPeerView[];
+  recent_disconnects: RevokedPeerNotice[];
 }
 
 export interface SyncMergeStatsDto {
@@ -404,6 +420,39 @@ export interface SyncPeerOutcomeDto {
   local_modified: boolean;
   stats: SyncMergeStatsDto;
   error: string | null;
+  peer_disconnected: boolean;
+}
+
+export interface DebugModeStatusDto {
+  enabled: boolean;
+  has_vault_snapshot: boolean;
+  snapshot_account_count: number;
+  os_platform: string;
+}
+
+export interface DebugAssertionDto {
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface LiveDieRoundTripReportDto {
+  username: string;
+  all_passed: boolean;
+  assertions: DebugAssertionDto[];
+}
+
+export interface IpcTimingSample {
+  cmd: string;
+  ok: boolean;
+  ms: number;
+  at: string;
+}
+
+export const ipcTelemetrySamples: IpcTimingSample[] = [];
+let ipcTelemetryEnabled = false;
+export function setIpcTelemetryEnabled(enabled: boolean): void {
+  ipcTelemetryEnabled = enabled;
 }
 
 export interface AndroidPackageSlotDto {
@@ -430,7 +479,19 @@ async function callCommand<T>(cmd: string, args?: Record<string, unknown>): Prom
       },
     };
   }
-  return invoke<SamCommandResponse<T>>(cmd, args);
+  if (!ipcTelemetryEnabled) {
+    return invoke<SamCommandResponse<T>>(cmd, args);
+  }
+  const t0 = performance.now();
+  const res = await invoke<SamCommandResponse<T>>(cmd, args);
+  ipcTelemetrySamples.unshift({
+    cmd,
+    ok: Boolean(res?.ok),
+    ms: Math.round((performance.now() - t0) * 10) / 10,
+    at: new Date().toLocaleTimeString(),
+  });
+  if (ipcTelemetrySamples.length > 40) ipcTelemetrySamples.length = 40;
+  return res;
 }
 
 export const samApi = {
@@ -789,8 +850,45 @@ export const samApi = {
   syncRunNow: (sessionId?: string) =>
     callCommand<SyncPeerOutcomeDto[]>('sync_run_now', { sessionId: sessionId ?? null }),
   syncUnpairDevice: (sessionId: string) =>
-    callCommand<boolean>('sync_unpair_device', { sessionId }),
+    callCommand<RevokedPeerNotice | null>('sync_unpair_device', { sessionId }),
   syncUnpairAll: () => callCommand<number>('sync_unpair_all'),
+  syncConfirmPeerDisconnect: (sessionId: string) =>
+    callCommand<boolean>('sync_confirm_peer_disconnect', { sessionId }),
+  syncDismissDisconnectNotice: (sessionId?: string) =>
+    callCommand<number>('sync_dismiss_disconnect_notice', { sessionId: sessionId ?? null }),
+
+  // Opt-in Debug Lab (disabled by default in standard mode)
+  debugGetMode: () => callCommand<DebugModeStatusDto>('debug_get_mode'),
+  debugSetMode: (enabled: boolean) => callCommand<DebugModeStatusDto>('debug_set_mode', { enabled }),
+  debugSnapshotVault: () => callCommand<number>('debug_snapshot_vault'),
+  debugRestoreVault: () => callCommand<number>('debug_restore_vault'),
+  debugSetAccountState: (args: {
+    accountId: string;
+    status: AccountHealthStatus;
+    statusDetail?: string;
+    agingDays?: number;
+    loginSource?: AccountLoginSource;
+    ensureDummyCookie?: boolean;
+  }) =>
+    callCommand<AccountViewDto>('debug_set_account_state', {
+      accountId: args.accountId,
+      status: args.status,
+      statusDetail: args.statusDetail ?? null,
+      agingDays: args.agingDays ?? null,
+      loginSource: args.loginSource ?? null,
+      ensureDummyCookie: args.ensureDummyCookie ?? null,
+    }),
+  debugRunLiveDieRoundtrip: (accountId: string) =>
+    callCommand<LiveDieRoundTripReportDto>('debug_run_live_die_roundtrip', { accountId }),
+  debugInjectMockPeer: (peerName?: string, mobile = true, disconnectedByRemote = false) =>
+    callCommand<PairedPeerView>('debug_inject_mock_peer', {
+      peerName: peerName ?? null,
+      mobile,
+      disconnectedByRemote,
+    }),
+  debugClearMockPeers: () => callCommand<number>('debug_clear_mock_peers'),
+  debugInjectMockChallenge: (accountId?: string) =>
+    callCommand<string>('debug_inject_mock_challenge', { accountId: accountId ?? null }),
 
   // Mobile Deep-Links & Android Multi-Instance Package Slots
   mobileListAndroidSlots: () => callCommand<AndroidPackageSlotDto[]>('mobile_list_android_slots'),

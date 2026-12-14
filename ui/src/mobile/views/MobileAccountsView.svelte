@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
   inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Unlock per-card Copy Pass & User:Pass on expired UserPass accounts, require confirmation before Delete Selected, and add content-visibility: auto on account cards for smooth mobile scrolling.
   - 1.0.2 (2026-12-14): Add unlocked Open Browser button (native iOS/Android WebView auto-capture + RAM cleanup), unlock multi-account Check Live across all account states, and add batch User:Pass / Full Credentials copy buttons.
   - 1.0.1 (2026-12-14): Use `cookie_aging_stage` from `AccountViewDto` for account status dot coloring.
   - 1.0.0 (2026-12-14): Initial MobileAccountsView optimized for iPhone, Android phones, and Tablets.
@@ -66,6 +67,14 @@
 
   async function deleteSelected() {
     if (appStore.selectedAccountIds.length === 0) return;
+    const count = appStore.selectedAccountIds.length;
+    const ok = await appStore.requestConfirm({
+      title: `Delete ${count} Selected Account(s)?`,
+      message: 'Selected accounts will be permanently removed from your encrypted vault.',
+      confirmLabel: 'Delete Accounts',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const res = await samApi.vaultDeleteAccounts(appStore.selectedAccountIds);
     if (res.ok) {
       appStore.selectedAccountIds = [];
@@ -253,10 +262,10 @@
             >
               Open Browser
             </button>
-            <button type="button" class="mini" disabled={!live} onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}>
+            <button type="button" class="mini" onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}>
               Copy Pass
             </button>
-            <button type="button" class="mini" disabled={!live} onclick={() => appStore.copyCredentialsWithGuard(acc.account_id)}>
+            <button type="button" class="mini" onclick={() => appStore.copyCredentialsWithGuard(acc.account_id)}>
               User:Pass
             </button>
             <button type="button" class="mini" onclick={() => startEdit(acc)}>Edit</button>

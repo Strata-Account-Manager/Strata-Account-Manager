@@ -1,7 +1,8 @@
 //! Multi-device LAN pairing manager and persistent peer registry (`SAMData/device_sync.json`).
 //!
-//! @version 1.0.10
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-15): Initialize PeerConnectionStatus::Active on new pairings and clear stale revocation tombstones when re-pairing the same device.
 //! - 1.0.10 (2026-12-14): Stamp `policy_updated_utc` on mode changes and add `record_peer_sync_error` for live offline sync error tracking.
 //! - 1.0.9 (2026-12-14): Compact `accept_p2p_lan_pairing` and `persist_config` to stay cleanly under 290 lines.
 //! - 1.0.8 (2026-12-14): Add `accept_p2p_lan_pairing` enforcing same-LAN subnet + TLS EndpointId match.
@@ -13,7 +14,7 @@ use crate::remote::device_sync_lan::{
     extract_lan_ip, is_lan_endpoint, is_lan_ip, is_same_lan_subnet,
 };
 use crate::remote::device_sync_models::{
-    DeviceKind, DeviceSyncConfig, PairedPeerRecord, PairedPeerView, SyncMode,
+    DeviceKind, DeviceSyncConfig, PairedPeerRecord, PairedPeerView, PeerConnectionStatus, SyncMode,
 };
 use crate::security::SecretString;
 use base64::Engine;
@@ -154,6 +155,7 @@ impl DeviceSyncEngine {
         let host_iroh_id = self.local_iroh_id();
         self.mutate_and_persist(|cfg| {
             cfg.peers.retain(|p| p.peer_device_id != peer.peer_device_id);
+            cfg.revoked_sessions.retain(|r| r.peer_device_id != peer.peer_device_id);
             cfg.peers.push(peer);
             Ok(DevicePairAcceptResponse {
                 session_id, host_device_id: cfg.identity.device_id, host_name: cfg.identity.device_name.clone(),
@@ -210,6 +212,7 @@ impl DeviceSyncEngine {
         let view = PairedPeerView::from(&peer);
         self.mutate_and_persist(|cfg| {
             cfg.peers.retain(|p| p.peer_device_id != peer.peer_device_id);
+            cfg.revoked_sessions.retain(|r| r.peer_device_id != peer.peer_device_id);
             cfg.peers.push(peer);
             Ok(view)
         })
@@ -291,6 +294,7 @@ fn build_peer_record(
         shared_key_b64: STANDARD.encode(shared_key),
         sync_mode: SyncMode::TwoWay, policy_updated_utc: None, paired_at_utc: Utc::now(),
         last_sync_utc: None, last_sync_transport: None, last_sync_error: None,
+        peer_status: PeerConnectionStatus::Active, disconnected_by_name: None, disconnected_at_utc: None,
         last_rx_sequence: 0, next_tx_sequence: 1,
     }
 }

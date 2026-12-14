@@ -1,7 +1,8 @@
 //! Encrypted E2E sync frame builder and incoming/reply processor for Multi-Device Sync.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Transition peers receiving remote unpair_requested into PeerConnectionStatus::DisconnectedByPeer (preserving device name & timestamp for user confirmation) and skip syncing disconnected peers.
 //! - 1.0.3 (2026-12-14): Add `build_encrypted_control_frame`, symmetric LWW `policy_updated_utc` direction propagation, remote `unpair_requested` handling, and automatic `last_sync_error` clearing.
 //! - 1.0.2 (2026-12-14): Split HTTP LAN pairing and dual-transport LAN/E2E-Relay sync client into `device_sync_transport.rs`.
 //! - 1.0.1 (2026-12-14): Import LAN pairing DTOs from `device_sync_lan.rs` and pass local port override.
@@ -14,7 +15,9 @@ use crate::remote::companion_protocol::{
 };
 use crate::remote::device_sync_engine::DeviceSyncEngine;
 use crate::remote::device_sync_merge::{SyncMergeStats, VaultSyncMerger};
-use crate::remote::device_sync_models::{PairedPeerRecord, SyncMode, VaultSyncSnapshot};
+use crate::remote::device_sync_models::{
+    PairedPeerRecord, PeerConnectionStatus, SyncMode, VaultSyncSnapshot,
+};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::Utc;
@@ -34,6 +37,9 @@ pub fn build_encrypted_sync_frame(
             .iter_mut()
             .find(|p| p.session_id == session_id)
             .ok_or_else(|| SamError::remote_unauthorized("Unknown or unpaired device session"))?;
+        if peer.peer_status == PeerConnectionStatus::DisconnectedByPeer {
+            return Err(SamError::remote_unauthorized("Remote device has disconnected this pairing"));
+        }
         if peer.sync_mode == SyncMode::Paused {
             return Err(SamError::invalid_input("Sync is paused for this paired device"));
         }
@@ -48,6 +54,7 @@ pub fn build_encrypted_sync_frame(
             sender_mode: peer.sync_mode,
             policy_updated_utc: peer.policy_updated_utc,
             unpair_requested: false,
+            disconnected_at_utc: None,
             generated_at_utc: Utc::now(),
             accounts: send_accounts,
             tombstones: send_tombs,
@@ -79,6 +86,7 @@ pub fn build_encrypted_control_frame(
             sender_mode: peer.sync_mode,
             policy_updated_utc: peer.policy_updated_utc.or_else(|| Some(Utc::now())),
             unpair_requested,
+            disconnected_at_utc: if unpair_requested { Some(Utc::now()) } else { None },
             generated_at_utc: Utc::now(),
             accounts: Vec::new(),
             tombstones: Vec::new(),
@@ -119,21 +127,32 @@ pub fn process_incoming_sync_frame(
         peer.last_rx_sequence = frame.sequence;
         peer.last_sync_error = None;
 
-        // If the remote device unpaired us, send an encrypted ACK and remove the peer locally.
+        // If the remote device unpaired us, send an encrypted ACK and mark peer DisconnectedByPeer
+        // so the local user sees who disconnected and when, and confirms removal cleanly.
         if incoming.unpair_requested {
+            let disc_at = incoming.disconnected_at_utc.unwrap_or(incoming.generated_at_utc);
             let ack = VaultSyncSnapshot {
                 sender_device_id: identity.device_id,
                 sender_name: identity.device_name,
                 sender_mode: SyncMode::Paused,
                 policy_updated_utc: Some(Utc::now()),
                 unpair_requested: true,
+                disconnected_at_utc: Some(disc_at),
                 generated_at_utc: Utc::now(),
                 accounts: Vec::new(),
                 tombstones: Vec::new(),
             };
             let tx_seq = peer.next_tx_sequence;
             let reply_frame = encrypt_companion_frame(&key, peer.session_id, tx_seq, &ack)?;
-            cfg.peers.remove(peer_idx);
+            peer.peer_status = PeerConnectionStatus::DisconnectedByPeer;
+            peer.sync_mode = SyncMode::Paused;
+            peer.disconnected_by_name = Some(incoming.sender_name.clone());
+            peer.disconnected_at_utc = Some(disc_at);
+            peer.last_sync_error = Some(format!(
+                "Disconnected by '{}' at {} — confirm to remove this pairing",
+                incoming.sender_name,
+                disc_at.format("%Y-%m-%d %H:%M:%S UTC")
+            ));
             return Ok((local_accounts.to_vec(), false, SyncMergeStats::default(), reply_frame));
         }
 
@@ -166,6 +185,7 @@ pub fn process_incoming_sync_frame(
             sender_mode: mode,
             policy_updated_utc: peer.policy_updated_utc,
             unpair_requested: false,
+            disconnected_at_utc: None,
             generated_at_utc: Utc::now(),
             accounts: reply_accounts,
             tombstones: reply_tombs,
@@ -212,7 +232,16 @@ pub fn apply_peer_reply_frame(
         peer.last_rx_sequence = frame.sequence;
 
         if incoming.unpair_requested {
-            cfg.peers.remove(peer_idx);
+            let disc_at = incoming.disconnected_at_utc.unwrap_or(incoming.generated_at_utc);
+            peer.peer_status = PeerConnectionStatus::DisconnectedByPeer;
+            peer.sync_mode = SyncMode::Paused;
+            peer.disconnected_by_name = Some(incoming.sender_name.clone());
+            peer.disconnected_at_utc = Some(disc_at);
+            peer.last_sync_error = Some(format!(
+                "Disconnected by '{}' at {} — confirm to remove this pairing",
+                incoming.sender_name,
+                disc_at.format("%Y-%m-%d %H:%M:%S UTC")
+            ));
             return Ok((local_accounts.to_vec(), false, SyncMergeStats::default()));
         }
         if let Some(inc_ts) = incoming.policy_updated_utc

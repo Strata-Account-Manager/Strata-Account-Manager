@@ -1,8 +1,9 @@
 <!--
   Dedicated Native Mobile Application Shell for iOS (iPhone SE to Pro Max, iPad) and Android (Compact to Tablet).
   Uses a single guaranteed touch-scrollable `<main class="mob-scroll">` container so iOS WKWebView never locks scrolling.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Route opt-in DebugLabView and render distinct amber Debug Lab ribbon on mobile when Debug Mode is active.
   - 1.0.1 (2026-12-14): Auto-hide bottom tab bar when Android soft keyboard opens and add Android Material 3 edge-to-edge padding & 48dp touch target polish (keeping iOS untouched).
   - 1.0.0 (2026-12-14): Initial MobileAppShell isolating mobile navigation, safe-areas, and mobile-native views from Desktop.
 -->
@@ -18,12 +19,22 @@
   import ToolsStudioView from '../views/tools/ToolsStudioView.svelte';
   import ProxyPoolView from '../views/proxies/ProxyPoolView.svelte';
   import LiveConsoleView from '../views/console/LiveConsoleView.svelte';
+  import DebugLabView from '../views/debug/DebugLabView.svelte';
   import { appStore } from '../lib/stores/app-state.svelte';
   import { deviceProfile } from './device-profile.svelte';
 </script>
 
-<div class="mob-shell" data-size={deviceProfile.sizeClass} data-os={deviceProfile.osPlatform}>
+<div class="mob-shell" class:debug-shell={appStore.debugMode} data-size={deviceProfile.sizeClass} data-os={deviceProfile.osPlatform}>
   <MobileHeader />
+  {#if appStore.debugMode}
+    <div class="mob-debug-strip">
+      <span><strong>DEBUG LAB</strong></span>
+      <div class="strip-btns">
+        <button type="button" onclick={() => (appStore.activeTab = 'debug')}>Open Lab</button>
+        <button type="button" class="exit" onclick={() => appStore.setDebugMode(false)}>Exit</button>
+      </div>
+    </div>
+  {/if}
 
   <main class="mob-scroll">
     <div class="mob-content" class:tablet-constrain={deviceProfile.sizeClass === 'tablet'}>
@@ -43,6 +54,8 @@
         <ProxyPoolView />
       {:else if appStore.activeTab === 'settings'}
         <MobileSettingsView />
+      {:else if appStore.activeTab === 'debug' && appStore.debugMode}
+        <DebugLabView />
       {:else}
         <LiveConsoleView />
       {/if}
@@ -67,6 +80,35 @@
     overflow: hidden;
     background: var(--sam-bg);
   }
+
+  .mob-shell.debug-shell {
+    box-shadow: inset 0 0 0 2px rgba(255, 159, 10, 0.55);
+  }
+
+  .mob-debug-strip {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    background: rgba(255, 159, 10, 0.22);
+    border-bottom: 1px solid rgba(255, 159, 10, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #ffd166;
+  }
+
+  .strip-btns { display: flex; gap: 6px; }
+  .strip-btns button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 159, 10, 0.5);
+    background: rgba(255, 159, 10, 0.16);
+    color: #ffd166;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .strip-btns button.exit { border-color: rgba(255, 69, 58, 0.5); color: var(--sam-red); }
 
   .mob-scroll {
     flex: 1 1 0;

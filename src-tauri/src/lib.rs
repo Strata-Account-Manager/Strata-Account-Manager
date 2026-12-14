@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.15
+//! @version 1.0.16
 //! Changelog:
+//! - 1.0.16 (2026-12-15): Register sync_confirm_peer_disconnect, sync_dismiss_disconnect_notice, and opt-in Debug Lab commands.
 //! - 1.0.15 (2026-12-14): Register native mobile browser plugin on iOS/Android, spawn continuous 6h cookie refresh runtime, and register challenge queue + batch copy commands.
 //! - 1.0.14 (2026-12-14): Pass `AppHandle` to `sync_runtime::spawn_device_sync_runtime` for live frontend pairing & vault merge event emission.
 //! - 1.0.13 (2026-12-14): Register Android Multi-Instance package slot & mobile deep-link launch commands (`mobile_list_android_slots`, `mobile_upsert_android_slot`, `mobile_delete_android_slot`, `mobile_build_launch_uri`).
@@ -26,10 +27,10 @@ pub mod commands;
 pub mod state;
 
 use crate::commands::{
-    auth_commands, auth_login_commands, challenge_commands, desktop_integration_commands,
-    launcher_commands, maintenance_runtime, mobile_launch_commands, outfit_commands,
-    proxy_commands, quick_login_commands, servers_commands, sync_commands, sync_runtime,
-    system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
+    auth_commands, auth_login_commands, challenge_commands, debug_commands, debug_sim_commands,
+    desktop_integration_commands, launcher_commands, maintenance_runtime, mobile_launch_commands,
+    outfit_commands, proxy_commands, quick_login_commands, servers_commands, sync_commands,
+    sync_runtime, system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
     transfer_commands, vault_commands,
 };
 use crate::state::SamAppState;
@@ -175,6 +176,18 @@ pub fn run() {
             sync_commands::sync_run_now,
             sync_commands::sync_unpair_device,
             sync_commands::sync_unpair_all,
+            sync_commands::sync_confirm_peer_disconnect,
+            sync_commands::sync_dismiss_disconnect_notice,
+            // Opt-in Debug Lab commands (disabled by default in standard mode)
+            debug_commands::debug_get_mode,
+            debug_commands::debug_set_mode,
+            debug_commands::debug_snapshot_vault,
+            debug_commands::debug_restore_vault,
+            debug_commands::debug_set_account_state,
+            debug_commands::debug_run_live_die_roundtrip,
+            debug_sim_commands::debug_inject_mock_peer,
+            debug_sim_commands::debug_clear_mock_peers,
+            debug_sim_commands::debug_inject_mock_challenge,
             // Mobile Deep-Link & Android Multi-Instance Package Slots
             mobile_launch_commands::mobile_list_android_slots,
             mobile_launch_commands::mobile_upsert_android_slot,

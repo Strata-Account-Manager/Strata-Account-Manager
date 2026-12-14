@@ -1,8 +1,9 @@
 <!--
   Native 5-tab iOS/Android bottom navigation bar with slide-up More sheet for secondary workspaces.
   Fits cleanly on every screen width from 360px Android / 375px iPhone SE up to iPad Tablets with zero clipping.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Show red disconnect badge on Sync tab when disconnectedPeerCount > 0 and include Debug Lab inside More sheet when Debug Mode is active.
   - 1.0.1 (2026-12-14): Add Android gesture/3-button bottom nav breathing room and explicit Material 48dp tab tap height without altering iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileTabBar with crisp inline SVG icons, safe-area home bar spacing, and slide-up More sheet.
 -->
@@ -12,18 +13,25 @@
 
   let moreOpen = $state(false);
 
-  const secondaryTabs: Array<{ id: WorkspaceTab; title: string; subtitle: string }> = [
-    { id: 'servers', title: 'Servers & Outfits', subtitle: 'Public/VIP servers, Player Finder & batch avatar lookup' },
-    { id: 'proxies', title: 'Proxy Pool', subtitle: 'Per-account HTTP/SOCKS5 proxies & health check' },
-    { id: 'settings', title: 'Settings & Transfer', subtitle: 'Export/Import, Android slots, Sync & Theme' },
-    { id: 'console', title: 'Live Console', subtitle: 'Redacted runtime audit logs' },
-  ];
+  const secondaryTabs = $derived.by<Array<{ id: WorkspaceTab; title: string; subtitle: string }>>(() => {
+    const base: Array<{ id: WorkspaceTab; title: string; subtitle: string }> = [
+      { id: 'servers', title: 'Servers & Outfits', subtitle: 'Public/VIP servers, Player Finder & batch avatar lookup' },
+      { id: 'proxies', title: 'Proxy Pool', subtitle: 'Per-account HTTP/SOCKS5 proxies & health check' },
+      { id: 'settings', title: 'Settings & Transfer', subtitle: 'Export/Import, Android slots, Sync & Theme' },
+      { id: 'console', title: 'Live Console', subtitle: 'Redacted runtime audit logs' },
+    ];
+    if (appStore.debugMode) {
+      base.unshift({ id: 'debug', title: 'Debug Lab', subtitle: 'Live <-> Die simulator, Unpair lab, 2FA preview & diagnostics' });
+    }
+    return base;
+  });
 
   const isMoreActive = $derived(
     appStore.activeTab === 'servers' ||
       appStore.activeTab === 'proxies' ||
       appStore.activeTab === 'settings' ||
-      appStore.activeTab === 'console',
+      appStore.activeTab === 'console' ||
+      appStore.activeTab === 'debug',
   );
 
   function go(tab: WorkspaceTab) {
@@ -97,6 +105,9 @@
   <button type="button" class="tab" class:active={appStore.activeTab === 'remote'} onclick={() => go('remote')}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M17 3v4h-4M7 21v-4h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span>Sync</span>
+    {#if appStore.disconnectedPeerCount > 0}
+      <em class="count danger">{appStore.disconnectedPeerCount}</em>
+    {/if}
   </button>
 
   <button type="button" class="tab" class:active={isMoreActive || moreOpen} onclick={() => (moreOpen = !moreOpen)}>
@@ -181,6 +192,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  .count.danger {
+    background: var(--sam-red);
+    color: #ffffff;
   }
 
   .sheet-backdrop {

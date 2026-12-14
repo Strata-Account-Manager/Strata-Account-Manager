@@ -1,7 +1,8 @@
 /*
  * Strata Account Manager (SAM) — Dark Minimalist Design Tokens
- * @version 1.0.2
+ * @version 1.0.3
  * Changelog:
+ * - 1.0.3 (2026-12-15): Theme-aware <select>/<option> surface token for Clean Light support, touch-action manipulation across all buttons, and smooth mobile active press feedback.
  * - 1.0.2 (2026-12-14): Optimize Android Chromium WebView dark `<select>`/`<option>` rendering, Material touch targets, and macOS/Linux/Windows custom dark scrollbars and font stacks.
  * - 1.0.1 (2026-12-14): Add iOS WKWebView touch scrolling, safe-area variables, overflow-x clamping, and 16px mobile input font-size to prevent Safari auto-zoom.
  * - 1.0.0 (2026-12-13): Initial dark minimalist design token stylesheet.
@@ -67,12 +68,18 @@ body::before {
 
   button {
     touch-action: manipulation;
+    transition: opacity 0.1s ease, transform 0.1s ease;
+  }
+
+  button:active:not(:disabled) {
+    opacity: 0.85;
+    transform: scale(0.985);
   }
 }
 
-/* Native dark <select>/<option> rendering for Android WebView, Windows WebView2, and Linux WebKitGTK. */
+/* Native theme-aware <select>/<option> rendering across Android WebView, Windows WebView2, macOS, and Linux WebKitGTK. */
 select, option {
-  background-color: #14161e;
+  background-color: var(--sam-surface-elevated);
   color: var(--sam-ink);
 }
 
