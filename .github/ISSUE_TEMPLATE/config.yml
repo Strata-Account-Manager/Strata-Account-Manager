@@ -1,0 +1,16 @@
+# Issue chooser configuration for Strata Account Manager (SAM)
+# @version 1.0.0
+# Changelog:
+# - 1.0.0 (2026-12-14): Enforce structured issue templates and surface official website, security advisory, and sponsor links.
+
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Report a Security Vulnerability (Private)
+    url: https://github.com/Strata-Account-Manager/Strata-Account-Manager/security/advisories/new
+    about: Privately report credential leaks, vault cryptography bugs, or local API security issues.
+  - name: 🌐 Official Website & Documentation
+    url: https://strata-account-manager.github.io/Strata-Account-Manager/
+    about: Downloads, checksum verification guide, migration steps, and feature overview.
+  - name: ♥ Support & Donate (VietQR / EVM Crypto)
+    url: https://strata-account-manager.github.io/Strata-Account-Manager/#donate
+    about: Support ongoing open-source development of Strata Account Manager.

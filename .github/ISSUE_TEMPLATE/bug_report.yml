@@ -1,0 +1,118 @@
+# Structured Bug Report template for Strata Account Manager (SAM)
+# @version 1.0.0
+# Changelog:
+# - 1.0.0 (2026-12-14): Initial structured GitHub Issue Form for reproducible bug reports.
+
+name: "🐛 Bug Report"
+description: "Report a reproducible crash, UI glitch, API failure, proxy issue, or vault error in SAM."
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in **Strata Account Manager (`SAM`)**!
+        > **Security Reminder:** **NEVER** paste raw `.ROBLOSECURITY` cookies, passwords, TOTP secrets, proxy passwords, or `vault.samv` files here. Always verify logs are redacted before posting.
+
+  - type: input
+    id: version
+    attributes:
+      label: "SAM Version"
+      description: "Which release or build of Strata Account Manager are you running?"
+      placeholder: "e.g., v0.1.0 (Portable Windows x64)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Operating System"
+      options:
+        - "Windows 11 (x64)"
+        - "Windows 10 (x64)"
+        - "macOS (Apple Silicon / ARM64)"
+        - "macOS (Intel / x64)"
+        - "Linux (x64)"
+        - "Android (ARM64)"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: launcher
+    attributes:
+      label: "Roblox Launcher / Channel"
+      options:
+        - "Official Roblox Player"
+        - "Bloxstrap"
+        - "Fishstrap"
+        - "Sober (Linux)"
+        - "Not Applicable / Non-Launch Issue"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Affected Area"
+      options:
+        - "Vault / Encryption / Unlock"
+        - "Sign-In Hub / Quick Sign-In / Cookie Import"
+        - "Accounts Deck / Multi-Instance Launch"
+        - "Tools Studio (24 Account Tools)"
+        - "Proxy Pool / Loopback Bridge / Vietnam Login Guard"
+        - "Servers Explorer / Player Finder / Bulk Avatar Inspector"
+        - "Remote Loopback API / Mobile Companion"
+        - "Account Export & Import (.tsv / .docx / .json / .zip / .tar.gz / .zst)"
+        - "UI / Layout / Theme"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "What happened?"
+      description: "Describe the bug clearly and concisely."
+      placeholder: "Explain what you did and what went wrong..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce"
+      description: "Provide exact step-by-step instructions so we can reproduce the issue."
+      value: |
+        1. Open SAM and unlock vault
+        2. Go to '...'
+        3. Click '...'
+        4. Observe error '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected Behavior"
+      placeholder: "What should have happened instead?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Redacted Console Logs / Screenshots"
+      description: "Paste relevant lines from the Live Console tab (ensure no cookies, tokens, or passwords appear)."
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Pre-Submission Checklist"
+      options:
+        - label: "I searched existing issues to confirm this is not a duplicate."
+          required: true
+        - label: "I verified that NO `.ROBLOSECURITY` cookies, passwords, TOTP secrets, or proxy credentials are included."
+          required: true

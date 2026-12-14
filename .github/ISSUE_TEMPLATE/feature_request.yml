@@ -1,0 +1,65 @@
+# Structured Feature Request template for Strata Account Manager (SAM)
+# @version 1.0.0
+# Changelog:
+# - 1.0.0 (2026-12-14): Initial structured GitHub Issue Form for community feature suggestions.
+
+name: "💡 Feature Request"
+description: "Suggest an improvement, new account tool, launcher integration, or UX enhancement for SAM."
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve **Strata Account Manager (`SAM`)**!
+        > **Scope Note:** `SAM` focuses strictly on clean account, proxy, launcher, and multi-instance management. Requests involving script executors, DLL injection, memory tampering, anti-cheat bypass, or automated CAPTCHA solving are out of scope and will be closed.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Feature Category"
+      options:
+        - "Account Management & Vault"
+        - "Tools Studio (Batch / Single Account Tool)"
+        - "Proxy Routing & Network Guard"
+        - "Launcher, FastFlags & Multi-Instance"
+        - "Servers Explorer / Avatar Inspector"
+        - "Export / Import & Migration"
+        - "Cross-Platform / Mobile Companion"
+        - "UI / Accessibility / Performance"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem / Use Case"
+      description: "What workflow pain point or missing capability does this feature solve?"
+      placeholder: "I'm always frustrated when..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Proposed Solution"
+      description: "Describe how you envision this feature working in SAM."
+      placeholder: "Add an option / tool / workflow that..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives Considered"
+      description: "Optional: any workarounds or alternative designs you considered."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "Scope Confirmation"
+      options:
+        - label: "I searched existing issues and verified this suggestion fits SAM's clean account-management scope."
+          required: true

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "identifier": "io.github.strata_account_manager",
+  "identifier": "io.github.strataaccountmanager",
   "bundle": {
     "active": true,
     "android": {
