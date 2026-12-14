@@ -1,5 +1,6 @@
-// @version 1.0.0
+// @version 1.0.1
 // Changelog:
+// - 1.0.1 (2026-12-14): Bump compileSdk from 34 to 36 to satisfy :tauri-android AAR metadata requirement.
 // - 1.0.0 (2026-12-14): Initial Android Gradle library config for SAM native WebView cookie capture plugin.
 
 plugins {
@@ -9,7 +10,7 @@ plugins {
 
 android {
     namespace = "io.github.strataaccountmanager.mobilebrowser"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26

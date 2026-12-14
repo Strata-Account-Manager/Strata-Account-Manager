@@ -1,6 +1,8 @@
-// swift-tools-version:5.3
-// @version 1.0.0
-// Changelog: 1.0.0 (2026-12-14) - Initial Swift Package manifest for SAM native iOS WKWebView cookie capture plugin.
+// swift-tools-version:5.5
+// @version 1.0.1
+// Changelog:
+// - 1.0.1 (2026-12-14): Bump swift-tools-version from 5.3 to 5.5 so .iOS(.v15) is available in PackageDescription.
+// - 1.0.0 (2026-12-14): Initial Swift Package manifest for SAM native iOS WKWebView cookie capture plugin.
 
 import PackageDescription
 
