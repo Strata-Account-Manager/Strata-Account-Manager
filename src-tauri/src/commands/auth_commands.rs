@@ -4,8 +4,9 @@
 //! operators can sign in, solve CAPTCHAs, and automatically capture fresh `.ROBLOSECURITY` cookies
 //! across Windows, macOS, Linux, Android, and iOS with automatic window closure and RAM cleanup.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-14): Verify live cookie freshness before Open Browser so expired 401 accounts open directly in auto-capture /login mode, always pass login prefill credentials, and support bounded batch uses in auth_issue_vn_continue_once.
 //! - 1.0.5 (2026-12-14): Gate desktop-only AuditLevel import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
 //! - 1.0.4 (2026-12-14): Unlock Open Browser for all account states, wire desktop cookie capture watcher + auto-close, and wire native iOS/Android mobile browser plugin.
 //! - 1.0.3 (2026-12-14): Block opening an existing unauthenticated/error vault account in isolated WebView.
@@ -17,6 +18,7 @@ use crate::browser::cookie_capture_watcher::spawn_desktop_cookie_watcher;
 #[cfg(mobile)]
 use crate::browser::cookie_capture_watcher::persist_captured_cookie;
 use crate::state::{SamAppState, SamCommandResponse};
+use sam_core::account::AccountHealthStatus;
 #[cfg(desktop)]
 use sam_core::diagnostics::AuditLevel;
 #[cfg(mobile)]
@@ -24,8 +26,9 @@ use sam_core::error::SamError;
 use sam_core::region::{
     ContinueAnywayOnceToken, LoginTouchpoint, ProbeTransport, RegionLoginGate, RegionVerdict,
 };
+use sam_core::roblox_api::auth::AccountHealthEvaluator;
 use sam_core::storage::VaultRepository;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 #[cfg(mobile)]
 use tauri_plugin_sam_mobile_browser::{SamMobileBrowserExt, models::OpenMobileBrowserRequest};
 use uuid::Uuid;
@@ -73,17 +76,18 @@ pub async fn auth_recheck_vietnam_guard(
     Ok(SamCommandResponse::from_result(res))
 }
 
-/// Mints a single-use `ContinueAnywayOnceToken` bound strictly to `(touchpoint, transport)`.
+/// Mints a bounded `ContinueAnywayOnceToken` bound strictly to `(touchpoint, transport)`.
 #[tauri::command]
 pub async fn auth_issue_vn_continue_once(
     state: State<'_, SamAppState>,
     touchpoint: LoginTouchpoint,
     proxy_id: Option<String>,
+    uses: Option<usize>,
 ) -> Result<SamCommandResponse<ContinueAnywayOnceToken>, ()> {
     let transport = resolve_probe_transport(&state, proxy_id.as_deref()).await;
     let res = state
         .vietnam_guard
-        .issue_continue_anyway_once(touchpoint, &transport);
+        .issue_continue_anyway_batch(touchpoint, &transport, uses.unwrap_or(1));
     Ok(SamCommandResponse::from_result(res))
 }
 
@@ -102,17 +106,33 @@ pub async fn auth_open_isolated_webview(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let existing_rec = match store.get(account_id).await {
+    let mut existing_rec = match store.get(account_id).await {
         Ok(opt) => opt,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
+
+    let mut is_live = existing_rec.as_ref().is_some_and(|r| r.is_authenticated_live());
+    if is_live && let Some(ref mut rec) = existing_rec {
+        let users_url = {
+            let cfg = state.config.read().await;
+            cfg.get_str("roblox.users_base_url").unwrap_or("https://users.roblox.com").to_owned()
+        };
+        if let Ok(rep) = AccountHealthEvaluator::new(users_url).evaluate(&state.pipeline, rec, None, None).await
+            && rep.status != AccountHealthStatus::Valid
+        {
+            is_live = false;
+            rec.status = rep.status;
+            rec.status_detail = rep.detail;
+            let _ = store.upsert_atomic(rec.clone()).await;
+            let _ = app.emit("sam://vault-updated", ());
+        }
+    }
 
     let username = existing_rec
         .as_ref()
         .map(|r| r.username.clone())
         .filter(|u| !u.trim().is_empty())
         .unwrap_or_else(|| "account".to_owned());
-    let is_live = existing_rec.as_ref().is_some_and(|r| r.is_authenticated_live());
     let capture_and_close = !is_live;
     let initial_cookie = existing_rec
         .as_ref()
@@ -161,8 +181,8 @@ pub async fn auth_open_isolated_webview(
             url,
             account_title: format!("SAM Browser — @{username}"),
             existing_cookie: if is_live { initial_cookie } else { None },
-            prefill_username: if capture_and_close { prefill_username } else { None },
-            prefill_password: if capture_and_close { prefill_password } else { None },
+            prefill_username,
+            prefill_password,
             capture_and_close,
         };
         let app_for_mobile = app.clone();
@@ -222,8 +242,8 @@ pub async fn auth_open_isolated_webview(
                 &url,
                 proxy.as_ref(),
                 token.as_ref(),
-                if capture_and_close { prefill_username.as_deref() } else { None },
-                if capture_and_close { prefill_password.as_deref() } else { None },
+                prefill_username.as_deref(),
+                prefill_password.as_deref(),
             )
             .await;
 

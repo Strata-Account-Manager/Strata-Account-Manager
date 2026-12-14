@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.6
+ * @version 1.0.7
  * Changelog:
+ * - 1.0.7 (2026-12-14): Add vietnamPendingUses counter for bounded single-batch VietnamLoginGuard override grants.
  * - 1.0.6 (2026-12-14): Add persistent Quick Login controller (survives tab/app switches with auto-refresh & retry), global 2FA challengeQueue, unlocked openAccountBrowser helper, multi-account copyBatchWithGuard, and sam://browser-cookie-captured listener.
  * - 1.0.5 (2026-12-14): Persist `searchQuery`, `selectedGroup`, and `activeTab` across sessions in localStorage on all OSes.
  * - 1.0.4 (2026-12-14): Subscribe to real-time Tauri sync events (`sam://sync-state-changed`, `sam://vault-updated`) so both paired devices refresh live and surface offline sync errors.
@@ -130,6 +131,7 @@ class SamAppStore {
   activeToolModal = $state<{ tool: ToolMetadata; autoRun: boolean } | null>(null);
   vietnamAdvisory = $state<VietnamLoginAdvisory | null>(null);
   vietnamPendingCallback = $state<((overrideTokenId?: string) => Promise<void>) | null>(null);
+  vietnamPendingUses = $state<number>(1);
   toolWarning = $state<ToolWarningPopup | null>(null);
   interactiveChallenge = $state<InteractiveChallengePrompt | null>(null);
   challengeQueue = $state<PendingChallengeDto[]>([]);

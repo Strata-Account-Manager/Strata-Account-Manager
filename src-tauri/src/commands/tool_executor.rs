@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-14): Auto-demote stale accounts returning HTTP 401 to InvalidCredentials in vault with clear Open Browser recovery guidance.
 //! - 1.0.5 (2026-12-14): Register copy_full_credentials (25th tool), unlock check_live/get_cookies for any account status, wire batch Change Password with template & old-password overrides, wire BuyGamepass users_url, and add capture_pending_challenge helper.
 //! - 1.0.4 (2026-12-14): Enforce enforce_authenticated_live_account across live-session tools.
 //! - 1.0.3 (2026-12-14): Pass per-account `_batch_index` into ChangeDisplayNameTool::execute_with_index for template variable expansion.
@@ -11,13 +12,13 @@
 
 pub use crate::commands::tool_params::{ToolEndpoints, extract_override_token, parse_id_param};
 use crate::commands::tool_params::{opt_u64_param, str_param};
-use sam_core::account::AccountRecord;
+use sam_core::account::{AccountHealthStatus, AccountRecord};
 use sam_core::diagnostics::StructuredAuditLogger;
 use sam_core::region::{ContinueAnywayOnceToken, VietnamLoginGuard};
 use sam_core::roblox_api::auth::UsernameResolver;
 use sam_core::roblox_api::pipeline::RobloxHttpPipeline;
 use sam_core::security::SecretString;
-use sam_core::storage::AtomicVaultStore;
+use sam_core::storage::{AtomicVaultStore, VaultRepository};
 use sam_core::tools::{
     AddOrChangeMailTool, AutoAvatarBundleTool, AvatarInspectorTool, BuyGamepassTool,
     BuyPaidGameTool, ChangeBirthdayTool, ChangeDisplayNameTool, ChangePasswordTool, CheckLiveTool,
@@ -53,24 +54,14 @@ pub async fn execute_tool_for_account(
     params: &Value,
     vn_override: Option<ContinueAnywayOnceToken>,
 ) -> ToolOutcome {
-    let bypass_live_guard = matches!(tool_id, "check_live" | "get_cookies");
-    if !bypass_live_guard
+    if !matches!(tool_id, "check_live" | "get_cookies")
         && let Err(popup) = enforce_authenticated_live_account(tool_id, tool_id, rec, audit)
     {
         return ToolOutcome::WarningPopup(popup);
     }
-    match tool_id {
-        "check_live" => {
-            CheckLiveTool::new(&ep.auth, &ep.users, true)
-                .execute(pipeline, Some(store.as_ref()), rec, vn_override)
-                .await
-        }
-        "check_robux" => {
-            CheckRobuxTool::new(&ep.economy)
-                .with_users_url(&ep.users)
-                .execute(pipeline, Some(store.as_ref()), audit, rec)
-                .await
-        }
+    let outcome = match tool_id {
+        "check_live" => CheckLiveTool::new(&ep.auth, &ep.users, true).execute(pipeline, Some(store.as_ref()), rec, vn_override).await,
+        "check_robux" => CheckRobuxTool::new(&ep.economy).with_users_url(&ep.users).execute(pipeline, Some(store.as_ref()), audit, rec).await,
         "copy_password" => map_clip_copy(CopyPasswordTool::execute(rec, audit)),
         "copy_credentials" => map_clip_copy(CopyCredentialsTool::execute(rec, audit)),
         "copy_full_credentials" => map_clip_copy(CopyFullCredentialsTool::execute(rec, audit)),
@@ -252,7 +243,18 @@ pub async fn execute_tool_for_account(
             BuyPaidGameTool::new(&ep.economy, &ep.inventory).execute(pipeline, audit, rec, pid, max_price).await
         }
         other => ToolOutcome::Failed { reason: format!("Unknown tool identifier '{other}'") },
+    };
+    if let ToolOutcome::Failed { ref reason } = outcome
+        && (reason.contains("HTTP 401") || reason.to_ascii_lowercase().contains("not authenticated"))
+    {
+        rec.status = AccountHealthStatus::InvalidCredentials;
+        rec.status_detail = "Session expired (HTTP 401) — click Open Browser or Check Live to sign in again".to_owned();
+        let _ = store.upsert_atomic(rec.clone()).await;
+        return ToolOutcome::Failed {
+            reason: format!("{reason} — session cookie expired; click Open Browser to re-login"),
+        };
     }
+    outcome
 }
 
 async fn run_two_factor(

@@ -1,11 +1,13 @@
 //! `SignOutOtherSessionsTool`: invalidates all other sessions and persists the re-issued cookie.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Propagate InteractiveChallengeRequired with Roblox security fallback URL.
 //! - 1.0.0 (2026-12-13): Initial SignOutOtherSessionsTool capturing rotated .ROBLOSECURITY into VaultRepository.
 
 use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
+use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
 use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
 use crate::storage::VaultRepository;
@@ -67,6 +69,12 @@ impl SignOutOtherSessionsTool {
 
         let resp = match pipeline.execute(&req).await {
             Ok(r) => r,
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                return ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
+                };
+            }
             Err(err) => {
                 return ToolOutcome::Failed {
                     reason: err.message().to_owned(),

@@ -1,7 +1,8 @@
 //! Typed Tauri commands for Outfit Viewer, Batch Account Avatar Inspector, and 4-Step Outfit Equip.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Pace servers_inspect_users_batch (concurrency=2) and retry transient outfit lookup errors once so outfits never silently drop to empty under Roblox rate limiting.
 //! - 1.0.3 (2026-12-14): Enforce require_authenticated_live before 4-step outfit equip.
 //! - 1.0.2 (2026-12-14): Add created_utc and is_banned to lookup DTOs and implement concurrent order-preserving batch account inspection (`servers_inspect_users_batch`).
 //! - 1.0.1 (2026-12-14): Accept either Roblox username or numeric user ID in servers_fetch_user_outfits via UsernameResolver and return resolved identity fields.
@@ -138,7 +139,7 @@ pub async fn servers_inspect_users_batch(
         )));
     }
     let (users_url, avatar_url, econ_url, thumb_url) = inspector_urls(&state).await;
-    let sem = Arc::new(Semaphore::new(6));
+    let sem = Arc::new(Semaphore::new(2));
     let mut join_set: JoinSet<(usize, BatchUserInspectItemDto)> = JoinSet::new();
 
     for (idx, query) in queries.into_iter().enumerate() {
@@ -175,10 +176,12 @@ pub async fn servers_inspect_users_batch(
             };
             let outfit_tool = OutfitViewerAndEquipTool::new(a_url.clone(), e_url);
             let avatar_tool = AvatarInspectorTool::new(a_url).with_thumbnails_url(t_url);
-            let (outfits_res, avatar_res) = tokio::join!(
-                outfit_tool.list_user_outfits_for(&pipeline, resolved.user_id, account_id),
-                avatar_tool.inspect_public_user(&pipeline, resolved.user_id, account_id),
-            );
+            let avatar_res = avatar_tool.inspect_public_user(&pipeline, resolved.user_id, account_id).await;
+            let mut outfits_res = outfit_tool.list_user_outfits_for(&pipeline, resolved.user_id, account_id).await;
+            if outfits_res.is_err() {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                outfits_res = outfit_tool.list_user_outfits_for(&pipeline, resolved.user_id, account_id).await;
+            }
             (
                 idx,
                 BatchUserInspectItemDto {

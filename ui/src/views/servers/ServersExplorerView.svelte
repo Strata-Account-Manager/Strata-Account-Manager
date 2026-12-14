@@ -1,7 +1,8 @@
 <!--
   Live Servers, VIP Links, Player Finder, Universe Sub-Places, and Outfit/Missing Assets Explorer wired to real backend commands.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-14): Fix Universe Sub-Places row displaying Place ID (`sp.id` matching UniverseSubPlace) and add 1-click Copy ID button.
   - 1.0.6 (2026-12-14): Add mobile-responsive stacking and input clamping below 820px to prevent horizontal overflow on iOS/Android.
   - 1.0.5 (2026-12-14): Select only authenticated live accounts in activeAccountId() for Server Region Probe and 4-Step Outfit Equip.
   - 1.0.4 (2026-12-14): Upgrade Outfit & Avatar Inspector to multi-account batch lookup separated by comma, semicolon, slash, space, or newline with scrollable per-account rows showing username, userId, creation date, avatar headshot, and outfits.
@@ -32,7 +33,7 @@
   let servers = $state<Array<{ id: string; maxPlayers: number; playing: number; ping?: number | null; machineIp?: string; tcpPing?: number | null }>>([]);
   let resolvedVip = $state<{ place_id: number | null; private_server_link_code: string | null; access_code: string | null } | null>(null);
   let finderMatch = $state<{ job_id: string; servers_scanned: number } | null>(null);
-  let subPlaces = $state<Array<{ place_id: number; name: string; description: string }>>([]);
+  let subPlaces = $state<Array<{ id: number; universeId?: number; name: string; description: string }>>([]);
   let inspectedUsers = $state<BatchUserInspectItemDto[]>([]);
   let missingAssets = $state<Array<{ asset_id: number; name: string; price_robux: number | null }>>([]);
 
@@ -334,8 +335,21 @@
         <input class="input" bind:value={universeId} placeholder="Universe ID" />
         <button type="button" class="btn primary" disabled={busy} onclick={loadUniversePlaces}>Inspect Sub-Places</button>
       </div>
-      {#each subPlaces as sp}
-        <div class="list-row"><strong>{sp.name}</strong><span class="mono">Place {sp.place_id}</span></div>
+      {#each subPlaces as sp (sp.id)}
+        <div class="list-row">
+          <strong>{sp.name}</strong>
+          <span class="mono">Place {sp.id}</span>
+          <button
+            type="button"
+            class="mini"
+            onclick={async () => {
+              const ok = await copyTextToClipboard(String(sp.id));
+              appStore.pushToast(ok ? 'success' : 'error', ok ? `Copied Place ID ${sp.id}` : 'Copy failed.');
+            }}
+          >
+            Copy ID
+          </button>
+        </div>
       {/each}
     {:else}
       <div class="batch-input-wrap">

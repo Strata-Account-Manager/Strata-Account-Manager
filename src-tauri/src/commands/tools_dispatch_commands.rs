@@ -1,7 +1,8 @@
 //! Single-account Tauri IPC dispatcher delegating cleanly to `tool_executor` for all 24 tools.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Emit sam://vault-updated after single tool execution so updated statuses, display names, Robux, or expired 401 flags sync immediately.
 //! - 1.0.3 (2026-12-14): Queue any Roblox 2FA/challenge into SamAppState::pending_challenges via capture_pending_challenge_if_any.
 //! - 1.0.2 (2026-12-14): Delegate all canonical ToolRegistry IDs to tool_executor.rs with Vietnam override forwarding.
 //! - 1.0.1 (2026-12-13): Align AddOrChangeMailTool, CreateGamepassTool, BuyGamepassTool, and GetCookiesTool call signatures.
@@ -14,12 +15,13 @@ use sam_core::error::SamError;
 use sam_core::storage::VaultRepository;
 use sam_core::tools::ToolOutcome;
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-/// Executes any of the 24 built-in tools on `account_id` using canonical `tool_id` and JSON `params`.
+/// Executes any of the 25 built-in tools on `account_id` using canonical `tool_id` and JSON `params`.
 #[tauri::command]
 pub async fn tools_execute_single(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     tool_id: String,
     account_id: Uuid,
@@ -66,5 +68,6 @@ pub async fn tools_execute_single(
     )
     .await;
 
+    let _ = app.emit("sam://vault-updated", ());
     Ok(SamCommandResponse::success(outcome))
 }

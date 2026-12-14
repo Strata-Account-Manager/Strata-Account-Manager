@@ -1,12 +1,14 @@
 //! `PrivacyAndSocialTool`: follow-privacy, friend requests (JSON Content-Type), and unblock-all.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Add multi-endpoint fallback (get-detailed-blocked-users, get-blocked-users, user-blocking-api) with Origin/Referer headers and InteractiveChallengeRequired propagation.
 //! - 1.0.1 (2026-12-14): Support live apis/user-blocking-api/v1 endpoints for unblock-everyone with legacy fallback.
 //! - 1.0.0 (2026-12-13): Initial PrivacyAndSocialTool with explicit JSON body for friend requests and UnblockEveryone loop.
 
 use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
+use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
 use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
 use crate::tools::{
@@ -30,6 +32,14 @@ pub const PRIVACY_SOCIAL_META: ToolMetadata = ToolMetadata {
 struct BlockedUsersResponse {
     #[serde(rename = "blockedUserIds", default)]
     blocked_user_ids: Vec<u64>,
+    #[serde(rename = "blockedUsers", default)]
+    blocked_users: Vec<DetailedBlockedUser>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DetailedBlockedUser {
+    #[serde(rename = "userId", alias = "id", default)]
+    user_id: u64,
 }
 
 /// Executes social and privacy actions through [`RobloxHttpPipeline`].
@@ -93,6 +103,12 @@ impl PrivacyAndSocialTool {
             Ok(resp) => ToolOutcome::Failed {
                 reason: format!("Follow-me privacy update returned HTTP {}", resp.status),
             },
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
+                }
+            }
             Err(err) => ToolOutcome::Failed {
                 reason: err.message().to_owned(),
             },
@@ -135,6 +151,12 @@ impl PrivacyAndSocialTool {
             Ok(resp) => ToolOutcome::Failed {
                 reason: format!("Friend request returned HTTP {}", resp.status),
             },
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
+                }
+            }
             Err(err) => ToolOutcome::Failed {
                 reason: err.message().to_owned(),
             },
@@ -154,61 +176,73 @@ impl PrivacyAndSocialTool {
             return ToolOutcome::WarningPopup(popup);
         }
 
-        let (list_url, unblock_prefix, unblock_suffix) = match &self.apis_base_url {
-            Some(apis) => (
-                format!("{apis}/user-blocking-api/v1/users/get-blocked-users"),
-                format!("{apis}/user-blocking-api/v1/users"),
-                "unblock-user",
-            ),
-            None => (
-                format!("{}/v1/users/get-blocked-users", self.accountsettings_base_url),
-                format!("{}/v1/users", self.accountsettings_base_url),
-                "unblock",
-            ),
-        };
+        let mut list_candidates = vec![
+            format!("{}/v1/users/get-detailed-blocked-users", self.accountsettings_base_url),
+            format!("{}/v1/users/get-blocked-users", self.accountsettings_base_url),
+        ];
+        if let Some(apis) = &self.apis_base_url {
+            list_candidates.push(format!("{apis}/user-blocking-api/v1/users/get-blocked-users?count=50"));
+        }
 
-        let mut list_req = PipelineRequest::new(Method::GET, list_url);
-        list_req.account_id = Some(account.account_id);
-        list_req.security_token = account.security_token.clone();
-
-        let list_resp = match pipeline.execute(&list_req).await {
-            Ok(r) if r.status == 200 => r,
-            Ok(r) => {
-                return ToolOutcome::Failed {
-                    reason: format!("Failed to list blocked users (HTTP {})", r.status),
-                };
+        let mut blocked_ids: Option<Vec<u64>> = None;
+        let mut last_status = 0u16;
+        for url in list_candidates {
+            let mut list_req = PipelineRequest::new(Method::GET, url);
+            list_req.account_id = Some(account.account_id);
+            list_req.security_token = account.security_token.clone();
+            list_req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+            list_req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/privacy".to_owned()));
+            match pipeline.execute(&list_req).await {
+                Ok(r) if r.status == 200 => {
+                    if let Ok(b) = serde_json::from_str::<BlockedUsersResponse>(&r.body) {
+                        let mut ids = b.blocked_user_ids;
+                        for u in b.blocked_users {
+                            if u.user_id > 0 && !ids.contains(&u.user_id) {
+                                ids.push(u.user_id);
+                            }
+                        }
+                        blocked_ids = Some(ids);
+                        break;
+                    }
+                }
+                Ok(r) => last_status = r.status,
+                Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                    return ToolOutcome::InteractiveChallengeRequired {
+                        reason: err.message().to_owned(),
+                        fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
+                    };
+                }
+                Err(err) => return ToolOutcome::Failed { reason: err.message().to_owned() },
             }
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: err.message().to_owned(),
-                };
-            }
-        };
-
-        let blocked: BlockedUsersResponse = match serde_json::from_str(&list_resp.body) {
-            Ok(b) => b,
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: format!("Invalid blocked users JSON: {err}"),
-                };
-            }
+        }
+        let Some(blocked_ids) = blocked_ids else {
+            return ToolOutcome::Failed {
+                reason: format!("Failed to list blocked users (HTTP {last_status})"),
+            };
         };
 
         let mut unblocked = 0usize;
         let mut failed = 0usize;
-        for uid in blocked.blocked_user_ids {
-            let mut unblock_req = PipelineRequest::new(
-                Method::POST,
-                format!("{unblock_prefix}/{uid}/{unblock_suffix}"),
-            );
-            unblock_req.account_id = Some(account.account_id);
-            unblock_req.security_token = account.security_token.clone();
-            unblock_req.json_body = Some(json!({}));
-
-            match pipeline.execute(&unblock_req).await {
-                Ok(r) if r.status == 200 => unblocked += 1,
-                _ => failed += 1,
+        for uid in blocked_ids {
+            let mut urls = Vec::new();
+            if let Some(apis) = &self.apis_base_url {
+                urls.push(format!("{apis}/user-blocking-api/v1/users/{uid}/unblock-user"));
             }
+            urls.push(format!("{}/v1/users/{uid}/unblock", self.accountsettings_base_url));
+            let mut ok_one = false;
+            for u_url in urls {
+                let mut unblock_req = PipelineRequest::new(Method::POST, u_url);
+                unblock_req.account_id = Some(account.account_id);
+                unblock_req.security_token = account.security_token.clone();
+                unblock_req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+                unblock_req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/privacy".to_owned()));
+                unblock_req.json_body = Some(json!({}));
+                if matches!(pipeline.execute(&unblock_req).await, Ok(r) if r.status == 200) {
+                    ok_one = true;
+                    break;
+                }
+            }
+            if ok_one { unblocked += 1; } else { failed += 1; }
         }
 
         ToolOutcome::Success {

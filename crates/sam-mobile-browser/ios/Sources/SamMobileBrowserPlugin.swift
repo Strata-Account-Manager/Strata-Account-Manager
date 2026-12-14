@@ -1,5 +1,6 @@
-// @version 1.0.1
+// @version 1.0.2
 // Changelog:
+// - 1.0.2 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.1 (2026-12-14): Mark @_cdecl initPlugin public for modern Xcode release linking, return strongly typed Encodable MobileBrowserResult, and use allowsContentJavaScript for iOS 15+.
 // - 1.0.0 (2026-12-14): Initial native iOS WKWebView modal sheet with nonPersistent cookie store, automatic .ROBLOSECURITY capture, dismissal, and RAM release.
 
@@ -99,7 +100,6 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
     }
 
     private func buildPrefillScript() -> String? {
-        guard args.captureAndClose else { return nil }
         let u = args.prefillUsername ?? ""
         let p = args.prefillPassword ?? ""
         if u.isEmpty && p.isEmpty { return nil }
@@ -109,15 +109,27 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
               let pStr = String(data: pJson, encoding: .utf8) else { return nil }
         return """
         (function(){
-          var u = (\(uStr))[0], p = (\(pStr))[0];
-          function fill(){
-            var ue = document.getElementById('login-username');
-            var pe = document.getElementById('login-password');
-            if (ue && u && !ue.value) { ue.value = u; ue.dispatchEvent(new Event('input', {bubbles:true})); }
-            if (pe && p && !pe.value) { pe.value = p; pe.dispatchEvent(new Event('input', {bubbles:true})); }
+          var u = (\(uStr))[0], p = (\(pStr))[0], filled = false;
+          function setReactVal(el, val){
+            var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+            var tracker = el._valueTracker;
+            if (tracker) tracker.setValue('');
+            if (desc && desc.set) desc.set.call(el, val); else el.value = val;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
           }
-          setTimeout(fill, 400);
-          setTimeout(fill, 1400);
+          function fill(){
+            if (filled || !location.pathname.toLowerCase().includes('login')) return;
+            var ue = document.getElementById('login-username') || document.querySelector('input[name="username"]');
+            var pe = document.getElementById('login-password') || document.querySelector('input[name="password"]');
+            if (!ue && !pe) return;
+            if (ue && u && !ue.value) setReactVal(ue, u);
+            if (pe && p && !pe.value) setReactVal(pe, p);
+            if ((!u || (ue && ue.value === u)) && (!p || (pe && pe.value === p))) filled = true;
+          }
+          var iv = setInterval(function(){ fill(); if (filled) clearInterval(iv); }, 300);
+          setTimeout(function(){ clearInterval(iv); }, 15000);
+          fill();
         })();
         """
     }

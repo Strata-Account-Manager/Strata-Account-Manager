@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-14): Forward bounded batch count (`vietnamPendingUses`) to authIssueVnContinueOnce and reset after consumption.
   - 1.0.1 (2026-12-14): Stack metadata grid and buttons cleanly on mobile viewports below 820px with touch-scrollable overlay.
   - 1.0.0 (2026-12-13): Initial VietnamWarningModal with Configure Proxy, Re-check Connection, and one-time Continue Anyway actions.
 -->
@@ -22,6 +23,7 @@
         const cb = appStore.vietnamPendingCallback;
         appStore.vietnamAdvisory = null;
         appStore.vietnamPendingCallback = null;
+        appStore.vietnamPendingUses = 1;
         appStore.regionCountry = res.data.observation.country_code;
         appStore.pushToast('success', `Connection verified outside Vietnam (${res.data.observation.country_code}).`);
         if (cb) await cb(undefined);
@@ -34,10 +36,12 @@
 
   async function continueAnywayOnce() {
     if (!appStore.vietnamAdvisory) return;
-    const tokenRes = await samApi.authIssueVnContinueOnce(appStore.vietnamAdvisory.touchpoint);
+    const uses = Math.max(1, appStore.vietnamPendingUses || 1);
+    const tokenRes = await samApi.authIssueVnContinueOnce(appStore.vietnamAdvisory.touchpoint, undefined, uses);
     const cb = appStore.vietnamPendingCallback;
     appStore.vietnamAdvisory = null;
     appStore.vietnamPendingCallback = null;
+    appStore.vietnamPendingUses = 1;
     if (tokenRes.ok && tokenRes.data && cb) {
       await cb(tokenRes.data.token_id);
     }
@@ -46,6 +50,7 @@
   function configureProxy() {
     appStore.vietnamAdvisory = null;
     appStore.vietnamPendingCallback = null;
+    appStore.vietnamPendingUses = 1;
     appStore.activeTab = 'proxies';
   }
 </script>

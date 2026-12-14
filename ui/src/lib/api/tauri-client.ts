@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.12
+ * @version 1.0.13
  * Changelog:
+ * - 1.0.13 (2026-12-14): Add optional batch uses parameter to authIssueVnContinueOnce and fix serversListUniversePlaces field name (`id` matching Rust UniverseSubPlace).
  * - 1.0.12 (2026-12-14): Add typed bindings for multi-account batch copy (tools_run_copy_batch) and global 7-method interactive 2FA challenge queue (challenge_list_pending, challenge_send_code, challenge_submit_and_replay, challenge_dismiss).
  * - 1.0.11 (2026-12-14): Add `policy_updated_utc` and `last_sync_error` to `PairedPeerView` and make `pin` optional in `syncJoinPairingOffer` for automatic PIN extraction.
  * - 1.0.10 (2026-12-14): Add Android Multi-Instance package slot & mobile deep-link IPC bindings (`mobileListAndroidSlots`, `mobileUpsertAndroidSlot`, `mobileDeleteAndroidSlot`, `mobileBuildLaunchUri`).
@@ -479,10 +480,11 @@ export const samApi = {
     callCommand<RegionVerdict>('auth_check_vietnam_guard', { touchpoint, proxyId: proxyId ?? null }),
   authRecheckVietnamGuard: (touchpoint: string, proxyId?: string) =>
     callCommand<RegionVerdict>('auth_recheck_vietnam_guard', { touchpoint, proxyId: proxyId ?? null }),
-  authIssueVnContinueOnce: (touchpoint: string, proxyId?: string) =>
+  authIssueVnContinueOnce: (touchpoint: string, proxyId?: string, uses?: number) =>
     callCommand<{ token_id: string }>('auth_issue_vn_continue_once', {
       touchpoint,
       proxyId: proxyId ?? null,
+      uses: uses ?? null,
     }),
   authOpenIsolatedWebview: (
     accountId: string,
@@ -598,10 +600,13 @@ export const samApi = {
       servers_scanned: number;
     } | null>('servers_player_finder_scan', { placeId, targetQuery }),
   serversListUniversePlaces: (universeId: number, accountId?: string) =>
-    callCommand<Array<{ place_id: number; name: string; description: string }>>('servers_list_universe_places', {
-      universeId,
-      accountId: accountId ?? null,
-    }),
+    callCommand<Array<{ id: number; universeId?: number; name: string; description: string }>>(
+      'servers_list_universe_places',
+      {
+        universeId,
+        accountId: accountId ?? null,
+      },
+    ),
   serversFetchUserOutfits: (userQuery: string, accountId?: string) =>
     callCommand<UserOutfitsLookupDto>('servers_fetch_user_outfits', {
       userQuery,

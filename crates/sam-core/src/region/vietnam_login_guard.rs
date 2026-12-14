@@ -1,7 +1,8 @@
 //! Vietnam region login guard with English advisory and single-use override tokens.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Add issue_continue_anyway_batch supporting N-use single-batch overrides while preserving strict single-use behavior for single logins.
 //! - 1.0.1 (2026-12-13): Remove internal task, contract, and rule tags from doc comments.
 //! - 1.0.0 (2026-12-13): Initial VietnamLoginGuard and RegionLoginGate contract.
 
@@ -99,6 +100,7 @@ pub trait RegionLoginGate: Send + Sync {
 struct OverrideGrant {
     touchpoint: LoginTouchpoint,
     transport_fingerprint: String,
+    remaining_uses: usize,
 }
 
 /// Enforces the mandatory Vietnam region login advisory across all 7 login touchpoints.
@@ -124,6 +126,17 @@ impl VietnamLoginGuard {
         touchpoint: LoginTouchpoint,
         transport: &ProbeTransport,
     ) -> SamResult<ContinueAnywayOnceToken> {
+        self.issue_continue_anyway_batch(touchpoint, transport, 1)
+    }
+
+    /// Mints a strictly bounded `ContinueAnywayOnce` token covering `max_uses` accounts in ONE batch
+    /// run (clamped `1..=200`), never disabling future warnings once exhausted.
+    pub fn issue_continue_anyway_batch(
+        &self,
+        touchpoint: LoginTouchpoint,
+        transport: &ProbeTransport,
+        max_uses: usize,
+    ) -> SamResult<ContinueAnywayOnceToken> {
         let token_id = Uuid::new_v4();
         let mut guard = self
             .pending_overrides
@@ -134,6 +147,7 @@ impl VietnamLoginGuard {
             OverrideGrant {
                 touchpoint,
                 transport_fingerprint: transport.cache_fingerprint(),
+                remaining_uses: max_uses.clamp(1, 200),
             },
         );
         Ok(ContinueAnywayOnceToken { token_id })
@@ -196,15 +210,27 @@ impl VietnamLoginGuard {
             .pending_overrides
             .lock()
             .map_err(|_| SamError::internal("VietnamLoginGuard override mutex was poisoned"))?;
-        let matches = guard.get(&token.token_id).is_some_and(|grant| {
-            grant.touchpoint == touchpoint && grant.transport_fingerprint == transport_fingerprint
-        });
-        if matches {
-            guard.remove(&token.token_id);
-            Ok(true)
+        let mut remove = false;
+        let matched = if let Some(grant) = guard.get_mut(&token.token_id) {
+            if grant.touchpoint == touchpoint
+                && grant.transport_fingerprint == transport_fingerprint
+                && grant.remaining_uses > 0
+            {
+                grant.remaining_uses -= 1;
+                if grant.remaining_uses == 0 {
+                    remove = true;
+                }
+                true
+            } else {
+                false
+            }
         } else {
-            Ok(false)
+            false
+        };
+        if remove {
+            guard.remove(&token.token_id);
         }
+        Ok(matched)
     }
 }
 

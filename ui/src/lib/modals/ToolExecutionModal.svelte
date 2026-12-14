@@ -1,7 +1,8 @@
 <!--
   Centered Tool Configuration, Live Batch Progress, Status Summary, and Result Popup Modal for all 25 SAM tools.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-14): Display target @usernames in modal header, add 1-click Open Browser recovery button on HTTP 401/expired/CAPTCHA rows, and pass exact PasswordLogin touchpoint + batch count to VietnamWarningModal.
   - 1.0.6 (2026-12-14): Add batch Change Password variable builder + shared/per-account old-password inputs for cookie accounts, auto-open global 2FA Challenge Queue with live row updates on replay, Check Live status summary/filter chips, 1-line-per-account Copy All for copy/cookies/read_mail tools, and mobile/desktop responsive polish.
   - 1.0.5 (2026-12-14): Optimize ToolExecutionModal for mobile touch scrolling (`max-height: 90dvh`, single-column params, wrapped footer).
   - 1.0.0 (2026-12-14): Initial ToolExecutionModal streaming live batch progress, structured per-account results, Copy All, WarningPopup, and VietnamLoginGuard handoff.
@@ -348,9 +349,28 @@
     return low.includes('vietnam') || low.includes('vn ip') || low.includes('region guard');
   }
 
+  let targetLabelsPreview = $derived.by(() => {
+    const names = targetIds.map((id) => {
+      const a = appStore.accounts.find((x) => x.account_id === id);
+      return a?.username ? `@${a.username}` : id.slice(0, 8);
+    });
+    if (names.length <= 3) return names.join(', ');
+    return `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
+  });
+
+  function needsBrowserRecovery(row: RowView): boolean {
+    if (!row.accountId) return false;
+    if (row.status === 'challenge') return true;
+    const low = row.detail.toLowerCase();
+    return low.includes('401') || low.includes('expired') || low.includes('not authenticated') || low.includes('captcha');
+  }
+
   async function promptVietnamGuardAndRetry(tool: ToolMetadata) {
-    const vn = await samApi.authCheckVietnamGuard('cookie_import_or_validate');
+    const touchpoint =
+      tool.id === 'check_live' || tool.id === 'get_cookies' ? 'password_login' : 'cookie_import_or_validate';
+    const vn = await samApi.authCheckVietnamGuard(touchpoint);
     if (vn.ok && vn.data?.verdict === 'vietnam_warning') {
+      appStore.vietnamPendingUses = Math.max(1, targetIds.length);
       appStore.vietnamAdvisory = vn.data;
       appStore.vietnamPendingCallback = async (tok?: string) => executeTool(tool, tok);
     }
@@ -509,7 +529,11 @@
 
       <div class="target-strip">
         <span>
-          Target: <strong>{targetIds.length}</strong> account(s) —
+          Target: <strong>{targetIds.length}</strong> account(s)
+          {#if targetLabelsPreview}
+            <span class="mono">({targetLabelsPreview})</span>
+          {/if}
+          —
           <span class="mode-tag" class:batch={modal.tool.supports_batch} class:single={!modal.tool.supports_batch}>
             {modal.tool.supports_batch ? 'Batch + Single' : 'Single Account Only'}
           </span>
@@ -766,6 +790,15 @@
                 <p class="res-detail">{r.detail}</p>
                 {#if r.fallbackUrl}
                   <div class="res-link mono">{r.fallbackUrl}</div>
+                {/if}
+                {#if needsBrowserRecovery(r) && r.accountId}
+                  <button
+                    type="button"
+                    class="tiny-btn"
+                    onclick={() => void appStore.openAccountBrowser(r.accountId!, r.label, r.fallbackUrl)}
+                  >
+                    Open Browser to Fix @{r.label}
+                  </button>
                 {/if}
               </div>
             </div>

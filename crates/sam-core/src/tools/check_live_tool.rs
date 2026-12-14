@@ -1,7 +1,8 @@
 //! `CheckLiveTool`: verifies account health and moderation status via `SessionAuthenticator`.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Persist account health status (e.g. InvalidCredentials) even when auto-relogin fails due to VietnamLoginGuard or network errors so expired sessions never remain falsely Valid.
 //! - 1.0.0 (2026-12-13): Initial CheckLiveTool persisting refreshed cookies and ban states atomically.
 
 use crate::account::{AccountHealthStatus, AccountRecord};
@@ -56,6 +57,9 @@ impl CheckLiveTool {
         {
             Ok(rep) => rep,
             Err(err) => {
+                if let Some(store) = vault {
+                    let _ = store.upsert_atomic(account.clone()).await;
+                }
                 return ToolOutcome::Failed {
                     reason: err.message().to_owned(),
                 };

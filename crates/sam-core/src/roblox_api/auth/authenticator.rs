@@ -1,7 +1,8 @@
 //! Two-phase session authenticator supporting cookie verification and automatic credential re-login.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Keep read-only cookie health checks unblocked by VietnamLoginGuard, reserve PasswordLogin guard for actual re-login, and always apply initial expired status to account before re-login errors.
 //! - 1.0.1 (2026-12-14): Add Referer header and parse Roblox login errors[0].code on HTTP 400/403 responses.
 //! - 1.0.0 (2026-12-13): Initial SessionAuthenticator preserving login_source and recovering expired cookies via UserPass+TOTP.
 
@@ -186,14 +187,10 @@ impl SessionAuthenticator {
     ) -> SamResult<AccountHealthReport> {
         let initial = self
             .health_evaluator
-            .evaluate(
-                pipeline,
-                account,
-                Some(LoginTouchpoint::CookieImportOrValidate),
-                vn_override.clone(),
-            )
+            .evaluate(pipeline, account, None, None)
             .await?;
 
+        apply_health_report(account, &initial);
         if initial.status == AccountHealthStatus::InvalidCredentials
             && auto_relogin_on_expired
             && !account.username.trim().is_empty()
@@ -204,7 +201,6 @@ impl SessionAuthenticator {
                 .await;
         }
 
-        apply_health_report(account, &initial);
         Ok(initial)
     }
 }

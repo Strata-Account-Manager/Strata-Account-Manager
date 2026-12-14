@@ -1,7 +1,8 @@
 //! Batch account tool execution Tauri commands with real-time progress events and cancellation.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-14): Emit sam://vault-updated when batch tool execution finishes so live account status dots refresh automatically.
 //! - 1.0.5 (2026-12-14): Queue per-account interactive 2FA challenges during batch execution via capture_pending_challenge_if_any.
 //! - 1.0.4 (2026-12-14): Enforce single-account tool capacity guard on backend and pass per-account 1-based `_batch_index` for dynamic display name templates.
 //! - 1.0.3 (2026-12-14): Fix swapped (auth_url, users_url) order in CheckLiveTool, wire CheckRobuxTool users_url, and add generic tools_run_batch_generic supporting all 24 tools.
@@ -120,6 +121,7 @@ async fn dispatch_batch(
 
     emitter.abort();
     *state.active_batch_cancel.write().await = None;
+    let _ = app.emit("sam://vault-updated", ());
     Ok(SamCommandResponse::success(report))
 }
 

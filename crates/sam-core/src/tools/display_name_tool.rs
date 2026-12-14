@@ -1,12 +1,14 @@
 //! `ChangeDisplayNameTool`: updates Roblox account display name (supporting batch template variables) and persists to vault.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Propagate InteractiveChallengeRequired with Roblox account info fallback URL.
 //! - 1.0.1 (2026-12-14): Integrate DisplayNameTemplate variable expansion for batch renaming, auto-resolve missing user_id via users/authenticated, and return detailed Roblox API error reasons.
 //! - 1.0.0 (2026-12-13): Initial ChangeDisplayNameTool invoking PATCH users/v1/users/{id}/display-names.
 
 use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
+use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
 use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
 use crate::storage::VaultRepository;
@@ -126,6 +128,12 @@ impl ChangeDisplayNameTool {
 
         let resp = match pipeline.execute(&req).await {
             Ok(r) => r,
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                return ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/info".to_owned()),
+                };
+            }
             Err(err) => {
                 return ToolOutcome::Failed {
                     reason: err.message().to_owned(),

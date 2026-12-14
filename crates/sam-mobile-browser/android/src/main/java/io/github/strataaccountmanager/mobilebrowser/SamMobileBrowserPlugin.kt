@@ -1,5 +1,6 @@
-// @version 1.0.0
+// @version 1.0.1
 // Changelog:
+// - 1.0.1 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.0 (2026-12-14): Initial native Android WebView modal sheet with CookieManager .ROBLOSECURITY capture, automatic dismissal, and immediate WebView memory cleanup.
 
 package io.github.strataaccountmanager.mobilebrowser
@@ -177,7 +178,7 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
                     finishAndRelease(true, found)
                     return
                 }
-                if (args.captureAndClose && url?.contains("/login") == true) {
+                if (url?.lowercase()?.contains("/login") == true) {
                     val u = args.prefillUsername.orEmpty()
                     val p = args.prefillPassword.orEmpty()
                     if (u.isNotEmpty() || p.isNotEmpty()) {
@@ -185,10 +186,27 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
                         val pLit = JSONObject.quote(p)
                         val js = """
                             (function(){
-                              var ue = document.getElementById('login-username');
-                              var pe = document.getElementById('login-password');
-                              if (ue && !ue.value) { ue.value = $uLit; ue.dispatchEvent(new Event('input', {bubbles:true})); }
-                              if (pe && !pe.value) { pe.value = $pLit; pe.dispatchEvent(new Event('input', {bubbles:true})); }
+                              var u = $uLit, p = $pLit, filled = false;
+                              function setReactVal(el, val){
+                                var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                                var tracker = el._valueTracker;
+                                if (tracker) tracker.setValue('');
+                                if (desc && desc.set) desc.set.call(el, val); else el.value = val;
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                              }
+                              function fill(){
+                                if (filled || !location.pathname.toLowerCase().includes('login')) return;
+                                var ue = document.getElementById('login-username') || document.querySelector('input[name="username"]');
+                                var pe = document.getElementById('login-password') || document.querySelector('input[name="password"]');
+                                if (!ue && !pe) return;
+                                if (ue && u && !ue.value) setReactVal(ue, u);
+                                if (pe && p && !pe.value) setReactVal(pe, p);
+                                if ((!u || (ue && ue.value === u)) && (!p || (pe && pe.value === p))) filled = true;
+                              }
+                              var iv = setInterval(function(){ fill(); if (filled) clearInterval(iv); }, 300);
+                              setTimeout(function(){ clearInterval(iv); }, 15000);
+                              fill();
                             })();
                         """.trimIndent()
                         view?.evaluateJavascript(js, null)

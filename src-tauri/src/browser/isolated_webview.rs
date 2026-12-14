@@ -1,7 +1,8 @@
 //! Per-account isolated native Tauri WebView manager with `VietnamLoginGuard` and loopback proxy binding.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Upgrade login prefill script to React-safe native HTMLInputElement value setter + _valueTracker reset + 300ms SPA retry so clicking Log In submits prefilled credentials cleanly.
 //! - 1.0.4 (2026-12-14): Support optional login prefill script, auto-capture outcome variant, and clean window/proxy RAM teardown.
 //! - 1.0.3 (2026-12-14): Gate desktop-only WebviewWindowBuilder methods behind #[cfg(desktop)] for clean Android/iOS mobile compilation.
 //! - 1.0.2 (2026-12-13): Use LocalAuthRelayHandle returned by LocalLoopbackProxyBridge::start.
@@ -238,15 +239,27 @@ fn build_login_prefill_script(
     let p_lit = serde_json::to_string(p).ok()?;
     Some(format!(
         r#"(function(){{
-  var u={u_lit}, p={p_lit};
-  function fill(){{
-    if (!location.pathname.includes('login')) return;
-    var ue=document.getElementById('login-username');
-    var pe=document.getElementById('login-password');
-    if (ue && u && !ue.value){{ ue.value=u; ue.dispatchEvent(new Event('input',{{bubbles:true}})); }}
-    if (pe && p && !pe.value){{ pe.value=p; pe.dispatchEvent(new Event('input',{{bubbles:true}})); }}
+  var u={u_lit}, p={p_lit}, filled=false;
+  function setReactVal(el, val){{
+    var desc=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');
+    var tracker=el._valueTracker;
+    if (tracker) tracker.setValue('');
+    if (desc && desc.set) desc.set.call(el, val); else el.value=val;
+    el.dispatchEvent(new Event('input',{{bubbles:true}}));
+    el.dispatchEvent(new Event('change',{{bubbles:true}}));
   }}
-  window.addEventListener('DOMContentLoaded', function(){{ setTimeout(fill, 400); setTimeout(fill, 1500); }});
+  function fill(){{
+    if (filled || !location.pathname.toLowerCase().includes('login')) return;
+    var ue=document.getElementById('login-username') || document.querySelector('input[name="username"]');
+    var pe=document.getElementById('login-password') || document.querySelector('input[name="password"]');
+    if (!ue && !pe) return;
+    if (ue && u && !ue.value) setReactVal(ue, u);
+    if (pe && p && !pe.value) setReactVal(pe, p);
+    if ((!u || (ue && ue.value===u)) && (!p || (pe && pe.value===p))) filled=true;
+  }}
+  var iv=setInterval(function(){{ fill(); if (filled) clearInterval(iv); }}, 300);
+  setTimeout(function(){{ clearInterval(iv); }}, 15000);
+  window.addEventListener('DOMContentLoaded', fill);
 }})();"#
     ))
 }
