@@ -1,7 +1,8 @@
 //! Typed Tauri commands for the 25 built-in account tools and multi-account credential copy with warning popups.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-14): Allow local vault copy tools (copy_username, copy_password, copy_credentials) on accounts with expired cookies while keeping strict UserPass+password guards and live-cookie enforcement on copy_full_credentials.
 //! - 1.0.4 (2026-12-14): Add tools_run_copy_batch supporting multi-account copy_password, copy_credentials (user:pass[:totp]), copy_full_credentials (user:pass:totp:cookie), and copy_username (1 account per line).
 //! - 1.0.3 (2026-12-14): Enforce enforce_authenticated_live_account on Copy Password, Copy Credentials, Copy Username, and Formatted Export commands.
 //! - 1.0.2 (2026-12-13): Align ToolRegistry::list_all, SensitiveClipboardExport::value, ToolWarningPopup error type, and FormattedTextExportTool::export.
@@ -71,14 +72,6 @@ pub async fn tools_run_copy_password(
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
 
-    if let Err(popup) = enforce_authenticated_live_account(
-        "copy_password",
-        "Copy Password",
-        &rec,
-        Some(state.audit_logger.as_ref()),
-    ) {
-        return Ok(SamCommandResponse::success(ClipboardToolResultDto::WarningPopup { popup }));
-    }
     match CopyPasswordTool::execute(&rec, Some(state.audit_logger.as_ref())) {
         Ok(export) => Ok(SamCommandResponse::success(ClipboardToolResultDto::Copied {
             clipboard_text: export.value.expose_secret().to_owned(),
@@ -110,14 +103,6 @@ pub async fn tools_run_copy_credentials(
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
 
-    if let Err(popup) = enforce_authenticated_live_account(
-        "copy_credentials",
-        "Copy Credentials",
-        &rec,
-        Some(state.audit_logger.as_ref()),
-    ) {
-        return Ok(SamCommandResponse::success(ClipboardToolResultDto::WarningPopup { popup }));
-    }
     match CopyCredentialsTool::execute(&rec, Some(state.audit_logger.as_ref())) {
         Ok(export) => Ok(SamCommandResponse::success(ClipboardToolResultDto::Copied {
             clipboard_text: export.value.expose_secret().to_owned(),
@@ -148,14 +133,6 @@ pub async fn tools_run_copy_username(
         }
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    if let Err(popup) = enforce_authenticated_live_account(
-        "copy_username",
-        "Copy Username",
-        &rec,
-        Some(state.audit_logger.as_ref()),
-    ) {
-        return Ok(SamCommandResponse::success(ClipboardToolResultDto::WarningPopup { popup }));
-    }
     match CopyUsernameTool::execute(&rec) {
         Ok(username) => Ok(SamCommandResponse::success(ClipboardToolResultDto::Copied {
             clipboard_text: username.clone(),
@@ -253,7 +230,9 @@ pub async fn tools_run_copy_batch(
     let mut warnings: Vec<ToolWarningPopup> = Vec::new();
 
     for rec in &targets {
-        if let Err(popup) = enforce_authenticated_live_account(tool_id.trim(), tool_id.trim(), rec, audit) {
+        if tool_id.trim() == "copy_full_credentials"
+            && let Err(popup) = enforce_authenticated_live_account(tool_id.trim(), tool_id.trim(), rec, audit)
+        {
             warnings.push(popup);
             continue;
         }

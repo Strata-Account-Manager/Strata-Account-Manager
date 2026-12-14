@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-14): Allow local vault copy tools (copy_username, copy_password, copy_credentials) on accounts with expired cookies while keeping strict UserPass+password guards.
 //! - 1.0.6 (2026-12-14): Auto-demote stale accounts returning HTTP 401 to InvalidCredentials in vault with clear Open Browser recovery guidance.
 //! - 1.0.5 (2026-12-14): Register copy_full_credentials (25th tool), unlock check_live/get_cookies for any account status, wire batch Change Password with template & old-password overrides, wire BuyGamepass users_url, and add capture_pending_challenge helper.
 //! - 1.0.4 (2026-12-14): Enforce enforce_authenticated_live_account across live-session tools.
@@ -54,7 +55,10 @@ pub async fn execute_tool_for_account(
     params: &Value,
     vn_override: Option<ContinueAnywayOnceToken>,
 ) -> ToolOutcome {
-    if !matches!(tool_id, "check_live" | "get_cookies")
+    if !matches!(
+        tool_id,
+        "check_live" | "get_cookies" | "copy_username" | "copy_password" | "copy_credentials"
+    )
         && let Err(popup) = enforce_authenticated_live_account(tool_id, tool_id, rec, audit)
     {
         return ToolOutcome::WarningPopup(popup);

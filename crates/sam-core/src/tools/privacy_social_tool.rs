@@ -1,7 +1,8 @@
 //! `PrivacyAndSocialTool`: follow-privacy, friend requests (JSON Content-Type), and unblock-all.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Attach RBXEventTrackerV2 cookie for apis.roblox.com/user-blocking-api/v1, parse nested data.blockedUserIds with cursor pagination, and query user-blocking-api first.
 //! - 1.0.2 (2026-12-14): Add multi-endpoint fallback (get-detailed-blocked-users, get-blocked-users, user-blocking-api) with Origin/Referer headers and InteractiveChallengeRequired propagation.
 //! - 1.0.1 (2026-12-14): Support live apis/user-blocking-api/v1 endpoints for unblock-everyone with legacy fallback.
 //! - 1.0.0 (2026-12-13): Initial PrivacyAndSocialTool with explicit JSON body for friend requests and UnblockEveryone loop.
@@ -29,11 +30,57 @@ pub const PRIVACY_SOCIAL_META: ToolMetadata = ToolMetadata {
 };
 
 #[derive(Debug, Deserialize)]
+struct BlockedUsersData {
+    #[serde(rename = "blockedUserIds", default)]
+    blocked_user_ids: Vec<u64>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct BlockedUsersResponse {
+    #[serde(default)]
+    data: Option<BlockedUsersData>,
     #[serde(rename = "blockedUserIds", default)]
     blocked_user_ids: Vec<u64>,
     #[serde(rename = "blockedUsers", default)]
     blocked_users: Vec<DetailedBlockedUser>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+fn build_blocking_request(method: Method, url: String, account: &AccountRecord, tracker: &str) -> PipelineRequest {
+    let mut req = PipelineRequest::new(method, url);
+    req.account_id = Some(account.account_id);
+    req.security_token = account.security_token.clone();
+    req.extra_cookies.push(tracker.to_owned());
+    req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+    req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/privacy".to_owned()));
+    req
+}
+
+fn map_privacy_err(err: crate::error::SamError) -> ToolOutcome {
+    if err.code() == ErrorCode::InteractiveChallengeRequired {
+        ToolOutcome::InteractiveChallengeRequired {
+            reason: err.message().to_owned(),
+            fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
+        }
+    } else {
+        ToolOutcome::Failed { reason: err.message().to_owned() }
+    }
+}
+
+fn rbx_event_tracker_cookie(account: &AccountRecord) -> String {
+    let bt = account.browser_tracker_id.trim();
+    let numeric_bt = if !bt.is_empty() && bt.chars().all(|c| c.is_ascii_digit()) {
+        bt
+    } else {
+        "123456789012"
+    };
+    format!(
+        "RBXEventTrackerV2=CreateDate=1/1/2025 12:00:00 AM&rbxid={}&browserid={numeric_bt}",
+        account.user_id.unwrap_or(0)
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,18 +147,8 @@ impl PrivacyAndSocialTool {
                 summary: format!("Follow-me privacy set to '{privacy_value}'"),
                 data: Some(json!({ "follow_me_privacy": privacy_value })),
             },
-            Ok(resp) => ToolOutcome::Failed {
-                reason: format!("Follow-me privacy update returned HTTP {}", resp.status),
-            },
-            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
-                ToolOutcome::InteractiveChallengeRequired {
-                    reason: err.message().to_owned(),
-                    fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
-                }
-            }
-            Err(err) => ToolOutcome::Failed {
-                reason: err.message().to_owned(),
-            },
+            Ok(resp) => ToolOutcome::Failed { reason: format!("Follow-me privacy update returned HTTP {}", resp.status) },
+            Err(err) => map_privacy_err(err),
         }
     }
 
@@ -148,18 +185,8 @@ impl PrivacyAndSocialTool {
                 summary: format!("Sent friend request to user {target_user_id}"),
                 data: Some(json!({ "target_user_id": target_user_id })),
             },
-            Ok(resp) => ToolOutcome::Failed {
-                reason: format!("Friend request returned HTTP {}", resp.status),
-            },
-            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
-                ToolOutcome::InteractiveChallengeRequired {
-                    reason: err.message().to_owned(),
-                    fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
-                }
-            }
-            Err(err) => ToolOutcome::Failed {
-                reason: err.message().to_owned(),
-            },
+            Ok(resp) => ToolOutcome::Failed { reason: format!("Friend request returned HTTP {}", resp.status) },
+            Err(err) => map_privacy_err(err),
         }
     }
 
@@ -170,55 +197,67 @@ impl PrivacyAndSocialTool {
         audit_logger: Option<&StructuredAuditLogger>,
         account: &AccountRecord,
     ) -> ToolOutcome {
-        if let Err(popup) =
-            enforce_credential_requirement(&PRIVACY_SOCIAL_META, account, audit_logger)
-        {
+        if let Err(popup) = enforce_credential_requirement(&PRIVACY_SOCIAL_META, account, audit_logger) {
             return ToolOutcome::WarningPopup(popup);
         }
 
-        let mut list_candidates = vec![
-            format!("{}/v1/users/get-detailed-blocked-users", self.accountsettings_base_url),
-            format!("{}/v1/users/get-blocked-users", self.accountsettings_base_url),
-        ];
-        if let Some(apis) = &self.apis_base_url {
-            list_candidates.push(format!("{apis}/user-blocking-api/v1/users/get-blocked-users?count=50"));
-        }
-
+        let tracker = rbx_event_tracker_cookie(account);
         let mut blocked_ids: Option<Vec<u64>> = None;
         let mut last_status = 0u16;
-        for url in list_candidates {
-            let mut list_req = PipelineRequest::new(Method::GET, url);
-            list_req.account_id = Some(account.account_id);
-            list_req.security_token = account.security_token.clone();
-            list_req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-            list_req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/privacy".to_owned()));
-            match pipeline.execute(&list_req).await {
-                Ok(r) if r.status == 200 => {
-                    if let Ok(b) = serde_json::from_str::<BlockedUsersResponse>(&r.body) {
-                        let mut ids = b.blocked_user_ids;
-                        for u in b.blocked_users {
-                            if u.user_id > 0 && !ids.contains(&u.user_id) {
-                                ids.push(u.user_id);
-                            }
+
+        // Primary live endpoint: apis.roblox.com/user-blocking-api/v1 (paginated, requires RBXEventTrackerV2).
+        if let Some(apis) = &self.apis_base_url {
+            let mut collected: Vec<u64> = Vec::new();
+            let mut cursor = String::new();
+            let mut api_ok = false;
+            for _ in 0..20 {
+                let url = format!("{apis}/user-blocking-api/v1/users/get-blocked-users?cursor={cursor}&count=50");
+                let req = build_blocking_request(Method::GET, url, account, &tracker);
+                match pipeline.execute(&req).await {
+                    Ok(r) if r.status == 200 => {
+                        let Ok(b) = serde_json::from_str::<BlockedUsersResponse>(&r.body) else { break; };
+                        api_ok = true;
+                        let next_cur = b.data.as_ref().and_then(|d| d.cursor.clone()).or(b.cursor);
+                        for id in b.data.map(|d| d.blocked_user_ids).unwrap_or(b.blocked_user_ids) {
+                            if id > 0 && !collected.contains(&id) { collected.push(id); }
                         }
-                        blocked_ids = Some(ids);
-                        break;
+                        match next_cur.filter(|c| !c.trim().is_empty()) {
+                            Some(nc) => cursor = nc,
+                            None => break,
+                        }
                     }
+                    Ok(r) => { last_status = r.status; break; }
+                    Err(err) => return map_privacy_err(err),
                 }
-                Ok(r) => last_status = r.status,
-                Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
-                    return ToolOutcome::InteractiveChallengeRequired {
-                        reason: err.message().to_owned(),
-                        fallback_url: Some("https://www.roblox.com/my/account#!/privacy".to_owned()),
-                    };
+            }
+            if api_ok { blocked_ids = Some(collected); }
+        }
+
+        // Legacy fallback endpoints on accountsettings.roblox.com
+        if blocked_ids.is_none() {
+            for url in [
+                format!("{}/v1/users/get-blocked-users", self.accountsettings_base_url),
+                format!("{}/v1/users/get-detailed-blocked-users", self.accountsettings_base_url),
+            ] {
+                let req = build_blocking_request(Method::GET, url, account, &tracker);
+                match pipeline.execute(&req).await {
+                    Ok(r) if r.status == 200 => {
+                        if let Ok(b) = serde_json::from_str::<BlockedUsersResponse>(&r.body) {
+                            let mut ids = b.blocked_user_ids;
+                            for u in b.blocked_users {
+                                if u.user_id > 0 && !ids.contains(&u.user_id) { ids.push(u.user_id); }
+                            }
+                            blocked_ids = Some(ids);
+                            break;
+                        }
+                    }
+                    Ok(r) => last_status = r.status,
+                    Err(err) => return map_privacy_err(err),
                 }
-                Err(err) => return ToolOutcome::Failed { reason: err.message().to_owned() },
             }
         }
         let Some(blocked_ids) = blocked_ids else {
-            return ToolOutcome::Failed {
-                reason: format!("Failed to list blocked users (HTTP {last_status})"),
-            };
+            return ToolOutcome::Failed { reason: format!("Failed to list blocked users (HTTP {last_status})") };
         };
 
         let mut unblocked = 0usize;
@@ -231,13 +270,9 @@ impl PrivacyAndSocialTool {
             urls.push(format!("{}/v1/users/{uid}/unblock", self.accountsettings_base_url));
             let mut ok_one = false;
             for u_url in urls {
-                let mut unblock_req = PipelineRequest::new(Method::POST, u_url);
-                unblock_req.account_id = Some(account.account_id);
-                unblock_req.security_token = account.security_token.clone();
-                unblock_req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-                unblock_req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/privacy".to_owned()));
-                unblock_req.json_body = Some(json!({}));
-                if matches!(pipeline.execute(&unblock_req).await, Ok(r) if r.status == 200) {
+                let mut req = build_blocking_request(Method::POST, u_url, account, &tracker);
+                req.json_body = Some(json!({}));
+                if matches!(pipeline.execute(&req).await, Ok(r) if r.status == 200) {
                     ok_one = true;
                     break;
                 }

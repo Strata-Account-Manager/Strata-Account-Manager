@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-14): Unlock per-card Copy Password and Copy User:Pass buttons for expired UserPass accounts (cookie-only accounts still trigger strict English WARN + Popup).
   - 1.0.6 (2026-12-14): Unlock Open Browser for all account states (CAPTCHA/expired recovery), unlock Check Live across all selected/filtered accounts, and add multi-account batch copy actions (User:Pass, Full Credentials, Password) 1-per-line.
   - 1.0.5 (2026-12-14): Add full mobile responsive layout below 820px (single-column account grid, wrapped Quick Launch Dock, touch-friendly spacing, zero horizontal overflow).
   - 1.0.4 (2026-12-14): Strictly lock Open Browser, Copy Password, Copy User:Pass, Check Live, Check Robux, and Join Game for accounts that are not authenticated with a valid cookie.
@@ -306,8 +307,7 @@
               <button
                 type="button"
                 class="mini-btn"
-                disabled={!ready}
-                title={ready ? 'Copy saved password' : 'Blocked: account is not logged in with a valid cookie'}
+                title="Copy saved password (UserPass accounts only)"
                 onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}
               >
                 {EN.accounts.copyPassword}
@@ -315,8 +315,7 @@
               <button
                 type="button"
                 class="mini-btn"
-                disabled={!ready}
-                title={ready ? 'Copy username:password' : 'Blocked: account is not logged in with a valid cookie'}
+                title="Copy user:pass[:totp] (UserPass accounts only)"
                 onclick={() => appStore.copyCredentialsWithGuard(acc.account_id)}
               >
                 {EN.accounts.copyCredentials}
