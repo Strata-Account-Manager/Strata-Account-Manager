@@ -1,7 +1,8 @@
 //! Local loopback HTTP API server, Mobile Companion pairing, and Multi-Device E2E Sync.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Re-export record_freshness from device_sync_merge for Debug Lab round-trip invariants.
 //! - 1.0.7 (2026-12-15): Export device_sync_revocation, PeerConnectionStatus, PeerUnpairedNoticePayload, RevokedPeerNotice, and UnpairPreparation.
 //! - 1.0.6 (2026-12-14): Re-export `SAM_PAIR_ALPN`, `extract_lan_ip`, and `is_same_lan_subnet`.
 //! - 1.0.5 (2026-12-14): Wire and re-export `device_sync_p2p` (`IrohP2pSyncNode`, `SAM_SYNC_ALPN`) for Tailscale-style P2P QUIC + DERP cross-network sync.
@@ -39,7 +40,7 @@ pub use device_sync_lan::{
     DevicePairAcceptRequest, DevicePairAcceptResponse, DevicePairingOffer, detect_lan_ip,
     extract_lan_ip, is_lan_endpoint, is_lan_ip, is_same_lan_subnet,
 };
-pub use device_sync_merge::{SyncMergeStats, VaultSyncMergeResult, VaultSyncMerger};
+pub use device_sync_merge::{SyncMergeStats, VaultSyncMergeResult, VaultSyncMerger, record_freshness};
 pub use device_sync_models::{
     DeviceIdentity, DeviceKind, DeviceSyncConfig, PairedPeerRecord, PairedPeerView,
     PeerConnectionStatus, PeerUnpairedNoticePayload, RevokedPeerNotice, SyncMode,

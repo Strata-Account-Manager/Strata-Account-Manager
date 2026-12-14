@@ -1,7 +1,8 @@
 //! Background auto-sync runtime loop, LAN listener + Iroh P2P QUIC bootstrap, and vault bridge.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Populate peer_disconnected: false on error SyncPeerOutcome fallback.
 //! - 1.0.4 (2026-12-15): Reuse shared DeviceSyncClient, skip DisconnectedByPeer peers, emit disconnected_by_peer live events, and apply battery-friendly exponential offline backoff (15s -> 30s -> 60s).
 //! - 1.0.3 (2026-12-14): Emit real-time Tauri events (`sam://sync-state-changed`, `sam://vault-updated`) on pairing/sync/offline errors, add `trigger_sync_signal` for instant event-driven pushes, and fast-retry (10s) offline peers until back online.
 //! - 1.0.2 (2026-12-14): Add `DeviceSyncRuntimeHandles` hosting both `DeviceSyncServerHandle` and persistent `IrohP2pSyncNode` (Tailscale-style P2P QUIC + DERP) for zero-config cross-network sync.
@@ -282,6 +283,7 @@ pub async fn run_sync_cycle(
                     local_modified: false,
                     stats: Default::default(),
                     error: Some(err.message().to_owned()),
+                    peer_disconnected: false,
                 });
             }
         }
