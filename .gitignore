@@ -66,8 +66,8 @@ FavoriteGames.json
 accounts.json
 proxies.json
 settings.json
-Accounts/
-data/
+/Accounts/
+/data/
 account_profiles/
 extensions_unpacked/
 extension_storage_shared/
