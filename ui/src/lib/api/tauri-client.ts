@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.10
+ * @version 1.0.11
  * Changelog:
+ * - 1.0.11 (2026-12-14): Add `policy_updated_utc` and `last_sync_error` to `PairedPeerView` and make `pin` optional in `syncJoinPairingOffer` for automatic PIN extraction.
  * - 1.0.10 (2026-12-14): Add Android Multi-Instance package slot & mobile deep-link IPC bindings (`mobileListAndroidSlots`, `mobileUpsertAndroidSlot`, `mobileDeleteAndroidSlot`, `mobileBuildLaunchUri`).
  * - 1.0.9 (2026-12-14): Add `iroh_node_id`, `host_iroh_id`, `p2p_ready`, and `p2p_endpoint_id` to Multi-Device Sync DTOs.
  * - 1.0.8 (2026-12-14): Add Multi-Device E2E Sync types and IPC methods (`syncGetState`, `syncUpdateSettings`, `syncCreatePairingOffer`, `syncJoinPairingOffer`, `syncSetPeerMode`, `syncRunNow`, `syncUnpairDevice`, `syncUnpairAll`).
@@ -306,9 +307,11 @@ export interface PairedPeerView {
   iroh_node_id: string | null;
   relay_url: string | null;
   sync_mode: SyncMode;
+  policy_updated_utc: string | null;
   paired_at_utc: string;
   last_sync_utc: string | null;
   last_sync_transport: string | null;
+  last_sync_error: string | null;
 }
 
 export interface DevicePairingOffer {
@@ -715,8 +718,8 @@ export const samApi = {
     }),
   syncCreatePairingOffer: (ttlSeconds = 180) =>
     callCommand<DevicePairingOffer>('sync_create_pairing_offer', { ttlSeconds }),
-  syncJoinPairingOffer: (offerJson: string, pin: string) =>
-    callCommand<PairedPeerView>('sync_join_pairing_offer', { offerJson, pin }),
+  syncJoinPairingOffer: (offerJson: string, pin?: string) =>
+    callCommand<PairedPeerView>('sync_join_pairing_offer', { offerJson, pin: pin?.trim() || null }),
   syncSetPeerMode: (sessionId: string, mode: SyncMode) =>
     callCommand<PairedPeerView>('sync_set_peer_mode', { sessionId, mode }),
   syncRunNow: (sessionId?: string) =>

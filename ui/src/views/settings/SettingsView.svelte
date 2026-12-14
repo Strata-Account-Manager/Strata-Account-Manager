@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-14): Adapt System Integration card cleanly per Desktop OS (Windows Registry & 773-Fix on Windows, native client channels & FLog Watcher on macOS and Linux/Sober).
   - 1.0.5 (2026-12-14): Clamp Settings grid cards and padding below 820px so SettingsView scrolls cleanly with zero horizontal clipping on iOS/Android.
   - 1.0.4 (2026-12-14): Mount compact DeviceSyncPanel in SettingsView for direct Auto-Sync toggle, directional sync mode selection, and unpair controls.
   - 1.0.3 (2026-12-14): Add AccountTransferCard (6-format .tsv/.docx/.json and .zip/.tar.gz/.zstd export & import) to SettingsView.
@@ -17,6 +18,16 @@
   import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, type ThemePresetId } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
   import DeviceSyncPanel from './DeviceSyncPanel.svelte';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
+
+  const isWindows = $derived(deviceProfile.desktopOs === 'windows');
+  const systemCardTitle = $derived(
+    deviceProfile.desktopOs === 'macos'
+      ? 'macOS Integration & Log Watcher'
+      : deviceProfile.desktopOs === 'linux'
+        ? 'Linux / Sober & Log Watcher'
+        : 'Windows Startup & Log Watcher',
+  );
 
   let activeTheme = $state<ThemePresetId>('dark-minimalist');
   let fpsCap = $state(240);
@@ -118,20 +129,27 @@
     <AccountTransferCard />
 
     <article class="card">
-      <h2>Windows Startup &amp; Log Watcher</h2>
-      <label class="toggle-row">
-        <input type="checkbox" checked={appStore.autostartEnabled} onchange={toggleAutostart} />
-        <span><strong>Start with Windows</strong> (runs automatically on Windows login)</span>
-      </label>
-      <label class="toggle-row">
-        <input type="checkbox" bind:checked={startMinimized} />
-        <span>Pass <code>--minimized</code> when starting with Windows</span>
-      </label>
-      <div class="divider"></div>
-      <label class="toggle-row">
-        <input type="checkbox" checked={appStore.cookies773Locked} onchange={toggle773} />
-        <span>{EN.settings.cookies773Label}</span>
-      </label>
+      <h2>{systemCardTitle}</h2>
+      {#if isWindows}
+        <label class="toggle-row">
+          <input type="checkbox" checked={appStore.autostartEnabled} onchange={toggleAutostart} />
+          <span><strong>Start with Windows</strong> (runs automatically on Windows login)</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" bind:checked={startMinimized} />
+          <span>Pass <code>--minimized</code> when starting with Windows</span>
+        </label>
+        <div class="divider"></div>
+        <label class="toggle-row">
+          <input type="checkbox" checked={appStore.cookies773Locked} onchange={toggle773} />
+          <span>{EN.settings.cookies773Label}</span>
+        </label>
+      {:else}
+        <p class="empty">
+          Running native {deviceProfile.desktopOs === 'macos' ? 'macOS' : 'Linux (Sober / Flatpak)'} desktop runtime.
+          Configure login startup via your OS login items.
+        </p>
+      {/if}
       <label class="toggle-row">
         <input
           type="checkbox"

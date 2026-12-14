@@ -1,7 +1,8 @@
 //! Deterministic vault merge engine for Two-Way and One-Way multi-device synchronization.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-14): Add Roblox `user_id`/lowercase `username` identity deduplication fallback during Two-Way union merges and verify 3+3=6 account union in unit tests.
 //! - 1.0.0 (2026-12-14): Initial VaultSyncMerger implementing TwoWay LWW merge, OneWayLocalToPeer, OneWayPeerToLocal, Paused, and tombstone handling.
 
 use crate::account::AccountRecord;
@@ -116,7 +117,7 @@ fn merge_incoming(
         }
     }
 
-    // Merge incoming remote accounts by last-write-wins timestamp.
+    // Merge incoming remote accounts by account_id first, with user_id/username identity dedup fallback.
     for remote in remote_accounts {
         let remote_ts = record_freshness(remote);
         if let Some(&del_ts) = tomb_map.get(&remote.account_id)
@@ -124,14 +125,23 @@ fn merge_incoming(
         {
             continue;
         }
-        match map.get(&remote.account_id) {
+        let matched_key = if map.contains_key(&remote.account_id) {
+            Some(remote.account_id)
+        } else {
+            find_same_identity_key(&map, remote)
+        };
+        match matched_key {
             None => {
                 map.insert(remote.account_id, remote.clone());
                 stats.added_locally += 1;
                 local_modified = true;
             }
-            Some(local) => {
-                if remote_ts > record_freshness(local) {
+            Some(existing_key) => {
+                let is_newer = map
+                    .get(&existing_key)
+                    .is_some_and(|local| remote_ts > record_freshness(local));
+                if is_newer {
+                    map.remove(&existing_key);
                     map.insert(remote.account_id, remote.clone());
                     stats.updated_locally += 1;
                     local_modified = true;
@@ -153,6 +163,22 @@ fn merge_incoming(
         local_modified,
         stats,
     }
+}
+
+/// Finds an existing local record representing the same Roblox account (`user_id` or case-insensitive `username`).
+fn find_same_identity_key(map: &HashMap<Uuid, AccountRecord>, remote: &AccountRecord) -> Option<Uuid> {
+    let remote_uname = remote.username.trim().to_ascii_lowercase();
+    map.iter().find_map(|(&id, local)| {
+        if let (Some(lu), Some(ru)) = (local.user_id, remote.user_id)
+            && lu == ru
+        {
+            return Some(id);
+        }
+        if !remote_uname.is_empty() && local.username.trim().to_ascii_lowercase() == remote_uname {
+            return Some(id);
+        }
+        None
+    })
 }
 
 /// Computes the most recent modification/activity timestamp of an `AccountRecord`.
@@ -231,5 +257,29 @@ mod tests {
         assert!(pull_only.local_modified);
         assert_eq!(pull_only.stats.pushed_to_peer, 0);
         assert_eq!(pull_only.merged_accounts.len(), 2);
+    }
+
+    #[test]
+    fn merges_disjoint_device_vaults_into_full_union_without_duplicates() {
+        let dev_a = vec![
+            AccountRecord::new("acc_A", AccountLoginSource::Cookie),
+            AccountRecord::new("acc_B", AccountLoginSource::Cookie),
+            AccountRecord::new("acc_C", AccountLoginSource::Cookie),
+        ];
+        let dev_b = vec![
+            AccountRecord::new("acc_D", AccountLoginSource::Cookie),
+            AccountRecord::new("acc_E", AccountLoginSource::Cookie),
+            AccountRecord::new("acc_F", AccountLoginSource::Cookie),
+        ];
+
+        // B merges incoming A -> gets all 6 accounts {A,B,C,D,E,F}.
+        let b_res = VaultSyncMerger::merge(&dev_b, &[], &dev_a, &[], SyncMode::TwoWay);
+        assert!(b_res.local_modified);
+        assert_eq!(b_res.merged_accounts.len(), 6);
+
+        // A merges B's reply -> also gets all 6 accounts {A,B,C,D,E,F}.
+        let a_res = VaultSyncMerger::merge(&dev_a, &[], &b_res.merged_accounts, &[], SyncMode::TwoWay);
+        assert!(a_res.local_modified);
+        assert_eq!(a_res.merged_accounts.len(), 6);
     }
 }

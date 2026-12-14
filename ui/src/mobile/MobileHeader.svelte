@@ -1,7 +1,8 @@
 <!--
   Native-style iOS & Android frosted top bar with automatic safe-area notch / Dynamic Island insets.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-14): Add Android status-bar top inset safeguard and compact 360px phone header refinement without changing iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileHeader designed specifically for iOS and Android screens without desktop clutter.
 -->
 <script lang="ts">
@@ -26,7 +27,11 @@
   );
 </script>
 
-<header class="mob-header" class:compact={deviceProfile.sizeClass === 'compact'}>
+<header
+  class="mob-header"
+  class:compact={deviceProfile.sizeClass === 'compact'}
+  class:android={deviceProfile.osPlatform === 'android'}
+>
   <div class="left">
     <div class="emblem" aria-hidden="true">
       <span class="l l1"></span>
@@ -86,6 +91,11 @@
   .mob-header.compact {
     padding-left: max(12px, env(safe-area-inset-left, 0px));
     padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+
+  .mob-header.android {
+    padding-top: max(12px, calc(8px + env(safe-area-inset-top, 0px)));
+    min-height: 54px;
   }
 
   .left {

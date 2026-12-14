@@ -1,7 +1,8 @@
 //! Multi-device E2E sync domain models and persistent configuration schema.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Add `SyncMode::mirror_for_remote`, `policy_updated_utc`, `last_sync_error`, and `unpair_requested` for symmetric two-sided direction & unpair propagation and live offline error reporting.
 //! - 1.0.3 (2026-12-14): Add optional `iroh_node_id` to `PairedPeerRecord` and `PairedPeerView` for P2P QUIC hole-punching + DERP sync.
 //! - 1.0.2 (2026-12-14): Split LAN pairing DTOs and IP guard into `device_sync_lan.rs` to keep model definitions concise.
 //! - 1.0.1 (2026-12-14): Compact field documentation to stay well under the file size budget.
@@ -46,6 +47,19 @@ pub enum SyncMode {
     OneWayPeerToLocal,
     /// Keep pairing active without synchronizing until re-enabled.
     Paused,
+}
+
+impl SyncMode {
+    /// Translates a local sync direction into the exact mirrored perspective for the remote peer.
+    /// For example, `OneWayLocalToPeer` (A -> B) on A maps to `OneWayPeerToLocal` (A -> B) on B.
+    pub const fn mirror_for_remote(self) -> Self {
+        match self {
+            Self::TwoWay => Self::TwoWay,
+            Self::OneWayLocalToPeer => Self::OneWayPeerToLocal,
+            Self::OneWayPeerToLocal => Self::OneWayLocalToPeer,
+            Self::Paused => Self::Paused,
+        }
+    }
 }
 
 /// Persistent local device identity advertised during LAN pairing and shown in sync direction labels.
@@ -105,14 +119,20 @@ pub struct PairedPeerRecord {
     /// Configured sync mode for this specific peer.
     #[serde(default)]
     pub sync_mode: SyncMode,
+    /// Last-write-wins UTC timestamp whenever either device updates `sync_mode`.
+    #[serde(default)]
+    pub policy_updated_utc: Option<DateTime<Utc>>,
     /// Timestamp when LAN pairing succeeded.
     pub paired_at_utc: DateTime<Utc>,
     /// Timestamp of the last successful sync round.
     #[serde(default)]
     pub last_sync_utc: Option<DateTime<Utc>>,
-    /// Transport used during the last successful sync (`"lan"` or `"relay"`).
+    /// Transport used during the last successful sync (`"lan"`, `"p2p"`, or `"relay"`).
     #[serde(default)]
     pub last_sync_transport: Option<String>,
+    /// Most recent sync error (e.g. peer offline); cleared automatically once sync succeeds.
+    #[serde(default)]
+    pub last_sync_error: Option<String>,
     /// Last accepted incoming anti-replay sequence number.
     #[serde(default)]
     pub last_rx_sequence: u64,
@@ -142,12 +162,16 @@ pub struct PairedPeerView {
     pub relay_url: Option<String>,
     /// Configured sync direction mode for this peer.
     pub sync_mode: SyncMode,
+    /// Timestamp of the most recent sync direction change.
+    pub policy_updated_utc: Option<DateTime<Utc>>,
     /// Pairing timestamp.
     pub paired_at_utc: DateTime<Utc>,
     /// Last successful sync timestamp.
     pub last_sync_utc: Option<DateTime<Utc>>,
-    /// Last sync transport (`lan` or `relay`).
+    /// Last sync transport (`lan`, `p2p`, or `relay`).
     pub last_sync_transport: Option<String>,
+    /// Most recent offline or transport sync error, if any.
+    pub last_sync_error: Option<String>,
 }
 
 impl From<&PairedPeerRecord> for PairedPeerView {
@@ -161,9 +185,11 @@ impl From<&PairedPeerRecord> for PairedPeerView {
             iroh_node_id: p.iroh_node_id.clone(),
             relay_url: p.relay_url.clone(),
             sync_mode: p.sync_mode,
+            policy_updated_utc: p.policy_updated_utc,
             paired_at_utc: p.paired_at_utc,
             last_sync_utc: p.last_sync_utc,
             last_sync_transport: p.last_sync_transport.clone(),
+            last_sync_error: p.last_sync_error.clone(),
         }
     }
 }
@@ -220,6 +246,12 @@ pub struct VaultSyncSnapshot {
     pub sender_name: String,
     /// Sender sync mode toward this receiver.
     pub sender_mode: SyncMode,
+    /// Last-write-wins timestamp of the sender's sync direction policy (enables symmetric mode changes from either device).
+    #[serde(default)]
+    pub policy_updated_utc: Option<DateTime<Utc>>,
+    /// When true, notifies the remote peer that this device has unpaired it so both sides stay consistent.
+    #[serde(default)]
+    pub unpair_requested: bool,
     /// Snapshot creation timestamp.
     pub generated_at_utc: DateTime<Utc>,
     /// Account records (empty when sender is in pull-only mode).

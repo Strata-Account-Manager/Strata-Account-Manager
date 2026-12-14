@@ -1,7 +1,8 @@
 //! Multi-device LAN pairing manager and persistent peer registry (`SAMData/device_sync.json`).
 //!
-//! @version 1.0.9
+//! @version 1.0.10
 //! Changelog:
+//! - 1.0.10 (2026-12-14): Stamp `policy_updated_utc` on mode changes and add `record_peer_sync_error` for live offline sync error tracking.
 //! - 1.0.9 (2026-12-14): Compact `accept_p2p_lan_pairing` and `persist_config` to stay cleanly under 290 lines.
 //! - 1.0.8 (2026-12-14): Add `accept_p2p_lan_pairing` enforcing same-LAN subnet + TLS EndpointId match.
 
@@ -77,9 +78,7 @@ impl DeviceSyncEngine {
 
     /// Mutates config under write lock and persists atomically to `SAMData/device_sync.json`.
     pub(crate) fn mutate_and_persist<F, R>(&self, mutator: F) -> SamResult<R>
-    where
-        F: FnOnce(&mut DeviceSyncConfig) -> SamResult<R>,
-    {
+    where F: FnOnce(&mut DeviceSyncConfig) -> SamResult<R> {
         let (result, snapshot) = {
             let mut cfg = self.config.write().map_err(|_| SamError::internal("DeviceSyncConfig lock poisoned"))?;
             let res = mutator(&mut cfg)?;
@@ -95,9 +94,7 @@ impl DeviceSyncEngine {
         sync_interval_secs: Option<u64>, default_relay_url: Option<String>,
     ) -> SamResult<DeviceSyncConfig> {
         self.mutate_and_persist(|cfg| {
-            if let Some(name) = device_name.filter(|s| !s.trim().is_empty()) {
-                cfg.identity.device_name = name.trim().chars().take(48).collect();
-            }
+            if let Some(name) = device_name.filter(|s| !s.trim().is_empty()) { cfg.identity.device_name = name.trim().chars().take(48).collect(); }
             if let Some(en) = auto_sync_enabled { cfg.auto_sync_enabled = en; }
             if let Some(sec) = sync_interval_secs { cfg.sync_interval_secs = sec.clamp(10, 3600); }
             if let Some(url) = default_relay_url {
@@ -218,14 +215,25 @@ impl DeviceSyncEngine {
         })
     }
 
-    /// Updates sync direction (`TwoWay`, `OneWayLocalToPeer`, `OneWayPeerToLocal`, `Paused`) for one peer.
+    /// Updates sync direction (`TwoWay`, `OneWayLocalToPeer`, `OneWayPeerToLocal`, `Paused`) with LWW timestamp.
     pub fn set_peer_sync_mode(&self, session_id: Uuid, mode: SyncMode) -> SamResult<PairedPeerView> {
         self.mutate_and_persist(|cfg| {
             let peer = cfg.peers.iter_mut().find(|p| p.session_id == session_id)
                 .ok_or_else(|| SamError::invalid_input("Paired device not found"))?;
             peer.sync_mode = mode;
+            peer.policy_updated_utc = Some(Utc::now());
             Ok(PairedPeerView::from(&*peer))
         })
+    }
+
+    /// Persists or clears the most recent offline/transport sync error for one peer.
+    pub fn record_peer_sync_error(&self, session_id: Uuid, error: Option<String>) {
+        let _ = self.mutate_and_persist(|cfg| {
+            if let Some(p) = cfg.peers.iter_mut().find(|x| x.session_id == session_id) {
+                p.last_sync_error = error;
+            }
+            Ok(())
+        });
     }
 
     /// Unpairs and revokes a single device immediately, returning its `iroh_node_id` if present.
@@ -240,11 +248,7 @@ impl DeviceSyncEngine {
 
     /// Unpairs and revokes all paired devices immediately.
     pub fn unpair_all(&self) -> SamResult<usize> {
-        self.mutate_and_persist(|cfg| {
-            let count = cfg.peers.len();
-            cfg.peers.clear();
-            Ok(count)
-        })
+        self.mutate_and_persist(|cfg| { let count = cfg.peers.len(); cfg.peers.clear(); Ok(count) })
     }
 
     /// Records deleted account tombstones so 2-way sync propagates deletions cleanly.
@@ -285,7 +289,8 @@ fn build_peer_record(
         session_id, peer_device_id, peer_name, peer_kind, lan_endpoint, iroh_node_id, relay_url,
         relay_channel_id: hasher.finalize().to_hex()[..32].to_owned(),
         shared_key_b64: STANDARD.encode(shared_key),
-        sync_mode: SyncMode::TwoWay, paired_at_utc: Utc::now(),
-        last_sync_utc: None, last_sync_transport: None, last_rx_sequence: 0, next_tx_sequence: 1,
+        sync_mode: SyncMode::TwoWay, policy_updated_utc: None, paired_at_utc: Utc::now(),
+        last_sync_utc: None, last_sync_transport: None, last_sync_error: None,
+        last_rx_sequence: 0, next_tx_sequence: 1,
     }
 }

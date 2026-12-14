@@ -1,7 +1,8 @@
 //! Lightweight LAN HTTP listener for same-network device pairing and direct E2E vault sync.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-14): Add `on_sync_event` notification callback on `SyncVaultBridge` so Host UI updates live on incoming pairing, mode changes, unpair, and vault merges.
 //! - 1.0.1 (2026-12-14): Import LAN pairing DTOs from `device_sync_lan.rs`.
 //! - 1.0.0 (2026-12-14): Initial DeviceSyncServerHandle enforcing ConnectInfo LAN-only pairing and ChaCha20-Poly1305 vault sync exchange.
 
@@ -33,6 +34,9 @@ pub trait SyncVaultBridge: Send + Sync + 'static {
         &self,
         accounts: Vec<AccountRecord>,
     ) -> Pin<Box<dyn Future<Output = SamResult<()>> + Send + '_>>;
+
+    /// Optional real-time notification hook emitted to the frontend whenever pairing or incoming sync updates state.
+    fn on_sync_event(&self, _event_kind: &str, _detail: &str) {}
 }
 
 #[derive(Clone)]
@@ -102,11 +106,14 @@ async fn handle_pair_accept(
     State(state): State<SyncServerState>,
     Json(req): Json<DevicePairAcceptRequest>,
 ) -> Result<Json<DevicePairAcceptResponse>, (StatusCode, String)> {
-    state
+    let resp = state
         .engine
         .accept_lan_pairing(remote_addr.ip(), &req)
-        .map(Json)
-        .map_err(|err| (StatusCode::UNAUTHORIZED, err.message().to_owned()))
+        .map_err(|err| (StatusCode::UNAUTHORIZED, err.message().to_owned()))?;
+    state
+        .vault_bridge
+        .on_sync_event("paired", req.joiner_name.trim());
+    Ok(Json(resp))
 }
 
 async fn handle_exchange(
@@ -127,6 +134,9 @@ async fn handle_exchange(
             .save_accounts(merged)
             .await
             .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.message().to_owned()))?;
+        state.vault_bridge.on_sync_event("vault_updated", "lan");
+    } else {
+        state.vault_bridge.on_sync_event("synced", "lan");
     }
     Ok(Json(reply))
 }

@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh so both devices update instantly, auto-extract PIN without manual typing, add symmetric 2-sided direction propagation + Flip button, and display offline sync error badges.
   - 1.0.3 (2026-12-14): Auto-extract 6-digit PIN when pasting a Pairing Offer JSON and explain automatic firewall-proof P2P QUIC pairing fallback.
   - 1.0.2 (2026-12-14): Clamp DeviceSyncPanel grids, inputs, and peer direction selects cleanly below 820px for iOS/Android screens.
   - 1.0.1 (2026-12-14): Surface live P2P QUIC MagicSock + DERP Mesh badge and per-peer P2P cross-network readiness.
@@ -35,19 +36,49 @@
   let joinPin = $state('');
   let busy = $state(false);
 
+  const parsedJoinOffer = $derived.by(() => {
+    const raw = joinOfferJson.trim();
+    if (!raw.startsWith('{')) return null;
+    try {
+      const obj = JSON.parse(raw) as Partial<DevicePairingOffer>;
+      if (obj.offer_id && obj.host_public_key_b64) return obj;
+    } catch {
+      // Ignore partial JSON while pasting.
+    }
+    return null;
+  });
+
   async function refreshState() {
+    const prevCount = syncState?.peers.length ?? 0;
     const res = await samApi.syncGetState();
     if (res.ok && res.data) {
       syncState = res.data;
-      deviceName = res.data.device_name;
+      if (!deviceName) deviceName = res.data.device_name;
       autoSyncEnabled = res.data.auto_sync_enabled;
       syncIntervalSecs = res.data.sync_interval_secs;
       relayUrl = res.data.default_relay_url ?? '';
+      if (hostOffer && res.data.peers.length > prevCount) {
+        hostOffer = null;
+      }
     }
   }
 
   onMount(() => {
     void refreshState();
+  });
+
+  $effect(() => {
+    const _tick = appStore.syncEventTick;
+    void _tick;
+    void refreshState();
+  });
+
+  $effect(() => {
+    if (!hostOffer) return;
+    const id = setInterval(() => {
+      void refreshState();
+    }, 2500);
+    return () => clearInterval(id);
   });
 
   async function saveSettings(overrideAuto?: boolean) {
@@ -102,18 +133,25 @@
   }
 
   async function joinDevice() {
-    if (!joinOfferJson.trim() || !joinPin.trim()) {
-      appStore.pushToast('warn', 'Paste the pairing code and enter the 6-digit PIN first.');
+    if (!joinOfferJson.trim()) {
+      appStore.pushToast('warn', 'Paste the Pairing Code JSON from the host device first.');
+      return;
+    }
+    const autoPin = parsedJoinOffer?.one_time_pin ?? '';
+    const resolvedPin = joinPin.trim() || autoPin;
+    if (!resolvedPin) {
+      appStore.pushToast('warn', 'Pairing JSON is missing one_time_pin — enter the 6-digit PIN manually.');
       return;
     }
     busy = true;
-    const res = await samApi.syncJoinPairingOffer(joinOfferJson.trim(), joinPin.trim());
+    const res = await samApi.syncJoinPairingOffer(joinOfferJson.trim(), resolvedPin);
     busy = false;
     if (res.ok && res.data) {
       joinOfferJson = '';
       joinPin = '';
       await refreshState();
-      appStore.pushToast('success', `Paired with "${res.data.peer_name}" on LAN (Two-Way auto-sync active).`);
+      await appStore.refreshAccounts();
+      appStore.pushToast('success', `Paired with "${res.data.peer_name}" — merging accounts in Two-Way mode.`);
     } else {
       appStore.pushToast('error', res.error?.message ?? 'LAN pairing failed.');
     }
@@ -123,10 +161,24 @@
     const res = await samApi.syncSetPeerMode(sessionId, mode);
     if (res.ok && res.data) {
       await refreshState();
-      appStore.pushToast('info', `Updated sync direction for "${res.data.peer_name}".`);
+      if (res.data.last_sync_error) {
+        appStore.pushToast('warn', res.data.last_sync_error);
+      } else {
+        appStore.pushToast('success', `Synced new direction with "${res.data.peer_name}" on both devices.`);
+      }
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed updating sync direction.');
     }
+  }
+
+  function flipDirection(sessionId: string, current: SyncMode) {
+    const next: SyncMode =
+      current === 'one_way_local_to_peer'
+        ? 'one_way_peer_to_local'
+        : current === 'one_way_peer_to_local'
+          ? 'one_way_local_to_peer'
+          : 'two_way';
+    void changePeerMode(sessionId, next);
   }
 
   async function runSyncNow(sessionId?: string) {
@@ -252,7 +304,7 @@
 
       <div class="sub-card">
         <h3>2. Join Device on Same LAN</h3>
-        <p class="sub">Paste the Pairing Code JSON from the host device and enter its 6-digit PIN.</p>
+        <p class="sub">Just paste the Pairing Code JSON from the host device — the 6-digit PIN is extracted automatically.</p>
         <textarea
           class="area mono"
           rows="3"
@@ -260,9 +312,18 @@
           oninput={handleOfferPaste}
           placeholder="Paste pairing code JSON here…"
         ></textarea>
+        {#if parsedJoinOffer?.one_time_pin}
+          <div class="auto-pin-badge">
+            ✓ Host: <strong>{parsedJoinOffer.host_name ?? 'SAM Device'}</strong> • PIN auto-extracted
+          </div>
+        {/if}
         <div class="btn-row">
-          <input class="input pin-input" type="text" maxlength="6" bind:value={joinPin} placeholder="6-digit PIN" />
-          <button type="button" class="btn primary" disabled={busy} onclick={joinDevice}>Pair Device on LAN</button>
+          {#if !parsedJoinOffer?.one_time_pin}
+            <input class="input pin-input" type="text" maxlength="6" bind:value={joinPin} placeholder="6-digit PIN (auto)" />
+          {/if}
+          <button type="button" class="btn primary" disabled={busy || !joinOfferJson.trim()} onclick={joinDevice}>
+            {busy ? 'Pairing & Merging…' : 'Pair Device on LAN'}
+          </button>
         </div>
       </div>
     </div>
@@ -315,6 +376,9 @@
                   • Not synced yet
                 {/if}
               </div>
+              {#if peer.last_sync_error}
+                <div class="sync-err-line">⚠ {peer.last_sync_error}</div>
+              {/if}
             </div>
 
             <div class="peer-controls">
@@ -324,11 +388,22 @@
                 value={peer.sync_mode}
                 onchange={(e) => changePeerMode(peer.session_id, e.currentTarget.value as SyncMode)}
               >
-                <option value="two_way">Two-Way ({localLabel} ↔ {peer.peer_name})</option>
+                <option value="two_way">Two-Way Merge ({localLabel} ↔ {peer.peer_name})</option>
                 <option value="one_way_local_to_peer">One-Way ({localLabel} → {peer.peer_name})</option>
                 <option value="one_way_peer_to_local">One-Way ({peer.peer_name} → {localLabel})</option>
                 <option value="paused">Paused (Sync Off)</option>
               </select>
+              {#if peer.sync_mode === 'one_way_local_to_peer' || peer.sync_mode === 'one_way_peer_to_local'}
+                <button
+                  type="button"
+                  class="mini"
+                  disabled={busy}
+                  title="Swap One-Way direction on both devices"
+                  onclick={() => flipDirection(peer.session_id, peer.sync_mode)}
+                >
+                  ⇄ Flip
+                </button>
+              {/if}
               <button
                 type="button"
                 class="mini"
@@ -362,6 +437,25 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+  }
+
+  .auto-pin-badge {
+    font-size: 12px;
+    color: var(--sam-green);
+    background: rgba(48, 209, 88, 0.12);
+    border: 1px solid rgba(48, 209, 88, 0.28);
+    border-radius: 9px;
+    padding: 6px 10px;
+  }
+
+  .sync-err-line {
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: var(--sam-amber);
+    background: rgba(255, 159, 10, 0.1);
+    border: 1px solid rgba(255, 159, 10, 0.28);
+    border-radius: 8px;
+    padding: 5px 8px;
   }
 
   .sync-head {

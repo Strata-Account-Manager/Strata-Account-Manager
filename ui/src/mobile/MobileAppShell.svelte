@@ -1,8 +1,9 @@
 <!--
   Dedicated Native Mobile Application Shell for iOS (iPhone SE to Pro Max, iPad) and Android (Compact to Tablet).
   Uses a single guaranteed touch-scrollable `<main class="mob-scroll">` container so iOS WKWebView never locks scrolling.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-14): Auto-hide bottom tab bar when Android soft keyboard opens and add Android Material 3 edge-to-edge padding & 48dp touch target polish (keeping iOS untouched).
   - 1.0.0 (2026-12-14): Initial MobileAppShell isolating mobile navigation, safe-areas, and mobile-native views from Desktop.
 -->
 <script lang="ts">
@@ -48,7 +49,9 @@
     </div>
   </main>
 
-  <MobileTabBar />
+  {#if !deviceProfile.keyboardOpen}
+    <MobileTabBar />
+  {/if}
 </div>
 
 <style>
@@ -96,5 +99,19 @@
     min-height: 0;
     overflow: visible !important;
     max-width: 100%;
+  }
+
+  /* Android-specific polish: comfortable 48dp touch targets & gesture-nav breathing room without altering iOS. */
+  .mob-shell[data-os='android'] .mob-content {
+    padding-bottom: 12px;
+  }
+
+  .mob-shell[data-os='android'] :global(button:not(.tab):not(.mini):not(.region-chip):not(.sync-chip)) {
+    min-height: 44px;
+  }
+
+  .mob-shell[data-os='android'] :global(input:not([type='checkbox'])),
+  .mob-shell[data-os='android'] :global(select) {
+    min-height: 44px;
   }
 </style>

@@ -1,12 +1,14 @@
 <!--
   Native 5-tab iOS/Android bottom navigation bar with slide-up More sheet for secondary workspaces.
   Fits cleanly on every screen width from 360px Android / 375px iPhone SE up to iPad Tablets with zero clipping.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-14): Add Android gesture/3-button bottom nav breathing room and explicit Material 48dp tab tap height without altering iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileTabBar with crisp inline SVG icons, safe-area home bar spacing, and slide-up More sheet.
 -->
 <script lang="ts">
   import { appStore, type WorkspaceTab } from '../lib/stores/app-state.svelte';
+  import { deviceProfile } from './device-profile.svelte';
 
   let moreOpen = $state(false);
 
@@ -73,7 +75,7 @@
   </div>
 {/if}
 
-<nav class="tabbar" aria-label="Mobile Navigation">
+<nav class="tabbar" class:android={deviceProfile.osPlatform === 'android'} aria-label="Mobile Navigation">
   <button type="button" class="tab" class:active={appStore.activeTab === 'accounts'} onclick={() => go('accounts')}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M7 9h10M7 13h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
     <span>Vault</span>
@@ -117,6 +119,15 @@
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
     z-index: 30;
+  }
+
+  .tabbar.android {
+    padding-top: 8px;
+    padding-bottom: max(12px, calc(10px + env(safe-area-inset-bottom, 0px)));
+  }
+
+  .tabbar.android .tab {
+    min-height: 48px;
   }
 
   .tab {

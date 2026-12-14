@@ -7,8 +7,9 @@
 //! - Double-layer E2E: application payloads remain encrypted with the pairing `ChaCha20-Poly1305` key.
 //! - Warm QUIC connection pool + Zstd frame compression + hard 8 MiB anti-DoS frame cap.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Emit `vault_bridge.on_sync_event` immediately after P2P pairing and P2P incoming sync frames so Host UI updates live.
 //! - 1.0.2 (2026-12-14): Add `SAM_PAIR_ALPN` same-LAN P2P pairing handshake fallback when Windows Firewall / AP Isolation / iOS blocks TCP port 7964.
 //! - 1.0.1 (2026-12-14): Align module doc with `tls-ring` TLS 1.3 transport feature.
 //! - 1.0.0 (2026-12-14): Initial IrohP2pSyncNode with strict EndpointId allowlist, warm QUIC pooling, and Zstd compression.
@@ -166,7 +167,7 @@ fn spawn_accept_loop(
                 let Ok(conn) = incoming.await else { return };
                 let remote_id = conn.remote_id().to_string();
                 if conn.alpn() == SAM_PAIR_ALPN {
-                    handle_pairing_connection(conn, remote_id, eng).await;
+                    handle_pairing_connection(conn, remote_id, eng, bridge).await;
                     return;
                 }
                 if !eng.is_paired_iroh_peer(&remote_id) {
@@ -180,11 +181,19 @@ fn spawn_accept_loop(
     })
 }
 
-async fn handle_pairing_connection(conn: Connection, remote_id: String, engine: Arc<DeviceSyncEngine>) {
+async fn handle_pairing_connection(
+    conn: Connection, remote_id: String, engine: Arc<DeviceSyncEngine>, bridge: Arc<dyn SyncVaultBridge>,
+) {
     let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(P2P_STREAM_TIMEOUT, conn.accept_bi()).await else { return };
     let Ok(Ok(raw)) = tokio::time::timeout(P2P_STREAM_TIMEOUT, recv.read_to_end(MAX_PAIR_PAYLOAD_BYTES)).await else { return };
     let reply: Result<DevicePairAcceptResponse, String> = match serde_json::from_slice::<DevicePairAcceptRequest>(&raw) {
-        Ok(req) => engine.accept_p2p_lan_pairing(&remote_id, &req).map_err(|e| e.message().to_owned()),
+        Ok(req) => match engine.accept_p2p_lan_pairing(&remote_id, &req) {
+            Ok(resp) => {
+                bridge.on_sync_event("paired", req.joiner_name.trim());
+                Ok(resp)
+            }
+            Err(e) => Err(e.message().to_owned()),
+        },
         Err(err) => Err(format!("Malformed pairing request: {err}")),
     };
     if let Ok(bytes) = serde_json::to_vec(&reply) {
@@ -209,7 +218,12 @@ async fn handle_peer_connection(
         }
         let Ok(local_accounts) = vault_bridge.load_accounts().await else { continue };
         let Ok((merged, modified, _stats, reply)) = process_incoming_sync_frame(&engine, &frame, &local_accounts, "p2p") else { continue };
-        if modified && vault_bridge.save_accounts(merged).await.is_err() { continue; }
+        if modified {
+            if vault_bridge.save_accounts(merged).await.is_err() { continue; }
+            vault_bridge.on_sync_event("vault_updated", "p2p");
+        } else {
+            vault_bridge.on_sync_event("synced", "p2p");
+        }
         if let Ok(reply_bytes) = encode_compressed_frame(&reply) {
             let _ = send.write_all(&reply_bytes).await;
             let _ = send.finish();

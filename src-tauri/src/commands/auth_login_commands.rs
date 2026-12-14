@@ -1,12 +1,14 @@
 //! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after successful credential or cookie sign-in.
 //! - 1.0.2 (2026-12-14): Block launching external Chromium on existing unauthenticated/error vault accounts.
 //! - 1.0.1 (2026-12-13): Align SessionAuthenticator cookie verification call with verify_or_relogin.
 //! - 1.0.0 (2026-12-13): Initial auth_login_commands wiring SessionAuthenticator, ExternalChromiumLauncher, and CrxExtensionUnpacker.
 
 use crate::browser::{CrxExtensionUnpacker, ExternalBrowserLaunchOptions, ExternalChromiumLauncher};
+use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::account::{AccountLoginSource, AccountRecord};
@@ -18,7 +20,7 @@ use sam_core::security::SecretString;
 use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 /// Outcome of a direct Username+Password or Cookie sign-in flow.
@@ -35,6 +37,7 @@ pub struct DirectSignInResultDto {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn auth_login_credentials(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     username: String,
     password: String,
@@ -93,13 +96,8 @@ pub async fn auth_login_credentials(
         return Ok(SamCommandResponse::failure(err));
     }
 
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "auth",
-            &format!("Credential sign-in completed for @{} ({})", dto.username, report.detail),
-        )
-        .await;
+    state.record_audit(AuditLevel::Info, "auth", &format!("Credential sign-in completed for @{} ({})", dto.username, report.detail)).await;
+    trigger_sync_signal(app, &state, "credential_login");
     Ok(SamCommandResponse::success(DirectSignInResultDto {
         account: dto,
         detail: report.detail,
@@ -109,6 +107,7 @@ pub async fn auth_login_credentials(
 /// Validates a raw `.ROBLOSECURITY` cookie, resolves the Roblox profile & ban status, and saves to vault.
 #[tauri::command]
 pub async fn auth_login_cookie(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     cookie: String,
     group: Option<String>,
@@ -168,13 +167,8 @@ pub async fn auth_login_cookie(
         return Ok(SamCommandResponse::failure(err));
     }
 
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "auth",
-            &format!("Cookie sign-in verified for @{} ({})", dto.username, report.detail),
-        )
-        .await;
+    state.record_audit(AuditLevel::Info, "auth", &format!("Cookie sign-in verified for @{} ({})", dto.username, report.detail)).await;
+    trigger_sync_signal(app, &state, "cookie_login");
     Ok(SamCommandResponse::success(DirectSignInResultDto {
         account: dto,
         detail: report.detail,

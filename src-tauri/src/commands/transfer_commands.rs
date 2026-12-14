@@ -1,11 +1,13 @@
 //! Typed Tauri IPC commands for 6-format portable account export & import with native OS Save/Open dialogs.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after account export and import.
 //! - 1.0.2 (2026-12-14): Add mobile fallback cfg branch in system_open_exports_folder so Android/iOS targets compile cleanly.
 //! - 1.0.1 (2026-12-14): Add native OS Save As (`vault_export_accounts_with_dialog`) and Open File (`vault_import_accounts_with_dialog`) commands via `rfd` so users can choose any path.
 //! - 1.0.0 (2026-12-14): Initial transfer_commands wiring AccountTransferCodec to atomic SAMData/Exports persistence and vault upsert.
 
+use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::state::{SamAppState, SamCommandResponse};
 use chrono::Utc;
 use sam_core::diagnostics::AuditLevel;
@@ -15,7 +17,7 @@ use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 /// Metadata returned after exporting vault accounts to disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +95,7 @@ fn write_atomic_bytes(dest_path: &Path, bytes: &[u8]) -> Result<(), SamError> {
 /// Returns `Ok(success(None))` cleanly when the user cancels the dialog.
 #[tauri::command]
 pub async fn vault_export_accounts_with_dialog(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     format: String,
     include_passwords: bool,
@@ -165,16 +168,8 @@ pub async fn vault_export_accounts_with_dialog(
         account_count: accounts.len(),
         size_bytes: bytes.len(),
     };
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "transfer",
-            &format!(
-                "Exported {} account(s) to {} ({} bytes)",
-                dto.account_count, dto.file_path, dto.size_bytes
-            ),
-        )
-        .await;
+    state.record_audit(AuditLevel::Info, "transfer", &format!("Exported {} account(s) to {} ({} bytes)", dto.account_count, dto.file_path, dto.size_bytes)).await;
+    trigger_sync_signal(app, &state, "account_export");
     Ok(SamCommandResponse::success(Some(dto)))
 }
 
@@ -182,6 +177,7 @@ pub async fn vault_export_accounts_with_dialog(
 /// Returns `Ok(success(None))` cleanly when the user cancels the dialog.
 #[tauri::command]
 pub async fn vault_import_accounts_with_dialog(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     format: String,
 ) -> Result<SamCommandResponse<Option<ImportTransferResultDto>>, ()> {
@@ -245,18 +241,8 @@ pub async fn vault_import_accounts_with_dialog(
         .and_then(|n| n.to_str())
         .unwrap_or("import")
         .to_owned();
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "transfer",
-            &format!(
-                "Imported {} account(s) from {} (.{})",
-                imported_count,
-                file_name,
-                fmt.extension()
-            ),
-        )
-        .await;
+    state.record_audit(AuditLevel::Info, "transfer", &format!("Imported {imported_count} account(s) from {file_name} (.{})", fmt.extension())).await;
+    trigger_sync_signal(app, &state, "account_import");
     Ok(SamCommandResponse::success(Some(ImportTransferResultDto {
         imported_count,
         format: fmt.extension().to_owned(),

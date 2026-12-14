@@ -1,7 +1,8 @@
 //! 3-tier sync transport waterfall: Tier 1 Direct LAN -> Tier 2 Iroh P2P QUIC (Hole Punch + DERP) -> Tier 3 Custom E2E Relay.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-14): Add `push_control_signal` for symmetric direction/unpair propagation and persist offline peer errors automatically.
 //! - 1.0.3 (2026-12-14): Add automatic P2P QUIC (`SAM_PAIR_ALPN`) same-LAN pairing fallback when LAN HTTP port 7964 is blocked by Windows Firewall / AP Isolation / iOS.
 //! - 1.0.2 (2026-12-14): Add Tier 2 Tailscale-style `IrohP2pSyncNode` (QUIC + UDP Hole Punching + DERP fallback) and tune LAN fast-fail timeout to 800ms.
 //! - 1.0.1 (2026-12-14): Expose reusable `DeviceSyncClient` wrapper so callers outside `sam-core` do not need a direct `reqwest` dependency.
@@ -11,7 +12,9 @@ use crate::account::AccountRecord;
 use crate::error::{SamError, SamResult};
 use crate::remote::companion_protocol::EncryptedCompanionFrame;
 use crate::remote::device_sync_engine::DeviceSyncEngine;
-use crate::remote::device_sync_exchange::{apply_peer_reply_frame, build_encrypted_sync_frame};
+use crate::remote::device_sync_exchange::{
+    apply_peer_reply_frame, build_encrypted_control_frame, build_encrypted_sync_frame,
+};
 use crate::remote::device_sync_lan::{DevicePairAcceptResponse, DevicePairingOffer};
 use crate::remote::device_sync_merge::SyncMergeStats;
 use crate::remote::device_sync_models::{PairedPeerView, SyncMode};
@@ -53,7 +56,55 @@ impl DeviceSyncClient {
         session_id: Uuid,
         local_accounts: &[AccountRecord],
     ) -> SamResult<(Vec<AccountRecord>, SyncPeerOutcome)> {
-        sync_with_peer_dual_transport(engine, &self.http, p2p_node, session_id, local_accounts).await
+        let res = sync_with_peer_dual_transport(engine, &self.http, p2p_node, session_id, local_accounts).await;
+        if let Err(ref err) = res {
+            engine.record_peer_sync_error(session_id, Some(err.message().to_owned()));
+        }
+        res
+    }
+
+    /// Sends an encrypted control signal (direction change or unpair notice) across LAN -> P2P QUIC/DERP -> Relay.
+    pub async fn push_control_signal(
+        &self,
+        engine: &DeviceSyncEngine,
+        p2p_node: Option<&IrohP2pSyncNode>,
+        session_id: Uuid,
+        unpair_requested: bool,
+    ) -> SamResult<String> {
+        let (frame, peer, local_device_id) = build_encrypted_control_frame(engine, session_id, unpair_requested)?;
+        let lan_url = format!("{}/sam-sync/v1/exchange", peer.lan_endpoint.trim_end_matches('/'));
+        if let Ok(resp) = self.http.post(&lan_url).timeout(Duration::from_millis(900)).json(&frame).send().await
+            && resp.status().is_success()
+        {
+            if !unpair_requested {
+                engine.record_peer_sync_error(session_id, None);
+            }
+            return Ok("lan".to_owned());
+        }
+        if let (Some(node), Some(peer_iroh_id)) = (p2p_node, peer.iroh_node_id.as_deref())
+            && node.exchange_with_peer(peer_iroh_id, &frame).await.is_ok()
+        {
+            if !unpair_requested {
+                engine.record_peer_sync_error(session_id, None);
+            }
+            return Ok("p2p".to_owned());
+        }
+        if let Some(base) = peer.relay_url.clone().or_else(|| engine.snapshot_config().default_relay_url).filter(|u| !u.trim().is_empty()) {
+            let put_url = format!("{}/v1/mailbox/{}/{}", base.trim_end_matches('/'), peer.relay_channel_id, local_device_id);
+            if let Ok(r) = self.http.put(&put_url).timeout(Duration::from_secs(5)).json(&frame).send().await
+                && r.status().is_success()
+            {
+                if !unpair_requested {
+                    engine.record_peer_sync_error(session_id, None);
+                }
+                return Ok("relay".to_owned());
+            }
+        }
+        let msg = format!("Peer '{}' offline — change will sync automatically when back online", peer.peer_name);
+        if !unpair_requested {
+            engine.record_peer_sync_error(session_id, Some(msg.clone()));
+        }
+        Err(SamError::network(msg))
     }
 }
 

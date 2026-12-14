@@ -1,7 +1,8 @@
 /*
  * Strata Account Manager (SAM) — Dark Minimalist Design Tokens
- * @version 1.0.1
+ * @version 1.0.2
  * Changelog:
+ * - 1.0.2 (2026-12-14): Optimize Android Chromium WebView dark `<select>`/`<option>` rendering, Material touch targets, and macOS/Linux/Windows custom dark scrollbars and font stacks.
  * - 1.0.1 (2026-12-14): Add iOS WKWebView touch scrolling, safe-area variables, overflow-x clamping, and 16px mobile input font-size to prevent Safari auto-zoom.
  * - 1.0.0 (2026-12-13): Initial dark minimalist design token stylesheet.
  */
@@ -67,4 +68,41 @@ body::before {
   button {
     touch-action: manipulation;
   }
+}
+
+/* Native dark <select>/<option> rendering for Android WebView, Windows WebView2, and Linux WebKitGTK. */
+select, option {
+  background-color: #14161e;
+  color: var(--sam-ink);
+}
+
+/* Crisp dark scrollbars across Windows, macOS, and Linux desktop shells. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Platform-specific font polish while preserving iOS untouched. */
+[data-os='android'] {
+  --sam-font-sans: "Roboto", "Inter", system-ui, sans-serif;
+}
+[data-desktop-os='macos'] {
+  --sam-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
+}
+[data-desktop-os='linux'] {
+  --sam-font-sans: "Inter", "Ubuntu", "Cantarell", system-ui, sans-serif;
 }

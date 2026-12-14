@@ -1,14 +1,17 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.3
+ * @version 1.0.5
  * Changelog:
+ * - 1.0.5 (2026-12-14): Persist `searchQuery`, `selectedGroup`, and `activeTab` across sessions in localStorage on all OSes.
+ * - 1.0.4 (2026-12-14): Subscribe to real-time Tauri sync events (`sam://sync-state-changed`, `sam://vault-updated`) so both paired devices refresh live and surface offline sync errors.
  * - 1.0.3 (2026-12-14): Hydrate persisted 773-Fix lock state from ConfigRegistry alongside Multi-Instance status on startup.
  * - 1.0.2 (2026-12-14): Add root activeToolModal state for popup tool execution and switch clipboard writes to safe fallback helper.
  * - 1.0.1 (2026-12-13): Add dedicated signin workspace tab, Start with Windows state, and external browsers list.
  * - 1.0.0 (2026-12-13): Initial reactive store managing navigation, vault, proxies, tools, warnings, and toasts.
  */
 
+import { listen } from '@tauri-apps/api/event';
 import {
   samApi,
   type AccountViewDto,
@@ -50,11 +53,53 @@ export interface InteractiveChallengePrompt {
 
 let nextToastId = 1;
 
+function readUiPref(key: string, fallback: string): string {
+  try {
+    return typeof window !== 'undefined' ? (window.localStorage.getItem(`sam.ui.v1:${key}`) ?? fallback) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeUiPref(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(`sam.ui.v1:${key}`, value);
+    }
+  } catch {
+    // Ignore storage restriction.
+  }
+}
+
 class SamAppStore {
-  activeTab = $state<WorkspaceTab>('accounts');
-  searchQuery = $state('');
-  selectedGroup = $state<string>('__ALL__');
+  private _activeTab = $state<WorkspaceTab>(readUiPref('activeTab', 'accounts') as WorkspaceTab);
+  private _searchQuery = $state(readUiPref('searchQuery', ''));
+  private _selectedGroup = $state<string>(readUiPref('selectedGroup', '__ALL__'));
   selectedAccountIds = $state<string[]>([]);
+
+  get activeTab(): WorkspaceTab {
+    return this._activeTab;
+  }
+  set activeTab(val: WorkspaceTab) {
+    this._activeTab = val;
+    writeUiPref('activeTab', val);
+  }
+
+  get searchQuery(): string {
+    return this._searchQuery;
+  }
+  set searchQuery(val: string) {
+    this._searchQuery = val;
+    writeUiPref('searchQuery', val);
+  }
+
+  get selectedGroup(): string {
+    return this._selectedGroup;
+  }
+  set selectedGroup(val: string) {
+    this._selectedGroup = val;
+    writeUiPref('selectedGroup', val);
+  }
 
   runtimeSummary = $state<RuntimeSummaryDto | null>(null);
   vaultStatus = $state<VaultStatusDto>({ vault_exists: false, unlocked: false, account_count: 0 });
@@ -85,6 +130,10 @@ class SamAppStore {
   toolWarning = $state<ToolWarningPopup | null>(null);
   interactiveChallenge = $state<InteractiveChallengePrompt | null>(null);
   toasts = $state<ToastNotice[]>([]);
+  syncEventTick = $state(0);
+
+  private syncEventsAttached = false;
+  private lastOfflineToastAt = 0;
 
   filteredAccounts = $derived.by(() => {
     const q = this.searchQuery.trim().toLowerCase();
@@ -173,6 +222,38 @@ class SamAppStore {
       await this.refreshAccounts();
     }
     await this.refreshRegionStatus();
+  }
+
+  async attachSyncEvents(): Promise<void> {
+    if (this.syncEventsAttached) return;
+    this.syncEventsAttached = true;
+    try {
+      await listen<{ kind: string; detail: string; error: string | null }>(
+        'sam://sync-state-changed',
+        (event) => {
+          this.syncEventTick += 1;
+          const payload = event.payload;
+          if (!payload) return;
+          if (payload.kind === 'paired') {
+            this.pushToast('success', `Paired with "${payload.detail}" — Two-Way sync active.`);
+          } else if (payload.kind === 'offline_error' && payload.error) {
+            const now = Date.now();
+            if (now - this.lastOfflineToastAt > 4000) {
+              this.lastOfflineToastAt = now;
+              this.pushToast('warn', payload.error);
+            }
+          }
+        },
+      );
+      await listen('sam://vault-updated', () => {
+        this.syncEventTick += 1;
+        if (this.vaultStatus.unlocked) {
+          void this.refreshAccounts();
+        }
+      });
+    } catch {
+      // Browser preview without Tauri event runtime.
+    }
   }
 
   async refreshAccounts(): Promise<void> {

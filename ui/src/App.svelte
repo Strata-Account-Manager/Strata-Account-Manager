@@ -1,7 +1,9 @@
 <!--
   Root responsive application shell for Strata Account Manager (SAM).
-  @version 1.0.7
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-14): Attach cross-OS automatic form draft persistence (`attachGlobalFormDraftPersistence`) so user inputs persist across sessions on Windows, macOS, Linux, Android, and iOS.
+  - 1.0.8 (2026-12-14): Attach real-time Multi-Device Sync event listeners on mount and expose desktop OS attribute on `.app-frame`.
   - 1.0.7 (2026-12-14): Route iOS, Android, and compact screens into dedicated adaptive `MobileAppShell` while preserving the Desktop shell for Windows, macOS, and Linux.
   - 1.0.6 (2026-12-14): Fix iOS WKWebView touch scrolling with `100dvh`, single-layer `.stage` momentum scroll, and strict mobile horizontal clamping.
   - 1.0.5 (2026-12-14): Enable mobile bottom-dock responsive workspace layout below 820px for Android & iOS screens.
@@ -30,6 +32,7 @@
   import SettingsView from './views/settings/SettingsView.svelte';
   import LiveConsoleView from './views/console/LiveConsoleView.svelte';
   import { appStore } from './lib/stores/app-state.svelte';
+  import { attachGlobalFormDraftPersistence } from './lib/utils/form-draft-persistence';
   import MobileAppShell from './mobile/MobileAppShell.svelte';
   import { deviceProfile } from './mobile/device-profile.svelte';
 
@@ -44,7 +47,12 @@
 
   onMount(() => {
     deviceProfile.attach();
+    const detachDrafts = attachGlobalFormDraftPersistence(() => appStore.activeTab);
+    void appStore.attachSyncEvents();
     void appStore.hydrateAll();
+    return () => {
+      detachDrafts();
+    };
   });
 </script>
 
@@ -53,7 +61,7 @@
 {#if deviceProfile.isMobileShell}
   <MobileAppShell />
 {:else}
-  <div class="app-frame">
+  <div class="app-frame" data-desktop-os={deviceProfile.desktopOs}>
     <TopBar />
 
     <div class="workspace-body">

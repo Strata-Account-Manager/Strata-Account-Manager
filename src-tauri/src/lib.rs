@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.13
+//! @version 1.0.14
 //! Changelog:
+//! - 1.0.14 (2026-12-14): Pass `AppHandle` to `sync_runtime::spawn_device_sync_runtime` for live frontend pairing & vault merge event emission.
 //! - 1.0.13 (2026-12-14): Register Android Multi-Instance package slot & mobile deep-link launch commands (`mobile_list_android_slots`, `mobile_upsert_android_slot`, `mobile_delete_android_slot`, `mobile_build_launch_uri`).
 //! - 1.0.12 (2026-12-14): Invoke `sync_runtime::spawn_device_sync_runtime` after splitting background sync runtime from `sync_commands`.
 //! - 1.0.11 (2026-12-14): Register Multi-Device E2E Sync commands and start LAN sync listener + background auto-sync loop on setup.
@@ -64,7 +65,7 @@ pub fn run() {
             let app_state = SamAppState::initialize(data_dir)
                 .map_err(|err| std::io::Error::other(err.message().to_owned()))?;
             app_state.spawn_audit_mirror();
-            sync_runtime::spawn_device_sync_runtime(&app_state);
+            sync_runtime::spawn_device_sync_runtime(app.handle().clone(), &app_state);
             app.manage(app_state);
             Ok(())
         })

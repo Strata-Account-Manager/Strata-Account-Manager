@@ -1,7 +1,8 @@
 <!--
   Frosted glass top navigation bar with Ctrl+K command trigger, live region badge, and quick toggles.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-14): Show macOS `⌘K` shortcut label and hide Windows-only Multi-Instance pill on macOS/Linux.
   - 1.0.2 (2026-12-14): Add iOS safe-area top inset, hide desktop-only Multi-Instance & Status Notch buttons on mobile viewports, and prevent pill text wrapping.
   - 1.0.1 (2026-12-14): Compact TopBar layout on mobile viewports <= 820px for Android & iOS screens.
   - 1.0.0 (2026-12-13): Initial TopBar component for Strata Account Manager (SAM).
@@ -10,8 +11,11 @@
   import { EN } from '../i18n/en';
   import { samApi } from '../api/tauri-client';
   import { appStore } from '../stores/app-state.svelte';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   let notchOpen = $state(false);
+  const cmdKeyLabel = $derived(deviceProfile.desktopOs === 'macos' ? '⌘K' : 'Ctrl+K');
+  const showMultiInstance = $derived(deviceProfile.desktopOs === 'windows' || appStore.multiInstance.supported);
 
   async function toggleMultiInstance() {
     const next = !appStore.multiInstance.enabled;
@@ -54,7 +58,7 @@
     onclick={() => (appStore.commandPaletteOpen = true)}
   >
     <span class="cmd-placeholder">{EN.topbar.searchPlaceholder}</span>
-    <kbd>Ctrl+K</kbd>
+    <kbd>{cmdKeyLabel}</kbd>
   </button>
 
   <div class="status-cluster">
@@ -76,14 +80,16 @@
       {/if}
     </button>
 
-    <button
-      type="button"
-      class="ghost-pill desktop-only"
-      class:active={appStore.multiInstance.enabled}
-      onclick={toggleMultiInstance}
-    >
-      {EN.topbar.multiInstance}: {appStore.multiInstance.enabled ? 'ON' : 'OFF'}
-    </button>
+    {#if showMultiInstance}
+      <button
+        type="button"
+        class="ghost-pill desktop-only"
+        class:active={appStore.multiInstance.enabled}
+        onclick={toggleMultiInstance}
+      >
+        {EN.topbar.multiInstance}: {appStore.multiInstance.enabled ? 'ON' : 'OFF'}
+      </button>
+    {/if}
 
     <button
       type="button"

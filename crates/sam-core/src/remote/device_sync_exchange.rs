@@ -1,7 +1,8 @@
 //! Encrypted E2E sync frame builder and incoming/reply processor for Multi-Device Sync.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-14): Add `build_encrypted_control_frame`, symmetric LWW `policy_updated_utc` direction propagation, remote `unpair_requested` handling, and automatic `last_sync_error` clearing.
 //! - 1.0.2 (2026-12-14): Split HTTP LAN pairing and dual-transport LAN/E2E-Relay sync client into `device_sync_transport.rs`.
 //! - 1.0.1 (2026-12-14): Import LAN pairing DTOs from `device_sync_lan.rs` and pass local port override.
 //! - 1.0.0 (2026-12-14): Initial E2E sync frame builder and processor.
@@ -45,9 +46,42 @@ pub fn build_encrypted_sync_frame(
             sender_device_id: identity.device_id,
             sender_name: identity.device_name,
             sender_mode: peer.sync_mode,
+            policy_updated_utc: peer.policy_updated_utc,
+            unpair_requested: false,
             generated_at_utc: Utc::now(),
             accounts: send_accounts,
             tombstones: send_tombs,
+        };
+        let seq = peer.next_tx_sequence;
+        peer.next_tx_sequence = peer.next_tx_sequence.saturating_add(1);
+        let frame = encrypt_companion_frame(&key, peer.session_id, seq, &payload)?;
+        Ok((frame, peer.clone(), identity.device_id))
+    })
+}
+
+/// Builds an encrypted control frame propagating a direction change (including `Paused`) or unpair signal.
+pub fn build_encrypted_control_frame(
+    engine: &DeviceSyncEngine,
+    session_id: Uuid,
+    unpair_requested: bool,
+) -> SamResult<(EncryptedCompanionFrame, PairedPeerRecord, Uuid)> {
+    engine.mutate_and_persist(|cfg| {
+        let identity = cfg.identity.clone();
+        let peer = cfg
+            .peers
+            .iter_mut()
+            .find(|p| p.session_id == session_id)
+            .ok_or_else(|| SamError::remote_unauthorized("Unknown or unpaired device session"))?;
+        let key = decode_key_32(&peer.shared_key_b64)?;
+        let payload = VaultSyncSnapshot {
+            sender_device_id: identity.device_id,
+            sender_name: identity.device_name,
+            sender_mode: peer.sync_mode,
+            policy_updated_utc: peer.policy_updated_utc.or_else(|| Some(Utc::now())),
+            unpair_requested,
+            generated_at_utc: Utc::now(),
+            accounts: Vec::new(),
+            tombstones: Vec::new(),
         };
         let seq = peer.next_tx_sequence;
         peer.next_tx_sequence = peer.next_tx_sequence.saturating_add(1);
@@ -83,6 +117,33 @@ pub fn process_incoming_sync_frame(
         let key = decode_key_32(&peer.shared_key_b64)?;
         let incoming: VaultSyncSnapshot = decrypt_companion_frame(&key, frame)?;
         peer.last_rx_sequence = frame.sequence;
+        peer.last_sync_error = None;
+
+        // If the remote device unpaired us, send an encrypted ACK and remove the peer locally.
+        if incoming.unpair_requested {
+            let ack = VaultSyncSnapshot {
+                sender_device_id: identity.device_id,
+                sender_name: identity.device_name,
+                sender_mode: SyncMode::Paused,
+                policy_updated_utc: Some(Utc::now()),
+                unpair_requested: true,
+                generated_at_utc: Utc::now(),
+                accounts: Vec::new(),
+                tombstones: Vec::new(),
+            };
+            let tx_seq = peer.next_tx_sequence;
+            let reply_frame = encrypt_companion_frame(&key, peer.session_id, tx_seq, &ack)?;
+            cfg.peers.remove(peer_idx);
+            return Ok((local_accounts.to_vec(), false, SyncMergeStats::default(), reply_frame));
+        }
+
+        // Adopt remote sync direction symmetrically whenever its LWW policy timestamp is newer.
+        if let Some(inc_ts) = incoming.policy_updated_utc
+            && peer.policy_updated_utc.is_none_or(|cur| inc_ts > cur)
+        {
+            peer.sync_mode = incoming.sender_mode.mirror_for_remote();
+            peer.policy_updated_utc = Some(inc_ts);
+        }
 
         let mode = peer.sync_mode;
         let merge_res = VaultSyncMerger::merge(
@@ -103,6 +164,8 @@ pub fn process_incoming_sync_frame(
             sender_device_id: identity.device_id,
             sender_name: identity.device_name,
             sender_mode: mode,
+            policy_updated_utc: peer.policy_updated_utc,
+            unpair_requested: false,
             generated_at_utc: Utc::now(),
             accounts: reply_accounts,
             tombstones: reply_tombs,
@@ -140,12 +203,24 @@ pub fn apply_peer_reply_frame(
         let peer = &mut cfg.peers[peer_idx];
         peer.last_sync_utc = Some(Utc::now());
         peer.last_sync_transport = Some(transport_label.to_owned());
+        peer.last_sync_error = None;
         if frame.sequence <= peer.last_rx_sequence {
             return Ok((local_accounts.to_vec(), false, SyncMergeStats::default()));
         }
         let key = decode_key_32(&peer.shared_key_b64)?;
         let incoming: VaultSyncSnapshot = decrypt_companion_frame(&key, frame)?;
         peer.last_rx_sequence = frame.sequence;
+
+        if incoming.unpair_requested {
+            cfg.peers.remove(peer_idx);
+            return Ok((local_accounts.to_vec(), false, SyncMergeStats::default()));
+        }
+        if let Some(inc_ts) = incoming.policy_updated_utc
+            && peer.policy_updated_utc.is_none_or(|cur| inc_ts > cur)
+        {
+            peer.sync_mode = incoming.sender_mode.mirror_for_remote();
+            peer.policy_updated_utc = Some(inc_ts);
+        }
 
         let res = VaultSyncMerger::merge(
             local_accounts,
