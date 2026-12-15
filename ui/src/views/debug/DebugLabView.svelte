@@ -3,8 +3,9 @@
   Provides safe Snapshot/Restore, Account Live <-> Die State Simulator + Round-Trip Invariant
   Verifier, Fast Unpair / Remote Disconnect Simulator, 7-Method 2FA Modal Stress Tester,
   Full Non-Destructive Diagnostics Runner, and Live Viewport / IPC Telemetry.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Use theme-aware surface and background tokens inside DebugLabView benches and report boxes for Clean Light compatibility.
   - 1.0.1 (2026-12-15): Reload cleanly to standard mode on Exit Debug Mode and note the cross-OS !debugmode activemode/deactivemode credential trigger.
   - 1.0.0 (2026-12-15): Initial SAM Debug Lab interactive diagnostic view for Desktop, iOS, and Android.
 -->
@@ -524,7 +525,7 @@
   .span-2 { grid-column: span 2; }
 
   .bench {
-    background: rgba(14, 16, 24, 0.92);
+    background: var(--sam-surface);
     border: 1px solid rgba(56, 189, 248, 0.28);
     border-radius: 14px;
     padding: 14px 16px;
@@ -584,7 +585,7 @@
   .lab-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .report-box, .stream-box {
-    background: #080a10;
+    background: var(--sam-bg);
     border: 1px solid var(--sam-border);
     border-radius: 10px;
     padding: 10px 12px;

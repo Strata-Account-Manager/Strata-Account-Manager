@@ -1,7 +1,8 @@
 <!--
   Centered Tool Configuration, Live Batch Progress, Status Summary, and Result Popup Modal for all 25 SAM tools.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Include copy_username, copy_password, copy_credentials, and formatted_text_export as status-agnostic tools, guard double-clicks in executeTool, and mark sensitive password/PIN inputs data-no-persist.
   - 1.0.7 (2026-12-14): Display target @usernames in modal header, add 1-click Open Browser recovery button on HTTP 401/expired/CAPTCHA rows, and pass exact PasswordLogin touchpoint + batch count to VietnamWarningModal.
   - 1.0.6 (2026-12-14): Add batch Change Password variable builder + shared/per-account old-password inputs for cookie accounts, auto-open global 2FA Challenge Queue with live row updates on replay, Check Live status summary/filter chips, 1-line-per-account Copy All for copy/cookies/read_mail tools, and mobile/desktop responsive polish.
   - 1.0.5 (2026-12-14): Optimize ToolExecutionModal for mobile touch scrolling (`max-height: 90dvh`, single-column params, wrapped footer).
@@ -93,7 +94,14 @@
   let modal = $derived(appStore.activeToolModal);
 
   let targetIds = $derived.by(() => {
-    const statusAgnostic = modal?.tool.id === 'check_live' || modal?.tool.id === 'get_cookies';
+    const tid = modal?.tool.id ?? '';
+    const statusAgnostic =
+      tid === 'check_live' ||
+      tid === 'get_cookies' ||
+      tid === 'copy_username' ||
+      tid === 'copy_password' ||
+      tid === 'copy_credentials' ||
+      tid === 'formatted_text_export';
     if (statusAgnostic) {
       if (appStore.selectedAccountIds.length > 0) return [...appStore.selectedAccountIds];
       return appStore.accounts.map((a) => a.account_id);
@@ -377,6 +385,7 @@
   }
 
   async function executeTool(tool: ToolMetadata, overrideTokenId?: string) {
+    if (running) return;
     const ids = targetIds;
     if (ids.length === 0) {
       appStore.pushToast('warn', 'Select at least one account first.');
@@ -560,6 +569,10 @@
                 class="input"
                 type="text"
                 bind:value={paramText1}
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                data-no-persist="true"
                 placeholder="New password or template (e.g. Strata![random_char:4][random_num:3])"
               />
               <div class="var-guide">
@@ -606,6 +619,10 @@
                     class="input"
                     type="password"
                     bind:value={sharedOldPassword}
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                    data-no-persist="true"
                     placeholder="Shared current password for cookie/session accounts"
                   />
                   {#if showPerAccountOld}
@@ -616,6 +633,7 @@
                           <input
                             class="input compact-in"
                             type="password"
+                            data-no-persist="true"
                             value={perAccountOldPasswords[acc.account_id] ?? ''}
                             oninput={(e) => {
                               perAccountOldPasswords = {
@@ -681,7 +699,7 @@
               <option value="enable_totp">Enable Authenticator TOTP</option>
               <option value="disable">Disable 2FA Method</option>
             </select>
-            <input class="input" bind:value={paramText2} placeholder={paramText1 === 'disable' ? 'Method: authenticator / email / sms' : 'Account PIN (optional)'} />
+            <input class="input" bind:value={paramText2} data-no-persist="true" placeholder={paramText1 === 'disable' ? 'Method: authenticator / email / sms' : 'Account PIN (optional)'} />
           {:else if modal.tool.id === 'privacy_and_social'}
             <select class="input" bind:value={paramText1}>
               <option value="unblock_all">Unblock All Users</option>

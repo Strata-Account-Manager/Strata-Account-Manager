@@ -1,7 +1,8 @@
 <!--
   Frosted glass top navigation bar with Ctrl+K command trigger, live region badge, and quick toggles.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Use theme-aware surface variable for Clean Light readability, sync notchOpen with runtimeSummary, and force cache-busting Geo-IP recheck on region pill click.
   - 1.0.3 (2026-12-14): Show macOS `⌘K` shortcut label and hide Windows-only Multi-Instance pill on macOS/Linux.
   - 1.0.2 (2026-12-14): Add iOS safe-area top inset, hide desktop-only Multi-Instance & Status Notch buttons on mobile viewports, and prevent pill text wrapping.
   - 1.0.1 (2026-12-14): Compact TopBar layout on mobile viewports <= 820px for Android & iOS screens.
@@ -14,6 +15,11 @@
   import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   let notchOpen = $state(false);
+  $effect(() => {
+    if (appStore.runtimeSummary) {
+      notchOpen = appStore.runtimeSummary.notch_visible;
+    }
+  });
   const cmdKeyLabel = $derived(deviceProfile.desktopOs === 'macos' ? '⌘K' : 'Ctrl+K');
   const showMultiInstance = $derived(deviceProfile.desktopOs === 'windows' || appStore.multiInstance.supported);
 
@@ -67,7 +73,7 @@
       class="region-pill"
       class:warn={appStore.regionCountry === 'VN'}
       class:safe={appStore.regionCountry !== 'VN' && appStore.regionCountry !== 'UNKNOWN'}
-      onclick={() => appStore.refreshRegionStatus()}
+      onclick={() => appStore.refreshRegionStatus(true)}
       title="Click to re-check current exit IP region"
     >
       <span class="dot"></span>
@@ -110,7 +116,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    background: rgba(16, 17, 22, 0.78);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border-bottom: 1px solid var(--sam-border);
     backdrop-filter: blur(20px);
     position: relative;

@@ -1,7 +1,8 @@
 <!--
   Live Servers, VIP Links, Player Finder, Universe Sub-Places, and Outfit/Missing Assets Explorer wired to real backend commands.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Warn cleanly when Place ID is empty on server load and disable VIP action buttons while busy.
   - 1.0.7 (2026-12-14): Fix Universe Sub-Places row displaying Place ID (`sp.id` matching UniverseSubPlace) and add 1-click Copy ID button.
   - 1.0.6 (2026-12-14): Add mobile-responsive stacking and input clamping below 820px to prevent horizontal overflow on iOS/Android.
   - 1.0.5 (2026-12-14): Select only authenticated live accounts in activeAccountId() for Server Region Probe and 4-Step Outfit Equip.
@@ -112,7 +113,10 @@
 
   async function loadServers(vip: boolean, ascending: boolean) {
     const pid = Number(placeId.trim());
-    if (!pid) return;
+    if (!pid) {
+      appStore.pushToast('warn', 'Enter a numeric Place ID first.');
+      return;
+    }
     busy = true;
     const res = await samApi.serversFetchList({
       placeId: pid,
@@ -300,8 +304,8 @@
     {:else if subTab === 'vip'}
       <div class="row">
         <input class="input wide" bind:value={vipLink} placeholder="Paste Roblox VIP / Private Server share URL…" />
-        <button type="button" class="btn primary" onclick={resolveVip}>Parse VIP Link</button>
-        <button type="button" class="btn ghost" onclick={() => loadServers(true, false)}>List Account VIPs</button>
+        <button type="button" class="btn primary" disabled={busy} onclick={resolveVip}>Parse VIP Link</button>
+        <button type="button" class="btn ghost" disabled={busy} onclick={() => loadServers(true, false)}>List Account VIPs</button>
       </div>
       {#if resolvedVip}
         <div class="result-box mono">

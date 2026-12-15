@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.9
+ * @version 1.0.10
  * Changelog:
+ * - 1.0.10 (2026-12-15): Add forceRecheck option to refreshRegionStatus() so tapping the region chip busts the Geo-IP cache and reports live exit country.
  * - 1.0.9 (2026-12-15): Add zero-flash persisted Debug Mode boot hint, cross-OS triggerDebugModeReload() with fullscreen transition overlay, and sam://debug-mode-reload listener.
  * - 1.0.8 (2026-12-15): Add native ConfirmActionModal state, opt-in Debug Lab state & event log, disconnectedPeerCount badge tracking, non-blocking startup Geo-IP check, mobile-optimized hydrateAll, and disconnected_by_peer / challenge-queue-updated listeners.
  * - 1.0.7 (2026-12-14): Add vietnamPendingUses counter for bounded single-batch VietnamLoginGuard override grants.
@@ -475,16 +476,22 @@ class SamAppStore {
     if (res.ok && res.data) this.configEntries = res.data;
   }
 
-  async refreshRegionStatus(): Promise<void> {
-    const res = await samApi.authCheckVietnamGuard('browser_interactive_login');
+  async refreshRegionStatus(forceRecheck = false): Promise<void> {
+    const res = forceRecheck
+      ? await samApi.authRecheckVietnamGuard('browser_interactive_login')
+      : await samApi.authCheckVietnamGuard('browser_interactive_login');
     if (res.ok && res.data) {
       if (res.data.verdict === 'vietnam_warning') {
         this.regionCountry = 'VN';
         this.regionExitIp = res.data.masked_exit_ip;
+        if (forceRecheck) this.pushToast('warn', `Exit IP region: Vietnam (VN — ${res.data.masked_exit_ip}).`);
       } else {
         this.regionCountry = res.data.observation.country_code;
         this.regionExitIp = res.data.observation.exit_ip;
+        if (forceRecheck) this.pushToast('success', `Exit IP region: ${res.data.observation.country_code}.`);
       }
+    } else if (forceRecheck) {
+      this.pushToast('warn', res.error?.message ?? 'Could not probe exit IP region right now.');
     }
   }
 

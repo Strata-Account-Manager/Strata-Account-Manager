@@ -1,7 +1,8 @@
 <!--
   Minimalist vertical workspace navigation rail.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-15): Use theme-aware surface variable instead of hardcoded dark background for Clean Light theme readability.
   - 1.0.5 (2026-12-15): Display Debug Lab tab when Debug Mode is active and highlight disconnected peer alerts on Remote & Mobile.
   - 1.0.4 (2026-12-14): Show live dynamic Tools Studio count (25 tools) instead of hardcoded 24.
   - 1.0.3 (2026-12-14): Add concise mobile tab labels, touch momentum horizontal scrolling, hidden scrollbar, and safe-area bottom padding on iOS/Android.
@@ -75,7 +76,7 @@
   .sidebar {
     width: 224px;
     flex-shrink: 0;
-    background: rgba(16, 17, 22, 0.72);
+    background: var(--sam-surface);
     border-right: 1px solid var(--sam-border);
     padding: 14px 12px;
     display: flex;

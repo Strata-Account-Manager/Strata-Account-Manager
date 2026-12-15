@@ -2,12 +2,14 @@
   Global Multi-Method Interactive 2FA / Challenge Verification Queue Modal (Desktop & Mobile).
   Displays the exact account identity (Display Name + @username) and dynamically lists only the
   verification methods supported by Roblox for that account, then replays the original tool seamlessly.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Clean up resend cooldown timer on destroy, snapshot pendingId before await to eliminate queue race, and mark 2FA code input data-no-persist.
   - 1.0.1 (2026-12-14): Full 7-method Roblox 2FA Queue Modal (Authenticator, Email, SMS, RecoveryCode, CrossDevice, Passkey, SecurityKey) with Send/Resend OTP, automatic tool replay, sequential multi-account progress, and responsive Desktop/Mobile optimization.
   - 1.0.0 (2026-12-13): Initial InteractiveChallengeModal component.
 -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import {
     samApi,
     type ChallengeMethodOption,
@@ -59,6 +61,10 @@
     resendCooldown = 0;
   }
 
+  onDestroy(() => {
+    clearCooldown();
+  });
+
   function startCooldown() {
     clearCooldown();
     resendCooldown = 30;
@@ -97,11 +103,12 @@
       return;
     }
 
+    const pendingId = current.pending_id;
     submitting = true;
     errorMessage = '';
     statusMessage = 'Verifying with Roblox and replaying action…';
     const res = await samApi.challengeSubmitAndReplay(
-      current.pending_id,
+      pendingId,
       activeMethod.media_type,
       codeInput.trim(),
     );
@@ -115,7 +122,7 @@
 
     const replay = res.data;
     appStore.challengeQueue = appStore.challengeQueue.filter(
-      (c) => c.pending_id !== current.pending_id,
+      (c) => c.pending_id !== pendingId,
     );
     if (appStore.challengeReplayListener) {
       appStore.challengeReplayListener(replay);
@@ -226,6 +233,7 @@
                 class="code-input"
                 inputmode={activeMethod.media_type === 'recovery_code' ? 'text' : 'numeric'}
                 autocomplete="one-time-code"
+                data-no-persist="true"
                 bind:value={codeInput}
                 onkeydown={handleKeydown}
                 placeholder={activeMethod.media_type === 'recovery_code' ? 'XXXX-XXXXX' : '000000'}

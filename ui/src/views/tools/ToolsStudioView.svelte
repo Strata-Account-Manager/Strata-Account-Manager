@@ -1,7 +1,8 @@
 <!--
   25-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Clarify 0-live-accounts banner (local copy/Check Live remain available) and add toast feedback when cancelling an active batch job.
   - 1.0.7 (2026-12-15): Include copy_username, copy_password, and copy_credentials as status-agnostic local vault tools so expired UserPass accounts can still copy credentials safely.
   - 1.0.6 (2026-12-14): Allow selecting accounts in any status for Check Live Status and Get Cookies, highlight Variables support on both Change Display Name and Change Password, and display all 25 built-in tools.
   - 1.0.5 (2026-12-14): Add single-column mobile card grid and full-width search bar below 820px.
@@ -116,7 +117,14 @@
       <h1>{EN.tools.title}</h1>
       <p>{EN.tools.subtitle}</p>
     </div>
-    <button type="button" class="stop-btn" onclick={() => samApi.toolsCancelActiveBatch()}>
+    <button
+      type="button"
+      class="stop-btn"
+      onclick={async () => {
+        const res = await samApi.toolsCancelActiveBatch();
+        appStore.pushToast('info', res.ok && res.data ? 'Cancelled active batch execution.' : 'No batch job is currently running.');
+      }}
+    >
       {EN.tools.cancelBatch}
     </button>
   </header>
@@ -192,7 +200,7 @@
 
   {#if liveAccounts.length === 0}
     <div class="mode-notice locked-notice">
-      <strong>All tools are locked:</strong> No accounts are currently logged in with a valid <code>.ROBLOSECURITY</code> cookie. Failed, pending, or CAPTCHA-blocked accounts cannot run any tools.
+      <strong>Live Roblox API tools are locked:</strong> No accounts currently hold a valid <code>.ROBLOSECURITY</code> cookie. <strong>Check Live</strong>, <strong>Open Browser</strong>, and local <strong>Copy</strong> tools remain available.
     </div>
   {:else if multiSelected}
     <div class="mode-notice">

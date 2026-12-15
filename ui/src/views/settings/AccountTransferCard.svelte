@@ -2,8 +2,9 @@
   Settings card for 6-format portable Account Export & Import organized into two 3-button rows:
   Row 1 (Plain / Document): .tsv, .docx, .json
   Row 2 (Compressed Archives): .zip, .tar.gz, .zstd
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Support native iOS/Android 6-format account import via file input -> vaultImportAccountsBytes, hide desktop-only Open Exports Folder button on mobile, and use 2-column format grid below 480px.
   - 1.0.2 (2026-12-14): Remove unused code CSS selector for zero-warning svelte-check.
   - 1.0.1 (2026-12-14): Invoke native OS Save As and Open File dialogs directly via Rust commands for all 6 Export and Import buttons.
   - 1.0.0 (2026-12-14): Initial AccountTransferCard with 2x3 button layout, Export/Import mode switch, native OS file picker, and Exports folder launcher.
@@ -11,6 +12,7 @@
 <script lang="ts">
   import { samApi } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   interface FormatSpec {
     id: 'tsv' | 'docx' | 'json' | 'zip' | 'tar.gz' | 'zstd';
@@ -35,6 +37,8 @@
   let includeCookies = $state(true);
   let busy = $state(false);
   let lastResult = $state('');
+  let pendingMobileFormat = $state<FormatSpec | null>(null);
+  let mobileFileInput = $state<HTMLInputElement | null>(null);
 
   function formatBytes(n: number): string {
     if (n < 1024) return `${n} B`;
@@ -73,6 +77,12 @@
         appStore.pushToast('success', `Exported ${res.data.account_count} account(s) to ${res.data.file_name}.`);
         await appStore.refreshLogs();
       } else {
+        if (deviceProfile.isNativeMobile) {
+          pendingMobileFormat = fmt;
+          busy = false;
+          mobileFileInput?.click();
+          return;
+        }
         const res = await samApi.vaultImportAccountsWithDialog(fmt.id);
         if (!res.ok) {
           appStore.pushToast('error', res.error?.message ?? `Failed importing ${fmt.extLabel}.`);
@@ -85,6 +95,29 @@
         await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
         lastResult = `Imported ${res.data.imported_count} account(s) from ${res.data.file_name} (.${res.data.format}).`;
         appStore.pushToast('success', lastResult);
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleMobileFilePicked(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    const fmt = pendingMobileFormat;
+    input.value = '';
+    pendingMobileFormat = null;
+    if (!file || !fmt) return;
+    busy = true;
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const res = await samApi.vaultImportAccountsBytes(fmt.id, file.name, Array.from(buf));
+      if (res.ok && res.data) {
+        await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
+        lastResult = `Imported ${res.data.imported_count} account(s) from ${res.data.file_name} (.${res.data.format}).`;
+        appStore.pushToast('success', lastResult);
+      } else {
+        appStore.pushToast('error', res.error?.message ?? `Failed importing ${fmt.extLabel}.`);
       }
     } finally {
       busy = false;
@@ -166,8 +199,18 @@
     </div>
   </div>
 
+  <input
+    bind:this={mobileFileInput}
+    type="file"
+    class="hidden-file"
+    accept=".tsv,.docx,.json,.zip,.gz,.tgz,.zstd,.zst,*/*"
+    onchange={handleMobileFilePicked}
+  />
+
   <div class="card-foot">
-    <button type="button" class="btn ghost" onclick={openExportsDir}>Open Default Exports Folder</button>
+    {#if !deviceProfile.isNativeMobile}
+      <button type="button" class="btn ghost" onclick={openExportsDir}>Open Default Exports Folder</button>
+    {/if}
     {#if lastResult}
       <span class="status-ok">{lastResult}</span>
     {/if}
@@ -225,5 +268,10 @@
   .card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .btn { height: 34px; padding: 0 14px; border-radius: var(--sam-radius-sm); border: 1px solid var(--sam-border); font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
-  .status-ok { font-size: 12px; color: var(--sam-green); }
+  .status-ok { font-size: 12px; color: var(--sam-green); word-break: break-word; }
+  .hidden-file { display: none; }
+
+  @media (max-width: 480px) {
+    .fmt-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  }
 </style>

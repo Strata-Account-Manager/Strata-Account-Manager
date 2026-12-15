@@ -1,5 +1,6 @@
-// @version 1.0.1
+// @version 1.0.2
 // Changelog:
+// - 1.0.2 (2026-12-15): Guard parseArgs with try/catch, apply fitsSystemWindows for Android 15 edge-to-edge cutout clearance, and report cookie capture only when token is fresh.
 // - 1.0.1 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.0 (2026-12-14): Initial native Android WebView modal sheet with CookieManager .ROBLOSECURITY capture, automatic dismissal, and immediate WebView memory cleanup.
 
@@ -42,7 +43,12 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
     @SuppressLint("SetJavaScriptEnabled")
     @Command
     fun openBrowser(invoke: Invoke) {
-        val args = invoke.parseArgs(OpenBrowserArgs::class.java)
+        val args = try {
+            invoke.parseArgs(OpenBrowserArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid mobile browser arguments: ${ex.message ?: "parse error"}")
+            return
+        }
         activity.runOnUiThread {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
@@ -69,6 +75,7 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
         val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
             setBackgroundColor(Color.parseColor("#0B0E14"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -162,11 +169,13 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
 
         closeBtn.setOnClickListener {
             val found = extractRoblosecurity()
-            finishAndRelease(found != null, found)
+            val fresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
+            finishAndRelease(fresh, if (fresh) found else null)
         }
         dialog.setOnCancelListener {
             val found = extractRoblosecurity()
-            finishAndRelease(found != null, found)
+            val fresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
+            finishAndRelease(fresh, if (fresh) found else null)
         }
 
         webView.webViewClient = object : WebViewClient() {

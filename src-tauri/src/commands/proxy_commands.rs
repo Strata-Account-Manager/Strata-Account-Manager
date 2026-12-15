@@ -1,7 +1,8 @@
 //! Typed Tauri commands for Proxy Pool inventory, multi-line parser, parallel health probing, and assignment.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Purge deleted proxy from ProxyAssignmentResolver in proxy_delete and read Geo-IP probe URLs/timeout from ConfigRegistry.
 //! - 1.0.1 (2026-12-13): Align ProxyListParser::parse_lines, ProxyAssignmentResolver, and ProxyHealthProber signatures.
 //! - 1.0.0 (2026-12-13): Initial proxy_commands exposing secret-free ProxyViewDto, multi-check, pools, and collision-safe assignment.
 
@@ -134,6 +135,7 @@ pub async fn proxy_delete(
     let mut proxies = state.proxies.write().await;
     let before = proxies.len();
     proxies.retain(|p| p.id != proxy_id);
+    let _ = state.proxy_resolver.remove_profile(&proxy_id);
     Ok(SamCommandResponse::success(proxies.len() < before))
 }
 
@@ -154,12 +156,17 @@ pub async fn proxy_multi_check(
         }
     };
 
+    let (primary_geo, fallback_geo, timeout_ms) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.get_str("region.geo_ip_primary_url").unwrap_or("https://ipwho.is/").to_owned(),
+            cfg.get_str("region.geo_ip_fallback_url").unwrap_or("https://api.country.is/").to_owned(),
+            cfg.get_i64("region.geo_ip_timeout_ms").unwrap_or(5_000).clamp(1_000, 15_000) as u64,
+        )
+    };
     let prober = ProxyHealthProber::new(
-        vec![
-            "https://ipwho.is/".to_owned(),
-            "https://api.country.is/".to_owned(),
-        ],
-        5_000,
+        vec![primary_geo, fallback_geo],
+        timeout_ms,
         concurrency.unwrap_or(16).clamp(1, 64),
     );
 

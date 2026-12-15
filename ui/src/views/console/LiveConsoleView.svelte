@@ -1,7 +1,8 @@
 <!--
   Live Redacted Audit Console streaming English runtime logs.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Replace hardcoded dark log panel hex with theme-aware background variable for Clean Light compatibility.
   - 1.0.2 (2026-12-14): Make LiveConsoleView wrap log lines and scroll smoothly on compact mobile screens below 820px.
   - 1.0.1 (2026-12-14): Fix AuditEntry.category field, normalize uppercase level CSS class, and auto-refresh on mount.
   - 1.0.0 (2026-12-13): Initial LiveConsoleView displaying secret-scrubbed audit entries.
@@ -73,7 +74,7 @@
 
   .log-panel {
     flex: 1;
-    background: #08090d;
+    background: var(--sam-bg);
     border: 1px solid var(--sam-border-strong);
     border-radius: var(--sam-radius-md);
     padding: 14px;

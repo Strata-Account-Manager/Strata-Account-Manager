@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.16
+//! @version 1.0.17
 //! Changelog:
+//! - 1.0.17 (2026-12-15): Restrict portable exe-adjacent SAMData folder to Windows/unpacked Linux so macOS .app bundles and Mobile always use OS app_data_dir, and register vault_import_accounts_bytes.
 //! - 1.0.16 (2026-12-15): Register sync_confirm_peer_disconnect, sync_dismiss_disconnect_notice, and opt-in Debug Lab commands.
 //! - 1.0.15 (2026-12-14): Register native mobile browser plugin on iOS/Android, spawn continuous 6h cookie refresh runtime, and register challenge queue + batch copy commands.
 //! - 1.0.14 (2026-12-14): Pass `AppHandle` to `sync_runtime::spawn_device_sync_runtime` for live frontend pairing & vault merge event emission.
@@ -43,15 +44,22 @@ fn get_runtime_identity() -> String {
     sam_core::runtime_identity()
 }
 
-/// Resolves a zero-install portable `SAMData/` folder next to the executable when writable,
-/// falling back to the OS app data directory on read-only installs.
+/// Resolves a zero-install portable `SAMData/` folder next to the executable on Windows (and
+/// unpacked Linux binaries), while always using OS `app_data_dir()` on macOS, iOS, and Android
+/// so signed `.app` bundles and mobile sandboxes are never polluted.
 fn resolve_portable_data_dir(app: &tauri::App) -> PathBuf {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     if let Ok(exe_path) = std::env::current_exe()
         && let Some(exe_dir) = exe_path.parent()
     {
-        let portable = exe_dir.join("SAMData");
-        if std::fs::create_dir_all(&portable).is_ok() {
-            return portable;
+        let dir_str = exe_dir.to_string_lossy();
+        let allow_portable = cfg!(target_os = "windows")
+            || (!dir_str.starts_with("/usr") && !dir_str.starts_with("/tmp/.mount_"));
+        if allow_portable {
+            let portable = exe_dir.join("SAMData");
+            if std::fs::create_dir_all(&portable).is_ok() {
+                return portable;
+            }
         }
     }
     app.path()
@@ -95,6 +103,7 @@ pub fn run() {
             vault_commands::vault_import_external_bundle,
             transfer_commands::vault_export_accounts_with_dialog,
             transfer_commands::vault_import_accounts_with_dialog,
+            transfer_commands::vault_import_accounts_bytes,
             transfer_commands::system_open_exports_folder,
             // Auth, VietnamLoginGuard, Isolated WebView & Quick Login
             auth_commands::auth_check_vietnam_guard,

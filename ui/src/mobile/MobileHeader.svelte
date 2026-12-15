@@ -1,7 +1,8 @@
 <!--
   Native-style iOS & Android frosted top bar with automatic safe-area notch / Dynamic Island insets.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Use theme-aware surface variable for Clean Light readability and force cache-busting Geo-IP recheck on region chip tap.
   - 1.0.2 (2026-12-15): Add Debug Lab title, red disconnect alert indicator on P2P chip when a peer disconnected, and quick DBG chip in Debug Mode.
   - 1.0.1 (2026-12-14): Add Android status-bar top inset safeguard and compact 360px phone header refinement without changing iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileHeader designed specifically for iOS and Android screens without desktop clutter.
@@ -49,7 +50,7 @@
       class="region-chip"
       class:warn={appStore.regionCountry === 'VN'}
       class:safe={appStore.regionCountry !== 'VN' && appStore.regionCountry !== 'UNKNOWN'}
-      onclick={() => appStore.refreshRegionStatus()}
+      onclick={() => appStore.refreshRegionStatus(true)}
     >
       <span class="dot"></span>
       {#if appStore.regionCountry === 'VN'}
@@ -87,7 +88,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    background: rgba(12, 13, 18, 0.88);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border-bottom: 1px solid var(--sam-border);
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);

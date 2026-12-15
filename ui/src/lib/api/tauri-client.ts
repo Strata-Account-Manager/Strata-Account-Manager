@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.14
+ * @version 1.0.15
  * Changelog:
+ * - 1.0.15 (2026-12-15): Add vaultImportAccountsBytes IPC binding for native iOS/Android 6-format account import.
  * - 1.0.14 (2026-12-15): Add PeerConnectionStatus, RevokedPeerNotice, syncConfirmPeerDisconnect, syncDismissDisconnectNotice, Debug Lab IPC bindings, and lightweight opt-in IPC latency telemetry.
  * - 1.0.13 (2026-12-14): Add optional batch uses parameter to authIssueVnContinueOnce and fix serversListUniversePlaces field name (`id` matching Rust UniverseSubPlace).
  * - 1.0.12 (2026-12-14): Add typed bindings for multi-account batch copy (tools_run_copy_batch) and global 7-method interactive 2FA challenge queue (challenge_list_pending, challenge_send_code, challenge_submit_and_replay, challenge_dismiss).
@@ -533,6 +534,12 @@ export const samApi = {
   vaultImportAccountsWithDialog: (format: string) =>
     callCommand<ImportTransferResultDto | null>('vault_import_accounts_with_dialog', {
       format,
+    }),
+  vaultImportAccountsBytes: (format: string, fileName: string, bytes: number[]) =>
+    callCommand<ImportTransferResultDto>('vault_import_accounts_bytes', {
+      format,
+      fileName,
+      bytes,
     }),
   systemOpenExportsFolder: () => callCommand<string>('system_open_exports_folder'),
 

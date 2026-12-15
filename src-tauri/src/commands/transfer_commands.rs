@@ -1,7 +1,8 @@
 //! Typed Tauri IPC commands for 6-format portable account export & import with native OS Save/Open dialogs.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Add vault_import_accounts_bytes (32 MiB cap) so iOS and Android can import all 6 portable formats via native mobile file pickers.
 //! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after account export and import.
 //! - 1.0.2 (2026-12-14): Add mobile fallback cfg branch in system_open_exports_folder so Android/iOS targets compile cleanly.
 //! - 1.0.1 (2026-12-14): Add native OS Save As (`vault_export_accounts_with_dialog`) and Open File (`vault_import_accounts_with_dialog`) commands via `rfd` so users can choose any path.
@@ -173,6 +174,28 @@ pub async fn vault_export_accounts_with_dialog(
     Ok(SamCommandResponse::success(Some(dto)))
 }
 
+async fn import_transfer_payload(
+    app: AppHandle,
+    state: &SamAppState,
+    fmt: AccountTransferFormat,
+    raw_bytes: &[u8],
+    file_name: String,
+) -> Result<ImportTransferResultDto, SamError> {
+    let store = state.require_vault().await?;
+    let records = AccountTransferCodec::import_bytes(raw_bytes, fmt)?;
+    if records.is_empty() {
+        return Err(SamError::invalid_input("No valid accounts were found inside the selected file"));
+    }
+    let mut imported_count = 0usize;
+    for rec in records {
+        store.upsert_atomic(rec).await?;
+        imported_count += 1;
+    }
+    state.record_audit(AuditLevel::Info, "transfer", &format!("Imported {imported_count} account(s) from {file_name} (.{})", fmt.extension())).await;
+    trigger_sync_signal(app, state, "account_import");
+    Ok(ImportTransferResultDto { imported_count, format: fmt.extension().to_owned(), file_name })
+}
+
 /// Opens a native OS Open File dialog filtered to `format`, parses accounts, and saves them into the vault.
 /// Returns `Ok(success(None))` cleanly when the user cancels the dialog.
 #[tauri::command]
@@ -181,73 +204,48 @@ pub async fn vault_import_accounts_with_dialog(
     state: State<'_, SamAppState>,
     format: String,
 ) -> Result<SamCommandResponse<Option<ImportTransferResultDto>>, ()> {
-    let fmt = match AccountTransferFormat::parse(&format) {
-        Ok(f) => f,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    let store = match state.require_vault().await {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-
-    let default_dir = state.data_dir.join("Exports");
+    let fmt = match AccountTransferFormat::parse(&format) { Ok(f) => f, Err(err) => return Ok(SamCommandResponse::failure(err)) };
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let picked = {
+        let default_dir = state.data_dir.join("Exports");
         let (filter_name, exts) = dialog_filter_for(fmt);
         let mut dlg = rfd::AsyncFileDialog::new()
             .set_title(format!("Import Accounts (.{})", fmt.extension()))
             .add_filter(filter_name, exts)
             .add_filter("All Files (*.*)", &["*"]);
-        if default_dir.is_dir() {
-            dlg = dlg.set_directory(&default_dir);
-        }
+        if default_dir.is_dir() { dlg = dlg.set_directory(&default_dir); }
         dlg.pick_file().await.map(|h| h.path().to_path_buf())
     };
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let picked: Option<PathBuf> = None;
 
-    let Some(src_path) = picked else {
-        return Ok(SamCommandResponse::success(None));
-    };
-
+    let Some(src_path) = picked else { return Ok(SamCommandResponse::success(None)); };
     let raw_bytes = match std::fs::read(&src_path) {
         Ok(b) => b,
-        Err(err) => {
-            return Ok(SamCommandResponse::failure(SamError::storage_io(format!(
-                "Failed reading selected file: {err}"
-            ))));
-        }
+        Err(err) => return Ok(SamCommandResponse::failure(SamError::storage_io(format!("Failed reading selected file: {err}")))),
     };
-    let records = match AccountTransferCodec::import_bytes(&raw_bytes, fmt) {
-        Ok(r) => r,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    if records.is_empty() {
-        return Ok(SamCommandResponse::failure(SamError::invalid_input(
-            "No valid accounts were found inside the selected file",
-        )));
+    let file_name = src_path.file_name().and_then(|n| n.to_str()).unwrap_or("import").to_owned();
+    match import_transfer_payload(app, &state, fmt, &raw_bytes, file_name).await {
+        Ok(dto) => Ok(SamCommandResponse::success(Some(dto))),
+        Err(err) => Ok(SamCommandResponse::failure(err)),
     }
+}
 
-    let mut imported_count = 0usize;
-    for rec in records {
-        if let Err(err) = store.upsert_atomic(rec).await {
-            return Ok(SamCommandResponse::failure(err));
-        }
-        imported_count += 1;
+/// Imports portable account bytes directly (used by iOS/Android file pickers for all 6 formats).
+#[tauri::command]
+pub async fn vault_import_accounts_bytes(
+    app: AppHandle,
+    state: State<'_, SamAppState>,
+    format: String,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<SamCommandResponse<ImportTransferResultDto>, ()> {
+    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
+        return Ok(SamCommandResponse::failure(SamError::invalid_input("Import file is empty or exceeds 32 MiB limit")));
     }
-
-    let file_name = src_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("import")
-        .to_owned();
-    state.record_audit(AuditLevel::Info, "transfer", &format!("Imported {imported_count} account(s) from {file_name} (.{})", fmt.extension())).await;
-    trigger_sync_signal(app, &state, "account_import");
-    Ok(SamCommandResponse::success(Some(ImportTransferResultDto {
-        imported_count,
-        format: fmt.extension().to_owned(),
-        file_name,
-    })))
+    let fmt = match AccountTransferFormat::parse(&format) { Ok(f) => f, Err(err) => return Ok(SamCommandResponse::failure(err)) };
+    let clean_name = if file_name.trim().is_empty() { format!("import.{}", fmt.extension()) } else { file_name.trim().to_owned() };
+    Ok(SamCommandResponse::from_result(import_transfer_payload(app, &state, fmt, &bytes, clean_name).await))
 }
 
 /// Opens the portable `SAMData/Exports/` directory in the host OS file manager.

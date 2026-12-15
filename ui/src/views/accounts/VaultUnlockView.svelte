@@ -1,7 +1,8 @@
 <!--
   Redesigned sleek Dark Minimalist encrypted Vault unlock screen with Master Password (Argon2id) and Windows DPAPI modes.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Use dynamic OS keyringLabel in empty-password error, mark master password data-no-persist, and replace hardcoded dark surfaces for Clean Light compatibility.
   - 1.0.2 (2026-12-14): Show OS-accurate keystore label (iOS Keychain / Android Keystore / macOS Keychain / Linux Secret Service / Windows DPAPI) and make lock screen touch-scrollable on compact mobile viewports.
   - 1.0.1 (2026-12-13): Full visual redesign with Strata emblem, explicit Argon2id vs Windows DPAPI mode switch, and refined glass aesthetics.
   - 1.0.0 (2026-12-13): Initial VaultUnlockView supporting master password or OS key unlock.
@@ -44,7 +45,7 @@
   async function handleUnlock(e: SubmitEvent) {
     e.preventDefault();
     if (mode === 'password' && !password.trim()) {
-      errorMsg = 'Enter your master password or switch to Windows DPAPI mode.';
+      errorMsg = `Enter your master password or switch to ${keyringLabel}.`;
       return;
     }
     busy = true;
@@ -111,6 +112,7 @@
           bind:value={password}
           placeholder={EN.vault.passwordPlaceholder}
           autocomplete="current-password"
+          data-no-persist="true"
         />
         <button type="button" class="eye-btn" onclick={() => (showPassword = !showPassword)}>
           {showPassword ? 'Hide' : 'Show'}
@@ -162,7 +164,7 @@
   .lock-card {
     width: 100%;
     max-width: 470px;
-    background: rgba(16, 17, 22, 0.88);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border: 1px solid var(--sam-border-strong);
     border-radius: 26px;
     padding: 34px 32px 26px;
@@ -252,7 +254,7 @@
     padding: 0 14px;
     border-radius: 12px;
     border: 1px solid var(--sam-border-strong);
-    background: #08090e;
+    background: var(--sam-bg);
     color: var(--sam-ink);
     font-size: 14px;
     outline: none;

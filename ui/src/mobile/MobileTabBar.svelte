@@ -1,8 +1,9 @@
 <!--
   Native 5-tab iOS/Android bottom navigation bar with slide-up More sheet for secondary workspaces.
   Fits cleanly on every screen width from 360px Android / 375px iPhone SE up to iPad Tablets with zero clipping.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Use theme-aware surface variables on tabbar and More bottom sheet for Clean Light theme readability.
   - 1.0.2 (2026-12-15): Show red disconnect badge on Sync tab when disconnectedPeerCount > 0 and include Debug Lab inside More sheet when Debug Mode is active.
   - 1.0.1 (2026-12-14): Add Android gesture/3-button bottom nav breathing room and explicit Material 48dp tab tap height without altering iOS layout.
   - 1.0.0 (2026-12-14): Initial MobileTabBar with crisp inline SVG icons, safe-area home bar spacing, and slide-up More sheet.
@@ -125,7 +126,7 @@
     padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px));
     padding-left: max(6px, env(safe-area-inset-left, 0px));
     padding-right: max(6px, env(safe-area-inset-right, 0px));
-    background: rgba(12, 13, 18, 0.94);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border-top: 1px solid var(--sam-border-strong);
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
@@ -213,7 +214,7 @@
     width: 100%;
     max-width: 600px;
     margin: 0 auto;
-    background: #12141c;
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border-top: 1px solid var(--sam-border-strong);
     border-radius: 22px 22px 0 0;
     padding: 10px 16px calc(18px + env(safe-area-inset-bottom, 0px));

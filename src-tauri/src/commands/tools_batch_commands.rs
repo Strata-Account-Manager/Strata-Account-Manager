@@ -1,7 +1,8 @@
 //! Batch account tool execution Tauri commands with real-time progress events and cancellation.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Continue batch progress emitter on broadcast RecvError::Lagged and trigger instant multi-device sync after batch tool updates.
 //! - 1.0.6 (2026-12-14): Emit sam://vault-updated when batch tool execution finishes so live account status dots refresh automatically.
 //! - 1.0.5 (2026-12-14): Queue per-account interactive 2FA challenges during batch execution via capture_pending_challenge_if_any.
 //! - 1.0.4 (2026-12-14): Enforce single-account tool capacity guard on backend and pass per-account 1-based `_batch_index` for dynamic display name templates.
@@ -10,6 +11,7 @@
 //! - 1.0.1 (2026-12-13): Align BatchToolRunner::run and broadcast subscribe() event streaming with sam-core.
 
 use crate::commands::challenge_commands::capture_pending_challenge_if_any;
+use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::tool_executor::{ToolEndpoints, execute_tool_for_account, extract_override_token};
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::error::SamError;
@@ -67,8 +69,14 @@ async fn dispatch_batch(
     let mut rx = runner.subscribe();
     let app_clone = app.clone();
     let emitter = tokio::spawn(async move {
-        while let Ok(ev) = rx.recv().await {
-            let _ = app_clone.emit("sam://batch-progress", &ev);
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    let _ = app_clone.emit("sam://batch-progress", &ev);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
         }
     });
 
@@ -122,6 +130,9 @@ async fn dispatch_batch(
     emitter.abort();
     *state.active_batch_cancel.write().await = None;
     let _ = app.emit("sam://vault-updated", ());
+    if report.total > 0 {
+        trigger_sync_signal(app, state, "batch_tools");
+    }
     Ok(SamCommandResponse::success(report))
 }
 

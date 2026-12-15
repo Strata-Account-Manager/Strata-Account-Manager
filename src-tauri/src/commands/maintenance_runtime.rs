@@ -3,8 +3,9 @@
 //! Runs strictly while the encrypted vault is unlocked, honors each account's `no_cookie_refresh`
 //! flag, emits `sam://vault-updated` when sessions refresh, and stops cleanly on app exit.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Emit sam://vault-updated and sync signal when background cookie refresh demotes failed/expired accounts as well as refreshed ones.
 //! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.0 (2026-12-14): Initial continuous background cookie refresh scheduler wired to SamAppState.
 
@@ -79,7 +80,7 @@ async fn run_refresh_tick(app: &AppHandle, state: &SamAppState) -> u64 {
         )
         .await;
 
-    if report.refreshed > 0 {
+    if report.refreshed > 0 || report.failed > 0 {
         let _ = app.emit("sam://vault-updated", ());
         trigger_sync_signal(app.clone(), state, "cookie_refresh");
     }

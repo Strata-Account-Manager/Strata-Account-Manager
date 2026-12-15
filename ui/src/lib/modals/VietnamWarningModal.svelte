@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Add Cancel button and Escape key dismissal to VietnamWarningModal.
   - 1.0.2 (2026-12-14): Forward bounded batch count (`vietnamPendingUses`) to authIssueVnContinueOnce and reset after consumption.
   - 1.0.1 (2026-12-14): Stack metadata grid and buttons cleanly on mobile viewports below 820px with touch-scrollable overlay.
   - 1.0.0 (2026-12-13): Initial VietnamWarningModal with Configure Proxy, Re-check Connection, and one-time Continue Anyway actions.
@@ -47,13 +48,19 @@
     }
   }
 
-  function configureProxy() {
+  function dismissModal() {
     appStore.vietnamAdvisory = null;
     appStore.vietnamPendingCallback = null;
     appStore.vietnamPendingUses = 1;
+  }
+
+  function configureProxy() {
+    dismissModal();
     appStore.activeTab = 'proxies';
   }
 </script>
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && appStore.vietnamAdvisory) dismissModal(); }} />
 
 {#if appStore.vietnamAdvisory}
   <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="vn-modal-title">
@@ -86,6 +93,9 @@
         </button>
         <button type="button" class="btn ghost" onclick={continueAnywayOnce}>
           {EN.modals.vnContinueOnce}
+        </button>
+        <button type="button" class="btn secondary" onclick={dismissModal}>
+          Cancel
         </button>
       </div>
     </div>

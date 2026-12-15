@@ -1,7 +1,8 @@
 <!--
   Purpose-built Mobile Vault Unlock screen adapting cleanly to iPhone SE (375px), Pro Max (430px), Android, and Tablets.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-15): Mark master password input data-no-persist and use theme-aware surface/input backgrounds for Clean Light compatibility.
   - 1.0.0 (2026-12-14): Initial MobileVaultUnlock with OS-accurate iOS Keychain / Android Keystore labeling and thumb-friendly controls.
 -->
 <script lang="ts">
@@ -72,6 +73,7 @@
           bind:value={password}
           placeholder="Enter master password…"
           autocomplete="current-password"
+          data-no-persist="true"
         />
         <button type="button" class="toggle-btn" onclick={() => (showPassword = !showPassword)}>
           {showPassword ? 'Hide' : 'Show'}
@@ -122,7 +124,7 @@
   .card {
     width: 100%;
     max-width: 460px;
-    background: rgba(16, 17, 22, 0.92);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border: 1px solid var(--sam-border-strong);
     border-radius: 22px;
     padding: 22px 18px 20px;
@@ -195,7 +197,7 @@
     padding: 0 14px;
     border-radius: 12px;
     border: 1px solid var(--sam-border-strong);
-    background: #08090e;
+    background: var(--sam-bg);
     color: var(--sam-ink);
     outline: none;
   }

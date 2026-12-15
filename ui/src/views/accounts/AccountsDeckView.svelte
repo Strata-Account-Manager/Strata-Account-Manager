@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.8
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-15): Surface launcher and delete error toasts cleanly and replace hardcoded dark launch-dock background with theme-aware surface variable.
   - 1.0.8 (2026-12-15): Require native confirmation modal before Delete Selected and optimize large account lists with content-visibility: auto.
   - 1.0.7 (2026-12-14): Unlock per-card Copy Password and Copy User:Pass buttons for expired UserPass accounts (cookie-only accounts still trigger strict English WARN + Popup).
   - 1.0.6 (2026-12-14): Unlock Open Browser for all account states (CAPTCHA/expired recovery), unlock Check Live across all selected/filtered accounts, and add multi-account batch copy actions (User:Pass, Full Credentials, Password) 1-per-line.
@@ -98,6 +99,7 @@
       vipResolved = r.data;
     }
     let okCount = 0;
+    let lastErr = '';
     for (const id of ids) {
       const acc = appStore.accounts.find((a) => a.account_id === id);
       const effectivePlace = placeId || vipResolved?.place_id || acc?.saved_place_id || 0;
@@ -114,9 +116,14 @@
           : { mode: 'place', place_id: effectivePlace, is_teleport: false };
       const res = await samApi.launcherLaunchAccount(id, target);
       if (res.ok) okCount += 1;
+      else if (res.error?.message) lastErr = res.error.message;
     }
     if (okCount === 0 && !placeId && !vipResolved?.place_id) {
       appStore.pushToast('warn', 'Enter a Place ID, VIP link, or set a per-account Saved Place ID first.');
+      return;
+    }
+    if (okCount === 0 && lastErr) {
+      appStore.pushToast('error', lastErr);
       return;
     }
     appStore.pushToast('info', `Dispatched ${okCount}/${ids.length} client launch(es).`);
@@ -137,6 +144,8 @@
       appStore.selectedAccountIds = [];
       await appStore.refreshAccounts();
       appStore.pushToast('info', `Removed ${res.data ?? 0} account(s).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed deleting selected accounts.');
     }
   }
 
@@ -474,7 +483,7 @@
     gap: 10px;
     padding: 12px 16px;
     border-radius: var(--sam-radius-md);
-    background: rgba(16, 17, 22, 0.92);
+    background: var(--sam-surface-elevated, var(--sam-surface));
     border: 1px solid var(--sam-border-strong);
   }
   .dock-label { font-size: 12px; font-weight: 600; color: var(--sam-blue); white-space: nowrap; }

@@ -1,7 +1,8 @@
 //! Pure-Rust Windows process inspector using `NtQueryInformationProcess` and NT file handles.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add explicit kernel-buffer bounds check before reading UNICODE_STRING UTF-16 slice in read_command_line.
 //! - 1.0.2 (2026-12-13): Scope unsafe_code lint strictly to isolated Win32 process FFI submodule.
 //! - 1.0.1 (2026-12-13): Delegate open log file discovery to nt_file_scanner.
 //! - 1.0.0 (2026-12-13): Initial Win32ProcessInspector replacing WMI and external handle tools.
@@ -196,7 +197,14 @@ mod win_proc {
                 return Ok(String::new());
             }
             let u16_len = (ustr.length / 2) as usize;
-            // SAFETY: `ustr.buffer` points inside `buf` for `u16_len` UTF-16 code units.
+            let buf_start = buf.as_ptr() as usize;
+            let buf_end = buf_start.saturating_add(buf.len());
+            let ptr_addr = ustr.buffer as usize;
+            let byte_len = u16_len.saturating_mul(2);
+            if ptr_addr < buf_start || ptr_addr.saturating_add(byte_len) > buf_end {
+                return Ok(String::new());
+            }
+            // SAFETY: Bounds check above proves `[ustr.buffer .. +byte_len]` lies strictly inside `buf`.
             let slice = unsafe { core::slice::from_raw_parts(ustr.buffer, u16_len) };
             return Ok(OsString::from_wide(slice).to_string_lossy().into_owned());
         }

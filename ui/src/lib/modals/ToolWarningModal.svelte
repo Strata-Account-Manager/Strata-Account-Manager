@@ -1,8 +1,9 @@
 <!--
   English warning popup modal shown when a password-dependent tool (such as Copy Password or Change Password)
   is invoked on an account signed in via Cookie, Quick Login, or Browser Interactive session.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Add Escape key dismissal to ToolWarningModal.
   - 1.0.2 (2026-12-14): Stack detail grid cleanly on narrow mobile viewports below 820px.
   - 1.0.1 (2026-12-13): Bind tool_id and actual_login_source directly from backend ToolWarningPopup.
   - 1.0.0 (2026-12-13): Initial ToolWarningModal enforcing clear user feedback for credential-dependent tools.
@@ -11,6 +12,8 @@
   import { EN } from '../i18n/en';
   import { appStore } from '../stores/app-state.svelte';
 </script>
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && appStore.toolWarning) appStore.toolWarning = null; }} />
 
 {#if appStore.toolWarning}
   <div class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="tool-warn-title">

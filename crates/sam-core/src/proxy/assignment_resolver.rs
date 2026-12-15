@@ -3,8 +3,9 @@
 //! Precedence order:
 //! `Dedicated > BatchOverride > Pool > Shared > GlobalDefault > Direct (or fail-closed)`.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Add remove_profile() so deleting a proxy purges routing state, pool references, and stale assignments cleanly.
 //! - 1.0.1 (2026-12-13): Extract ProxyRouter trait and transport types into proxy/router_contract.rs.
 //! - 1.0.0 (2026-12-13): Initial ProxyRouter trait and thread-safe ProxyAssignmentResolver.
 
@@ -58,6 +59,20 @@ impl ProxyAssignmentResolver {
             .map_err(|_| SamError::internal("Proxy resolver state lock was poisoned"))?;
         guard.profiles.insert(profile.id.clone(), profile);
         Ok(())
+    }
+
+    /// Removes a [`ProxyProfile`] and purges any stale assignments or pool/default references.
+    pub fn remove_profile(&self, proxy_id: &str) -> SamResult<bool> {
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| SamError::internal("Proxy resolver state lock was poisoned"))?;
+        let existed = guard.profiles.remove(proxy_id).is_some();
+        if guard.default_proxy_id.as_deref() == Some(proxy_id) { guard.default_proxy_id = None; }
+        if guard.batch_override_proxy_id.as_deref() == Some(proxy_id) { guard.batch_override_proxy_id = None; }
+        for pool in guard.pools.values_mut() { pool.proxy_ids.retain(|id| id != proxy_id); }
+        guard.assignments.retain(|_, a| a.proxy_id.as_deref() != Some(proxy_id));
+        Ok(existed)
     }
 
     /// Registers or updates a [`ProxyPoolConfig`].

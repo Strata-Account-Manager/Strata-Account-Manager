@@ -1,5 +1,6 @@
-// @version 1.0.2
+// @version 1.0.3
 // Changelog:
+// - 1.0.3 (2026-12-15): Avoid reporting unchanged existingCookie as freshly captured when closing a live session manually.
 // - 1.0.2 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.1 (2026-12-14): Mark @_cdecl initPlugin public for modern Xcode release linking, return strongly typed Encodable MobileBrowserResult, and use allowsContentJavaScript for iOS 15+.
 // - 1.0.0 (2026-12-14): Initial native iOS WKWebView modal sheet with nonPersistent cookie store, automatic .ROBLOSECURITY capture, dismissal, and RAM release.
@@ -167,7 +168,7 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
                 }
             } else if forceComplete {
                 DispatchQueue.main.async {
-                    self.finishAndRelease(captured: token != nil, cookie: token)
+                    self.finishAndRelease(captured: isFresh, cookie: isFresh ? token : nil)
                 }
             }
         }
