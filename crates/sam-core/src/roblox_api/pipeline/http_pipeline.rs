@@ -1,7 +1,8 @@
 //! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, HBA BAT signing, CSRF, and 2FA replay.
 //!
-//! @version 1.0.9
+//! @version 1.0.10
 //! Changelog:
+//! - 1.0.10 (2026-12-15): Use ErrorCode::NetworkFailure for stale keep-alive fallback and prefix unused transport parameter with underscore.
 //! - 1.0.9 (2026-12-15): Reuse original VPN/proxy-aware client inside LiveChallengeSession, match staged replay headers by challenged (method, url), and add automatic 1-time fresh-client recovery on stale keep-alive sockets.
 //! - 1.0.8 (2026-12-15): Integrate PipelineSessionHooks for automatic per-account x-bound-auth-token + companion cookie injection across all tools and global passive Set-Cookie rotation persistence.
 //! - 1.0.7 (2026-12-15): Delegate per-account session maps to PipelineSessionStore in challenge_session.rs to stay well below 300 production lines.
@@ -141,7 +142,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             .execute_with_client(&session.client, &session.cookie_jar, None, request, session.resolved_proxy_id.clone())
             .await;
         if let Err(ref err) = result
-            && err.code() == ErrorCode::Network
+            && err.code() == ErrorCode::NetworkFailure
             && let Ok(transport) = self.proxy_router.resolve_for_account(request.account_id)
             && let Ok(fresh_client) = self.transport_factory.build_fresh_client_for(&transport)
         {
@@ -183,7 +184,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         &self,
         client: &reqwest::Client,
         cookie_jar: &SessionCookieJar,
-        transport: Option<&crate::proxy::ResolvedTransport>,
+        _transport: Option<&crate::proxy::ResolvedTransport>,
         request: &PipelineRequest,
         resolved_proxy_id: Option<String>,
     ) -> SamResult<PipelineResponse> {
