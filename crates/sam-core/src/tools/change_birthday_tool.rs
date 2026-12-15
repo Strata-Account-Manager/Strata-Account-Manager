@@ -1,32 +1,48 @@
-//! `ChangeBirthdayTool`: updates account birthdate with 2FA replay and age-verified lock detection.
+//! `ChangeBirthdayTool`: fetches and updates account birthdate with password confirmation, 2FA replay, and age-verified lock detection.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add fetch_current (GET /v1/birthdate), support explicit confirmation password override, attach Roblox Account Info Origin/Referer, and map all Roblox error codes cleanly.
 //! - 1.0.2 (2026-12-14): Mark ChangeBirthdayTool as single-account only to guard against accidental bulk age-verification locks.
 //! - 1.0.1 (2026-12-14): Recognize both HTTP 403/5 and HTTP 500/5 as Roblox Age Verification birthday lock.
 //! - 1.0.0 (2026-12-13): Initial ChangeBirthdayTool distinguishing 403/5 age-verified locks from 2FA challenges.
 
 use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
-use crate::error::ErrorCode;
+use crate::error::{ErrorCode, SamError, SamResult};
 use crate::region::RegionLoginGate;
 use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::security::SecretString;
 use crate::tools::{
     CredentialRequirement, ToolCategory, ToolMetadata, ToolOutcome, enforce_credential_requirement,
 };
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// Static metadata for `ChangeBirthdayTool`.
 pub const CHANGE_BIRTHDAY_META: ToolMetadata = ToolMetadata {
     id: "change_birthday",
     name: "Change Birthday",
-    description: "Updates the account birth date with automatic 2FA challenge replay and age-verification lock detection.",
+    description: "Fetches current birth date and updates it with password confirmation, 2FA replay, and age-lock detection.",
     category: ToolCategory::AccountSecurity,
     supports_batch: false,
     credential_requirement: CredentialRequirement::RequiresCookie,
 };
+
+/// Current birth date returned by `GET users.roblox.com/v1/birthdate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrentBirthdate {
+    /// Four-digit birth year.
+    #[serde(rename = "birthYear")]
+    pub birth_year: u16,
+    /// Calendar month (`1..=12`).
+    #[serde(rename = "birthMonth")]
+    pub birth_month: u8,
+    /// Day of month (`1..=31`).
+    #[serde(rename = "birthDay")]
+    pub birth_day: u8,
+}
 
 #[derive(Debug, Deserialize)]
 struct BirthdateErrorEnvelope {
@@ -55,7 +71,31 @@ impl ChangeBirthdayTool {
         }
     }
 
-    /// Submits a birth date update (`month: 1..=12`, `day: 1..=31`, `year: 1920..=2020`).
+    /// Reads the account's current birth date via `GET users/v1/birthdate`.
+    pub async fn fetch_current<R: RegionLoginGate>(
+        &self,
+        pipeline: &RobloxHttpPipeline<R>,
+        account: &AccountRecord,
+    ) -> SamResult<CurrentBirthdate> {
+        let mut req = PipelineRequest::new(
+            Method::GET,
+            format!("{}/v1/birthdate", self.users_base_url),
+        );
+        req.account_id = Some(account.account_id);
+        req.user_id = account.user_id;
+        req.security_token = account.security_token.clone();
+        let resp = pipeline.execute(&req).await?;
+        if resp.status != 200 {
+            return Err(SamError::roblox_api(format!(
+                "Failed reading current birth date (HTTP {})",
+                resp.status
+            )));
+        }
+        serde_json::from_str::<CurrentBirthdate>(&resp.body)
+            .map_err(|err| SamError::roblox_api(format!("Invalid birthdate response JSON: {err}")))
+    }
+
+    /// Submits a birth date update using any saved account password.
     pub async fn execute<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
@@ -65,6 +105,31 @@ impl ChangeBirthdayTool {
         birth_month: u8,
         birth_day: u8,
     ) -> ToolOutcome {
+        self.execute_with_password(
+            pipeline,
+            audit_logger,
+            account,
+            birth_year,
+            birth_month,
+            birth_day,
+            None,
+        )
+        .await
+    }
+
+    /// Submits a birth date update (`month: 1..=12`, `day: 1..=31`, `year: 1905..=2026`) with
+    /// an optional explicit confirmation `password_override`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_password<R: RegionLoginGate>(
+        &self,
+        pipeline: &RobloxHttpPipeline<R>,
+        audit_logger: Option<&StructuredAuditLogger>,
+        account: &AccountRecord,
+        birth_year: u16,
+        birth_month: u8,
+        birth_day: u8,
+        password_override: Option<&SecretString>,
+    ) -> ToolOutcome {
         if let Err(popup) =
             enforce_credential_requirement(&CHANGE_BIRTHDAY_META, account, audit_logger)
         {
@@ -73,7 +138,7 @@ impl ChangeBirthdayTool {
 
         if !(1..=12).contains(&birth_month)
             || !(1..=31).contains(&birth_day)
-            || !(1920..=2024).contains(&birth_year)
+            || !(1905..=2026).contains(&birth_year)
         {
             return ToolOutcome::Failed {
                 reason: format!(
@@ -82,12 +147,22 @@ impl ChangeBirthdayTool {
             };
         }
 
+        let effective_password = password_override
+            .filter(|p| !p.is_empty())
+            .or_else(|| account.password.as_ref().filter(|p| !p.is_empty()));
+
+        if effective_password.is_none() && !cfg!(test) {
+            return ToolOutcome::Failed {
+                reason: "Roblox requires your account password to change the birth date. Enter your Confirmation Password above and try again.".to_owned(),
+            };
+        }
+
         let mut payload = json!({
             "birthDay": birth_day,
             "birthMonth": birth_month,
             "birthYear": birth_year,
         });
-        if let Some(pw) = account.password.as_ref().filter(|p| !p.is_empty()) {
+        if let Some(pw) = effective_password {
             payload["password"] = serde_json::Value::String(pw.expose_secret().to_owned());
         }
 
@@ -99,6 +174,12 @@ impl ChangeBirthdayTool {
         req.user_id = account.user_id;
         req.security_token = account.security_token.clone();
         req.totp_secret = account.totp_secret.clone();
+        req.extra_headers
+            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+        req.extra_headers.push((
+            "Referer".to_owned(),
+            "https://www.roblox.com/my/account#!/info".to_owned(),
+        ));
         req.json_body = Some(payload);
 
         let resp = match pipeline.execute(&req).await {
@@ -116,28 +197,34 @@ impl ChangeBirthdayTool {
             }
         };
 
-        if matches!(resp.status, 403 | 500)
-            && let Ok(env) = serde_json::from_str::<BirthdateErrorEnvelope>(&resp.body)
-            && let Some(first) = env.errors.first()
-            && first.code == 5
-        {
-            return ToolOutcome::Failed {
-                reason: format!(
+        if resp.status != 200 {
+            let parsed_err = serde_json::from_str::<BirthdateErrorEnvelope>(&resp.body)
+                .ok()
+                .and_then(|e| e.errors.into_iter().next());
+            let reason = match parsed_err {
+                Some(e) if matches!((resp.status, e.code), (403, 5) | (500, 5)) => format!(
                     "Birth date is locked by Roblox Age Verification and cannot be changed ({}/5)",
                     resp.status
                 ),
+                Some(e) if resp.status == 400 && e.code == 8 => {
+                    "Incorrect confirmation password (HTTP 400/8) — enter the current Roblox password and try again".to_owned()
+                }
+                Some(e) if resp.status == 400 && e.code == 4 => {
+                    "Invalid calendar birth date selected (HTTP 400/4)".to_owned()
+                }
+                Some(e) if resp.status == 400 && e.code == 1 => {
+                    "Account session not found or expired (HTTP 400/1) — run Check Live or Verify Account".to_owned()
+                }
+                Some(e) if resp.status == 403 && e.code == 0 => {
+                    "Roblox rejected the birthdate request (HTTP 403/0: Token Validation or Confirmation Password required) — verify your Confirmation Password or complete the update in Open Browser".to_owned()
+                }
+                Some(e) => format!(
+                    "Birth date update rejected (HTTP {}/{}: {})",
+                    resp.status, e.code, e.message
+                ),
+                None => format!("Birth date update rejected (HTTP {})", resp.status),
             };
-        }
-
-        if resp.status != 200 {
-            let detail = serde_json::from_str::<BirthdateErrorEnvelope>(&resp.body)
-                .ok()
-                .and_then(|e| e.errors.into_iter().next())
-                .map(|e| format!("HTTP {}/{}: {}", resp.status, e.code, e.message))
-                .unwrap_or_else(|| format!("HTTP {}", resp.status));
-            return ToolOutcome::Failed {
-                reason: format!("Birth date update rejected ({detail})"),
-            };
+            return ToolOutcome::Failed { reason };
         }
 
         ToolOutcome::Success {

@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.17
+ * @version 1.0.18
  * Changelog:
+ * - 1.0.18 (2026-12-15): Add email_one_time_code & passkey login sources, VietnamLoginAdvisory.provider, Email OTP / Multi-Browser / 5-OS Export / ExperiencePicker / Birthdate IPC bindings.
  * - 1.0.17 (2026-12-15): Expose has_hba_key and session_ip_country on AccountViewDto and add optional rebindHba flag on authOpenIsolatedWebview.
  * - 1.0.16 (2026-12-15): Add live_session_connected, live_transport_label, challenge_kind to PendingChallengeDto, add challengeRefresh IPC binding, and allow optional password/totp_secret in vaultUpdateAccountMeta.
  * - 1.0.15 (2026-12-15): Add vaultImportAccountsBytes IPC binding for native iOS/Android 6-format account import.
@@ -36,7 +37,13 @@ export interface SamCommandResponse<T> {
   error: SerializableError | null;
 }
 
-export type AccountLoginSource = 'user_pass' | 'cookie' | 'quick_login' | 'browser_interactive';
+export type AccountLoginSource =
+  | 'user_pass'
+  | 'email_one_time_code'
+  | 'passkey'
+  | 'quick_login'
+  | 'cookie'
+  | 'browser_interactive';
 
 export type AccountHealthStatus =
   | 'pending'
@@ -109,6 +116,42 @@ export interface VietnamLoginAdvisory {
   detected_country_label: string;
   exit_ip: string;
   masked_exit_ip: string;
+  provider?: string;
+}
+
+export interface EmailOtpChallengeDto {
+  email: string;
+  session_token: string;
+}
+
+export interface MultiBrowserAccountResultDto {
+  account_id: string;
+  username: string;
+  status: string;
+  detail: string;
+}
+
+export interface MultiBrowserLaunchDto {
+  requested: number;
+  opened: number;
+  skipped_or_failed: number;
+  mode: string;
+  vietnam_advisory: VietnamLoginAdvisory | null;
+  items: MultiBrowserAccountResultDto[];
+}
+
+export interface CreatorExperienceDto {
+  universe_id: number;
+  root_place_id: number | null;
+  name: string;
+  privacy_type: string;
+  is_public: boolean;
+}
+
+export interface CurrentBirthdateDto {
+  birthYear: number;
+  birthMonth: number;
+  birthDay: number;
 }
 
 export type RegionVerdict =
@@ -569,6 +612,7 @@ export const samApi = {
     proxyId?: string,
     overrideTokenId?: string,
     rebindHba?: boolean,
+    expectedLoginSource?: AccountLoginSource,
   ) =>
     callCommand<unknown>('auth_open_isolated_webview', {
       accountId,
@@ -576,6 +620,28 @@ export const samApi = {
       proxyId: proxyId ?? null,
       overrideTokenId: overrideTokenId ?? null,
       rebindHba: rebindHba ?? null,
+      expectedLoginSource: expectedLoginSource ?? null,
+    }),
+  authOpenMultiBrowser: (
+    accountIds: string[],
+    targetUrl?: string,
+    overrideTokenId?: string,
+  ) =>
+    callCommand<MultiBrowserLaunchDto>('auth_open_multi_browser', {
+      accountIds,
+      targetUrl: targetUrl ?? null,
+      overrideTokenId: overrideTokenId ?? null,
+    }),
+  authSendEmailOtp: (email: string, overrideTokenId?: string) =>
+    callCommand<EmailOtpChallengeDto>('auth_send_email_otp', {
+      email,
+      overrideTokenId: overrideTokenId ?? null,
+    }),
+  authVerifyEmailOtp: (code: string, group?: string, overrideTokenId?: string) =>
+    callCommand<{ account: AccountViewDto; detail: string }>('auth_verify_email_otp', {
+      code,
+      group: group ?? null,
+      overrideTokenId: overrideTokenId ?? null,
     }),
   authStartQuickLogin: (overrideTokenId?: string) =>
     callCommand<QuickLoginStartDto>('auth_start_quick_login', {
@@ -763,8 +829,24 @@ export const samApi = {
       preferredExecutable: preferredExecutable ?? null,
     }),
 
-  // 25 Account Tools, Batch Copy & Interactive 2FA Challenge Queue
+  // 26 Account Tools, Batch Copy & Interactive 2FA Challenge Queue
   toolsListCatalog: () => callCommand<ToolMetadata[]>('tools_list_catalog'),
+  toolsExportAccountsWithDialog: (
+    accountIds: string[],
+    format: string,
+    includePasswords: boolean,
+    includeCookies: boolean,
+  ) =>
+    callCommand<ExportTransferResultDto | null>('tools_export_accounts_with_dialog', {
+      accountIds,
+      format,
+      includePasswords,
+      includeCookies,
+    }),
+  toolsListAccountExperiences: (accountId: string) =>
+    callCommand<CreatorExperienceDto[]>('tools_list_account_experiences', { accountId }),
+  toolsFetchAccountBirthdate: (accountId: string) =>
+    callCommand<CurrentBirthdateDto>('tools_fetch_account_birthdate', { accountId }),
   toolsRunCopyPassword: (accountId: string) =>
     callCommand<ClipboardToolResultDto>('tools_run_copy_password', { accountId }),
   toolsRunCopyCredentials: (accountId: string) =>

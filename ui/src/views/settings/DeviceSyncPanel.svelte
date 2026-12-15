@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-15): Silence yellow sync failure toast popups and route peer unreachable errors cleanly to Live Console, browser console, and inline peer status cards.
   - 1.0.6 (2026-12-15): Use cross-platform copyTextToClipboard helper for pairing code JSON copy reliability across all desktop WebViews.
   - 1.0.5 (2026-12-15): Add native confirmation modal for Unpair, Unpair All, and Confirm Peer Disconnect, display dedicated DisconnectedByPeer alert cards with timestamps, and show Recent Disconnects history with Dismiss.
   - 1.0.4 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh so both devices update instantly, auto-extract PIN without manual typing, add symmetric 2-sided direction propagation + Flip button, and display offline sync error badges.
@@ -161,7 +162,8 @@
     if (res.ok && res.data) {
       await refreshState();
       if (res.data.last_sync_error) {
-        appStore.pushToast('warn', res.data.last_sync_error);
+        console.warn('[SAM Sync]', res.data.last_sync_error);
+        void appStore.refreshLogs();
       } else {
         appStore.pushToast('success', `Synced new direction with "${res.data.peer_name}" on both devices.`);
       }
@@ -196,10 +198,12 @@
         const transports = [...new Set(res.data.map((r) => r.transport.toUpperCase()))].join('/');
         appStore.pushToast('success', `Synced ${res.data.length} device(s) via ${transports}.`);
       } else {
-        appStore.pushToast('warn', `Sync partial: ${failed[0].peer_name} — ${failed[0].error}`);
+        console.warn('[SAM Sync]', `Sync partial: ${failed[0].peer_name} — ${failed[0].error}`);
+        void appStore.refreshLogs();
       }
     } else {
-      appStore.pushToast('error', res.error?.message ?? 'Sync failed.');
+      console.warn('[SAM Sync]', res.error?.message ?? 'Sync failed.');
+      void appStore.refreshLogs();
     }
   }
 

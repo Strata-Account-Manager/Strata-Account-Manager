@@ -1,7 +1,8 @@
 //! Vietnam region login guard with English advisory and single-use override tokens.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Add EmailOtpLogin touchpoint, live re-probe cached VN detections before warning, surface provider & system-proxy connection mode on VietnamLoginAdvisory, and expose system-proxy toggle hook.
 //! - 1.0.4 (2026-12-15): Pass force_refresh=false to GeoIpProber::probe inside current_country_code.
 //! - 1.0.3 (2026-12-15): Add current_country_code helper for non-blocking session IP tagging and raw-cookie VPN-Jump Guard.
 //! - 1.0.2 (2026-12-14): Add issue_continue_anyway_batch supporting N-use single-batch overrides while preserving strict single-use behavior for single logins.
@@ -30,8 +31,10 @@ pub enum LoginTouchpoint {
     BrowserInteractiveLogin,
     /// Raw `.ROBLOSECURITY` cookie login, import, or validation.
     CookieImportOrValidate,
-    /// Direct username + password authentication API call.
+    /// Direct username/email/phone + password authentication API call.
     PasswordLogin,
+    /// Passwordless Email One-Time Code authentication flow.
+    EmailOtpLogin,
     /// Inbound Quick Login QR/code exchange.
     QuickLoginInbound,
     /// Outbound Quick Login `enterCode` / `validateCode` confirmation.
@@ -71,6 +74,9 @@ pub struct VietnamLoginAdvisory {
     pub exit_ip: String,
     /// Masked exit IP string suitable for default display.
     pub masked_exit_ip: String,
+    /// Geo-IP provider endpoint that reported the detected region.
+    #[serde(default)]
+    pub provider: String,
 }
 
 /// Outcome returned by [`RegionLoginGate::evaluate_before_login`].
@@ -120,6 +126,16 @@ impl VietnamLoginGuard {
             enabled,
             pending_overrides: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Updates whether Direct Geo-IP checks respect OS/environment system proxies.
+    pub fn set_respect_system_proxy(&self, enabled: bool) {
+        self.prober.set_respect_system_proxy(enabled);
+    }
+
+    /// Clears all cached Geo-IP entries across transports.
+    pub fn invalidate_all(&self) {
+        self.prober.invalidate_all();
     }
 
     /// Returns the cached or probed two-letter ISO country code for `transport` without blocking login.
@@ -181,7 +197,12 @@ impl VietnamLoginGuard {
         one_time_override: Option<&ContinueAnywayOnceToken>,
         force_refresh: bool,
     ) -> SamResult<RegionVerdict> {
-        let observation = self.prober.probe(transport, force_refresh).await?;
+        let mut observation = self.prober.probe(transport, force_refresh).await?;
+
+        // Never block a user solely on a cached pre-VPN VN observation: always perform a live re-probe.
+        if self.enabled && !force_refresh && observation.country_code.eq_ignore_ascii_case("VN") {
+            observation = self.prober.probe(transport, true).await?;
+        }
 
         if !self.enabled || !observation.country_code.eq_ignore_ascii_case("VN") {
             return Ok(RegionVerdict::Allowed {
@@ -203,11 +224,12 @@ impl VietnamLoginGuard {
             title: VIETNAM_WARNING_TITLE.to_owned(),
             body: VIETNAM_WARNING_BODY.to_owned(),
             touchpoint,
-            connection_mode: transport.display_mode(),
+            connection_mode: self.prober.display_mode_for(transport),
             country_code: "VN".to_owned(),
             detected_country_label: "Vietnam (VN)".to_owned(),
             masked_exit_ip: mask_ip(&observation.exit_ip),
             exit_ip: observation.exit_ip,
+            provider: observation.provider,
         }))
     }
 

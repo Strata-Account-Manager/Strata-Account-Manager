@@ -1,7 +1,8 @@
 <!--
   Per-Account Proxy Pool & Routing view with multi-format import, parallel health probing, and Non-VN filters.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Wrap filter pills, preserve minimum table width inside touch-scrollable container, and avoid narrow-viewport action button clipping.
   - 1.0.2 (2026-12-15): Mark proxy import textarea data-no-persist to prevent credential leakage to localStorage and show toast feedback on proxy deletion.
   - 1.0.1 (2026-12-14): Make ProxyPoolView responsive below 820px with stacked import controls and touch-scrollable proxy table.
   - 1.0.0 (2026-12-13): Initial ProxyPoolView supporting HTTP/HTTPS/SOCKS4/SOCKS5 import, multi-check, and collision-safe assignment.
@@ -178,6 +179,7 @@
 
   .filters {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
@@ -207,6 +209,7 @@
 
   table {
     width: 100%;
+    min-width: 640px;
     border-collapse: collapse;
     font-size: 12.5px;
   }
@@ -251,6 +254,7 @@
   @media (max-width: 820px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .head { flex-direction: column; }
+    .head .btn, .import-box .btn { width: 100%; }
     .import-box { flex-direction: column; }
     .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   }

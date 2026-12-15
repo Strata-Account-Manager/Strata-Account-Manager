@@ -1,8 +1,9 @@
 <!--
   English warning popup modal shown when a password-dependent tool (such as Copy Password or Change Password)
   is invoked on an account signed in via Cookie, Quick Login, or Browser Interactive session.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Format actual_login_source cleanly across all 6 Roblox login methods and enforce viewport max-height scrollability.
   - 1.0.3 (2026-12-15): Add Escape key dismissal to ToolWarningModal.
   - 1.0.2 (2026-12-14): Stack detail grid cleanly on narrow mobile viewports below 820px.
   - 1.0.1 (2026-12-13): Bind tool_id and actual_login_source directly from backend ToolWarningPopup.
@@ -11,6 +12,7 @@
 <script lang="ts">
   import { EN } from '../i18n/en';
   import { appStore } from '../stores/app-state.svelte';
+  import { formatLoginSource } from '../utils/login-source-labels';
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && appStore.toolWarning) appStore.toolWarning = null; }} />
@@ -33,7 +35,7 @@
         </div>
         <div>
           <span class="k">Login Method</span>
-          <strong>{appStore.toolWarning.actual_login_source}</strong>
+          <strong>{formatLoginSource(appStore.toolWarning.actual_login_source)}</strong>
         </div>
       </div>
 
@@ -61,6 +63,10 @@
   .modal-card {
     width: 100%;
     max-width: 470px;
+    max-height: min(90dvh, calc(100dvh - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--sam-surface-elevated);
     border: 1px solid rgba(255, 159, 10, 0.5);
     border-radius: var(--sam-radius-lg);

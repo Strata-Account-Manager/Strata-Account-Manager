@@ -1,7 +1,8 @@
 //! Automated repository governance, security hygiene, and modularity audit test suite.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Update built-in ToolRegistry assertion from 25 to 26 tools after adding OpenMultiBrowserTool.
 //! - 1.0.2 (2026-12-14): Update built-in ToolRegistry assertion from 24 to 25 tools after adding CopyFullCredentialsTool.
 //! - 1.0.1 (2026-12-13): Normalize HTML whitespace for disclaimer check and assert brand.app_name config key.
 //! - 1.0.0 (2026-12-13): Initial automated audit checking file size caps, zero production panics, forbidden binaries, and required legal/branding files.
@@ -167,6 +168,6 @@ fn config_registry_defaults_and_tool_registry_are_wired() {
     assert!(cfg.get_bool("launch.shuffle_lowest_server").is_ok());
 
     let tools = sam_core::tools::ToolRegistry::with_builtin_tools();
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 26);
     assert!(tools.list_password_only_tools().len() >= 3);
 }

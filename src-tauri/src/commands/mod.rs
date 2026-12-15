@@ -1,7 +1,8 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.12
+//! @version 1.0.13
 //! Changelog:
+//! - 1.0.13 (2026-12-15): Register account_upsert_dedup, email_otp_commands, experience_picker_commands, file_export_dialog, multi_browser_commands, and tool_executor_creator.
 //! - 1.0.12 (2026-12-15): Register challenge_dto module for interactive 2FA challenge DTOs.
 //! - 1.0.11 (2026-12-15): Wire debug_commands module for opt-in Debug Lab mode.
 //! - 1.0.10 (2026-12-14): Wire challenge_commands and maintenance_runtime modules.
@@ -15,6 +16,7 @@
 //! - 1.0.2 (2026-12-13): Wire auth_login_commands, servers_commands, and tools_dispatch_commands.
 //! - 1.0.1 (2026-12-13): Wire vault_dto and tools_batch_commands submodules.
 
+pub mod account_upsert_dedup;
 pub mod auth_commands;
 pub mod auth_login_commands;
 pub mod challenge_commands;
@@ -22,9 +24,13 @@ pub mod challenge_dto;
 pub mod debug_commands;
 pub mod debug_sim_commands;
 pub mod desktop_integration_commands;
+pub mod email_otp_commands;
+pub mod experience_picker_commands;
+pub mod file_export_dialog;
 pub mod launcher_commands;
 pub mod maintenance_runtime;
 pub mod mobile_launch_commands;
+pub mod multi_browser_commands;
 pub mod outfit_commands;
 pub mod proxy_commands;
 pub mod quick_login_commands;
@@ -33,6 +39,7 @@ pub mod sync_commands;
 pub mod sync_runtime;
 pub mod system_commands;
 pub mod tool_executor;
+pub mod tool_executor_creator;
 pub mod tool_params;
 pub mod tools_batch_commands;
 pub mod tools_commands;

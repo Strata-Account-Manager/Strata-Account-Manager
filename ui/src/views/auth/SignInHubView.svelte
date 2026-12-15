@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.8
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-15): Support all 6 official Roblox sign-in methods (Username/Email/Phone + Password, Email One-Time Code, Passkey, Quick Login, Cookie, Isolated Browser) and replace static region badge with live clickable Exit IP region status.
   - 1.0.8 (2026-12-15): Document HBA Bound vs Raw Cookie session protection and 1-click Re-bind HBA workflow in Cookie Login notice.
   - 1.0.7 (2026-12-15): Surface instant 1-click Open Browser (Auto-Capture) recovery card when Roblox /v2/login requests Proof-of-Work or CAPTCHA, and auto-open 2FA queue on real 2SV challenges.
   - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode credential & bulk triggers across all 5 OSes with automatic app reload, wrap credential login in Enter-submittable form, prevent localStorage draft leakage on sensitive fields, hide desktop-only external Chromium card on native mobile, and use theme-aware backgrounds.
@@ -20,8 +21,14 @@
 
   let liveAccounts = $derived(appStore.accounts.filter(isAccountOperational));
 
-  type SignInMethod = 'credentials' | 'cookie' | 'quicklogin' | 'browser' | 'migrate';
+  type SignInMethod = 'credentials' | 'emailotp' | 'cookie' | 'quicklogin' | 'browser' | 'migrate';
   let activeMethod = $state<SignInMethod>('credentials');
+
+  // Email One-Time Code form
+  let otpEmail = $state('');
+  let otpCode = $state('');
+  let otpGroup = $state('001 Main');
+  let otpDispatched = $state(false);
 
   // Credentials form
   let username = $state('');
@@ -215,6 +222,74 @@
     }
   }
 
+  async function sendEmailOtp(overrideTokenId?: string) {
+    if (!(await ensureUnlocked())) return;
+    if (!otpEmail.trim().includes('@')) {
+      appStore.pushToast('warn', 'Enter a valid email address linked to your Roblox account.');
+      return;
+    }
+    busy = true;
+    const res = await samApi.authSendEmailOtp(otpEmail.trim(), overrideTokenId);
+    busy = false;
+    if (!res.ok) {
+      if (res.error?.code === 'vietnam_region_blocked') {
+        const vn = await samApi.authCheckVietnamGuard('email_otp_login');
+        if (vn.ok && vn.data?.verdict === 'vietnam_warning') {
+          appStore.vietnamAdvisory = vn.data;
+          appStore.vietnamPendingCallback = async (tok?: string) => sendEmailOtp(tok);
+          return;
+        }
+      }
+      appStore.pushToast('error', res.error?.message ?? 'Failed sending Email OTP code.');
+      return;
+    }
+    otpDispatched = true;
+    appStore.pushToast('success', 'One-time sign-in code sent to your email.');
+  }
+
+  async function verifyEmailOtp(overrideTokenId?: string) {
+    if (!(await ensureUnlocked())) return;
+    if (!otpCode.trim()) {
+      appStore.pushToast('warn', 'Enter the 6-digit code sent to your email.');
+      return;
+    }
+    busy = true;
+    const res = await samApi.authVerifyEmailOtp(otpCode.trim(), otpGroup.trim() || undefined, overrideTokenId);
+    busy = false;
+    if (!res.ok) {
+      if (res.error?.code === 'vietnam_region_blocked') {
+        const vn = await samApi.authCheckVietnamGuard('email_otp_login');
+        if (vn.ok && vn.data?.verdict === 'vietnam_warning') {
+          appStore.vietnamAdvisory = vn.data;
+          appStore.vietnamPendingCallback = async (tok?: string) => verifyEmailOtp(tok);
+          return;
+        }
+      }
+      appStore.pushToast('error', res.error?.message ?? 'Email OTP verification failed.');
+      return;
+    }
+    otpCode = '';
+    otpDispatched = false;
+    await appStore.refreshAccounts();
+    appStore.pushToast('success', `Signed in @${res.data?.account.username} via Email OTP!`);
+  }
+
+  async function launchPasskeyBrowser() {
+    if (!(await ensureUnlocked())) return;
+    const chosen = appStore.accounts.find((a) => a.account_id === browserAccountId);
+    const targetId = chosen?.account_id || crypto.randomUUID();
+    const label = chosen?.username || 'passkey-account';
+    await appStore.openAccountBrowser(
+      targetId,
+      label,
+      'https://www.roblox.com/login',
+      browserProxyId || undefined,
+      undefined,
+      false,
+      'passkey',
+    );
+  }
+
   async function launchNativeWebview() {
     if (!(await ensureUnlocked())) return;
     const chosen = appStore.accounts.find((a) => a.account_id === browserAccountId);
@@ -307,21 +382,38 @@
       <h1>Sign In &amp; Account Onboarding</h1>
       <p>Every sign-in flow is protected by Vietnam Region Login Guard, per-account ProxyRouter, and encrypted vault persistence.</p>
     </div>
-    <span class="guard-badge">Vietnam Login Guard: Active</span>
+    <button
+      type="button"
+      class="guard-badge"
+      class:vn-warn={appStore.regionCountry === 'VN'}
+      onclick={() => void appStore.refreshRegionStatus(true)}
+      title="Tap to re-probe live exit IP region"
+    >
+      {#if appStore.regionCountry === 'VN'}
+        VN IP Warning — Tap to Re-check
+      {:else if appStore.regionCountry && appStore.regionCountry !== 'UNKNOWN'}
+        Exit Region: {appStore.regionCountry} (Protected)
+      {:else}
+        Region Guard: Checking…
+      {/if}
+    </button>
   </header>
 
   <div class="method-tabs" role="tablist">
     <button type="button" class:active={activeMethod === 'credentials'} onclick={() => (activeMethod = 'credentials')}>
-      Username &amp; Password
+      Password (User / Email / Phone)
     </button>
-    <button type="button" class:active={activeMethod === 'cookie'} onclick={() => (activeMethod = 'cookie')}>
-      Cookie Sign-In
+    <button type="button" class:active={activeMethod === 'emailotp'} onclick={() => (activeMethod = 'emailotp')}>
+      Email One-Time Code
     </button>
     <button type="button" class:active={activeMethod === 'quicklogin'} onclick={() => (activeMethod = 'quicklogin')}>
       Quick Login (2-Way)
     </button>
+    <button type="button" class:active={activeMethod === 'cookie'} onclick={() => (activeMethod = 'cookie')}>
+      Cookie Sign-In
+    </button>
     <button type="button" class:active={activeMethod === 'browser'} onclick={() => (activeMethod = 'browser')}>
-      Browser &amp; Extensions
+      Passkey &amp; Browser
     </button>
     <button type="button" class:active={activeMethod === 'migrate'} onclick={() => (activeMethod = 'migrate')}>
       Bulk Paste &amp; Migration
@@ -338,15 +430,15 @@
             void submitCredentials();
           }}
         >
-          <h2>Sign In With Username &amp; Password</h2>
-          <p class="sub">Supports automatic RFC 6238 TOTP / static 6-digit 2FA solving and enables password-dependent tools such as Copy Password and Change Password.</p>
+          <h2>Sign In With Username, Email, or Phone &amp; Password</h2>
+          <p class="sub">Auto-detects Username, Email, or Phone Number, supports automatic RFC 6238 TOTP / 6-digit 2FA solving, and enables password-dependent tools such as Copy Password and Change Password.</p>
           <label class="field-label">
-            <span>Username</span>
+            <span>Username, Email, or Phone</span>
             <input
               class="input"
               type="text"
               bind:value={username}
-              placeholder="Roblox username"
+              placeholder="Roblox username, email@domain.com, or +1..."
               autocapitalize="none"
               autocorrect="off"
               spellcheck="false"
@@ -412,6 +504,62 @@
             <li>Encrypted immediately inside <code>vault.samv</code> (AES-256-GCM).</li>
             <li>Zeroized from RAM on drop; never printed to logs.</li>
             <li>Automatically recovers expired cookies if 401 occurs later.</li>
+          </ul>
+        </aside>
+      </div>
+
+    {:else if activeMethod === 'emailotp'}
+      <div class="panel-grid">
+        <div class="form-col">
+          <h2>Sign In With Email One-Time Code</h2>
+          <p class="sub">Passwordless sign-in via Roblox's official OTP service. Marks the saved account explicitly as <strong>Email OTP</strong> and binds an ECDSA P-256 HBA keypair.</p>
+          <label class="field-label">
+            <span>Verified Account Email</span>
+            <input
+              class="input"
+              type="email"
+              bind:value={otpEmail}
+              placeholder="name@example.com"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              data-no-persist="true"
+            />
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn primary" disabled={busy || !otpEmail.trim()} onclick={() => void sendEmailOtp()}>
+              {busy ? 'Sending…' : otpDispatched ? 'Resend One-Time Code' : 'Send One-Time Code'}
+            </button>
+          </div>
+          {#if otpDispatched}
+            <div class="two-col">
+              <label class="field-label">
+                <span>6-Digit Email Code</span>
+                <input
+                  class="input"
+                  type="text"
+                  inputmode="numeric"
+                  bind:value={otpCode}
+                  placeholder="000000"
+                  data-no-persist="true"
+                />
+              </label>
+              <label class="field-label">
+                <span>Target Group</span>
+                <input class="input" type="text" bind:value={otpGroup} placeholder="001 Main" />
+              </label>
+            </div>
+            <button type="button" class="btn primary" disabled={busy || !otpCode.trim()} onclick={() => void verifyEmailOtp()}>
+              {busy ? 'Verifying…' : 'Verify Code & Sign In'}
+            </button>
+          {/if}
+        </div>
+        <aside class="info-col">
+          <h3>Passwordless Email OTP</h3>
+          <ul>
+            <li>Uses Roblox's <code>otp-service</code> + <code>EmailOtpSessionToken</code> with HBA binding.</li>
+            <li>Tagged accurately as <strong>Email OTP</strong> in your vault (never mislabeled as Cookie).</li>
+            <li>For accounts requiring CAPTCHA during OTP, switch to <strong>Passkey &amp; Browser</strong> — SAM auto-detects Email OTP inside the browser too.</li>
           </ul>
         </aside>
       </div>
@@ -501,8 +649,8 @@
     {:else if activeMethod === 'browser'}
       <div class="split-cards">
         <div class="sub-card">
-          <h2>Isolated Native WebView Login</h2>
-          <p class="sub">Each account gets a completely isolated cookie directory + optional per-account SOCKS5/HTTP loopback proxy relay.</p>
+          <h2>Passkey &amp; Isolated Native WebView Login</h2>
+          <p class="sub">Supports Windows Hello, Touch ID, Face ID, Android Passkeys, Hardware Security Keys, and standard browser sign-in with automatic login-method detection and HBA P-256 binding.</p>
           <select class="input" bind:value={browserAccountId}>
             <option value="">Fresh temporary profile / New account</option>
             {#each appStore.accounts as acc}
@@ -517,9 +665,14 @@
               <option value={p.id}>{p.name} ({p.country_code ?? '??'} — {p.display_endpoint})</option>
             {/each}
           </select>
-          <button type="button" class="btn primary" onclick={() => launchNativeWebview()}>
-            Open Isolated Native Browser
-          </button>
+          <div class="btn-row">
+            <button type="button" class="btn primary" onclick={() => void launchPasskeyBrowser()}>
+              Sign In With Passkey / Security Key
+            </button>
+            <button type="button" class="btn ghost" onclick={() => launchNativeWebview()}>
+              Open Isolated Native Browser
+            </button>
+          </div>
         </div>
 
         {#if !deviceProfile.isNativeMobile}
@@ -595,6 +748,12 @@
     font-size: 11.5px;
     font-weight: 600;
     white-space: nowrap;
+    cursor: pointer;
+  }
+  .guard-badge.vn-warn {
+    background: rgba(255, 159, 10, 0.14);
+    border-color: rgba(255, 159, 10, 0.45);
+    color: var(--sam-amber);
   }
 
   .method-tabs {

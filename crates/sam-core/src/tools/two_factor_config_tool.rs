@@ -1,7 +1,8 @@
 //! `TwoFactorConfigTool`: manages Authenticator TOTP, Email, SMS, and Passkey 2FA configuration.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Remove deprecated Account PIN unlock flow, add enable_email_or_sms_method for Email/SMS 2FA, and accept optional confirmation password when enabling Authenticator 2FA.
 //! - 1.0.2 (2026-12-15): Propagate InteractiveChallengeRequired on enable-verify and disable_method and surface exact Roblox error details.
 //! - 1.0.1 (2026-12-13): Delegate 2FA metadata and JSON DTO parsing to two_factor_models.
 //! - 1.0.0 (2026-12-13): Initial TwoFactorConfigTool supporting Authenticator enable+verify, disable, and Passkey status check.
@@ -18,23 +19,22 @@ use crate::storage::VaultRepository;
 use crate::tools::two_factor_models::{
     EnableAuthSetupJson, TWO_FACTOR_CONFIG_META, TwoFactorConfigSummary, parse_two_factor_summary,
 };
-use crate::tools::{AccountPinGuard, ToolOutcome, enforce_credential_requirement};
+use crate::tools::{ToolOutcome, enforce_credential_requirement};
 use crate::totp::TotpOrBackupResolver;
 use reqwest::Method;
 use serde_json::json;
 
-/// Manages 2FA configuration with automatic PIN unlock and vault secret persistence.
+/// Manages Roblox 2-Step Verification (Authenticator TOTP, Email, SMS, Passkey/SecurityKey)
+/// with automatic vault TOTP secret persistence.
 pub struct TwoFactorConfigTool {
     twostep_base_url: String,
-    pin_guard: AccountPinGuard,
 }
 
 impl TwoFactorConfigTool {
-    /// Creates a new `TwoFactorConfigTool` targeting `twostep_base_url` and `auth_base_url`.
-    pub fn new(twostep_base_url: impl Into<String>, auth_base_url: impl Into<String>) -> Self {
+    /// Creates a new `TwoFactorConfigTool` targeting `twostep_base_url`.
+    pub fn new(twostep_base_url: impl Into<String>, _auth_base_url: impl Into<String>) -> Self {
         Self {
             twostep_base_url: twostep_base_url.into().trim_end_matches('/').to_owned(),
-            pin_guard: AccountPinGuard::new(auth_base_url),
         }
     }
 
@@ -80,14 +80,14 @@ impl TwoFactorConfigTool {
     }
 
     /// Enables Authenticator 2FA (`enable` -> `enable-verify`) and atomically saves the new
-    /// Base32 `totp_secret` into `vault`. Automatically unlocks the account PIN if provided.
+    /// Base32 `totp_secret` into `vault`.
     pub async fn enable_authenticator<R: RegionLoginGate, V: VaultRepository>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
         vault: Option<&V>,
         audit_logger: Option<&StructuredAuditLogger>,
         account: &mut AccountRecord,
-        account_pin: Option<&SecretString>,
+        password_override: Option<&SecretString>,
     ) -> ToolOutcome {
         if let Err(popup) =
             enforce_credential_requirement(&TWO_FACTOR_CONFIG_META, account, audit_logger)
@@ -99,14 +99,6 @@ impl TwoFactorConfigTool {
                 reason: "Account user_id is missing; run Check Live first".to_owned(),
             };
         };
-
-        if let Some(pin) = account_pin
-            && let Err(err) = self.pin_guard.unlock(pipeline, account, pin).await
-        {
-            return ToolOutcome::Failed {
-                reason: format!("Failed to unlock account PIN: {}", err.message()),
-            };
-        }
 
         let mut enable_req = PipelineRequest::new(
             Method::POST,
@@ -119,117 +111,75 @@ impl TwoFactorConfigTool {
         enable_req.user_id = Some(uid);
         enable_req.security_token = account.security_token.clone();
         enable_req.totp_secret = account.totp_secret.clone();
-        enable_req.json_body = Some(json!({}));
+        let effective_pw = password_override
+            .filter(|p| !p.is_empty())
+            .or_else(|| account.password.as_ref().filter(|p| !p.is_empty()));
+        enable_req.json_body = Some(match effective_pw {
+            Some(pw) => json!({ "password": pw.expose_secret() }),
+            None => json!({}),
+        });
 
         let enable_resp = match pipeline.execute(&enable_req).await {
             Ok(r) => r,
             Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
-                return ToolOutcome::InteractiveChallengeRequired {
-                    reason: err.message().to_owned(),
-                    fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
-                };
+                return ToolOutcome::InteractiveChallengeRequired { reason: err.message().to_owned(), fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()) };
             }
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: err.message().to_owned(),
-                };
-            }
+            Err(err) => return ToolOutcome::Failed { reason: err.message().to_owned() },
         };
         if enable_resp.status != 200 {
-            let detail = extract_roblox_error_detail(&enable_resp.body)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
-            return ToolOutcome::Failed {
-                reason: format!(
-                    "Authenticator enable request rejected (HTTP {}){detail}",
-                    enable_resp.status
-                ),
-            };
+            let detail = extract_roblox_error_detail(&enable_resp.body).map(|d| format!(" — {d}")).unwrap_or_default();
+            return ToolOutcome::Failed { reason: format!("Authenticator enable request rejected (HTTP {}){detail}", enable_resp.status) };
         }
 
         let setup: EnableAuthSetupJson = match serde_json::from_str(&enable_resp.body) {
             Ok(s) => s,
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: format!("Invalid authenticator setup JSON: {err}"),
-                };
-            }
+            Err(err) => return ToolOutcome::Failed { reason: format!("Invalid authenticator setup JSON: {err}") },
         };
-        let (Some(setup_token), Some(manual_key)) = (setup.setup_token, setup.manual_entry_key)
-        else {
-            return ToolOutcome::Failed {
-                reason: "Authenticator enable response omitted setupToken or manualEntryKey"
-                    .to_owned(),
-            };
+        let (Some(setup_token), Some(manual_key)) = (setup.setup_token, setup.manual_entry_key) else {
+            return ToolOutcome::Failed { reason: "Authenticator enable response omitted setupToken or manualEntryKey".to_owned() };
         };
 
         let new_secret = SecretString::new(manual_key);
         let code = match TotpOrBackupResolver::resolve(&new_secret) {
             Ok(resolved) => resolved.code,
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: format!("Generated TOTP verification code failed: {}", err.message()),
-                };
-            }
+            Err(err) => return ToolOutcome::Failed { reason: format!("Generated TOTP verification code failed: {}", err.message()) },
         };
 
-        let mut verify_req = PipelineRequest::new(
-            Method::POST,
-            format!(
-                "{}/v1/users/{uid}/configuration/authenticator/enable-verify",
-                self.twostep_base_url
-            ),
-        );
+        let mut verify_req = PipelineRequest::new(Method::POST, format!("{}/v1/users/{uid}/configuration/authenticator/enable-verify", self.twostep_base_url));
         verify_req.account_id = Some(account.account_id);
         verify_req.user_id = Some(uid);
         verify_req.security_token = account.security_token.clone();
-        verify_req.json_body = Some(json!({
-            "setupToken": setup_token,
-            "code": code,
-        }));
+        verify_req.json_body = Some(json!({ "setupToken": setup_token, "code": code }));
 
         let verify_resp = match pipeline.execute(&verify_req).await {
             Ok(r) => r,
             Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
-                return ToolOutcome::InteractiveChallengeRequired {
-                    reason: err.message().to_owned(),
-                    fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
-                };
+                return ToolOutcome::InteractiveChallengeRequired { reason: err.message().to_owned(), fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()) };
             }
-            Err(err) => {
-                return ToolOutcome::Failed {
-                    reason: err.message().to_owned(),
-                };
-            }
+            Err(err) => return ToolOutcome::Failed { reason: err.message().to_owned() },
         };
         if verify_resp.status != 200 {
-            let detail = extract_roblox_error_detail(&verify_resp.body)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
-            return ToolOutcome::Failed {
-                reason: format!(
-                    "Authenticator enable-verify rejected (HTTP {}){detail}",
-                    verify_resp.status
-                ),
-            };
+            let detail = extract_roblox_error_detail(&verify_resp.body).map(|d| format!(" — {d}")).unwrap_or_default();
+            return ToolOutcome::Failed { reason: format!("Authenticator enable-verify rejected (HTTP {}){detail}", verify_resp.status) };
         }
 
         account.totp_secret = Some(new_secret);
-        if let Some(store) = vault
-            && let Err(err) = store.upsert_atomic(account.clone()).await
-        {
-            return ToolOutcome::Failed {
-                reason: format!(
-                    "Enabled Authenticator 2FA on Roblox but failed saving new secret to vault: {}",
-                    err.message()
-                ),
-            };
+        if let Some(store) = vault && let Err(err) = store.upsert_atomic(account.clone()).await {
+            return ToolOutcome::Failed { reason: format!("Enabled Authenticator 2FA on Roblox but failed saving new secret to vault: {}", err.message()) };
         }
+        ToolOutcome::Success { summary: "Authenticator 2FA enabled and TOTP secret saved to vault".to_owned(), data: Some(json!({ "authenticator_enabled": true })) }
+    }
 
-        ToolOutcome::Success {
-            summary: "Authenticator 2FA enabled and TOTP secret saved to vault".to_owned(),
-            data: Some(json!({ "authenticator_enabled": true })),
-        }
+    /// Enables a direct 2FA method (`"email"` or `"sms"`) via `/configuration/{method}/enable`.
+    pub async fn enable_simple_method<R: RegionLoginGate>(
+        &self,
+        pipeline: &RobloxHttpPipeline<R>,
+        audit_logger: Option<&StructuredAuditLogger>,
+        account: &AccountRecord,
+        method_segment: &str,
+    ) -> ToolOutcome {
+        self.toggle_simple_method(pipeline, audit_logger, account, method_segment, true)
+            .await
     }
 
     /// Disables the specified 2FA method (`"authenticator"`, `"email"`, or `"sms"`).
@@ -239,6 +189,18 @@ impl TwoFactorConfigTool {
         audit_logger: Option<&StructuredAuditLogger>,
         account: &AccountRecord,
         method_segment: &str,
+    ) -> ToolOutcome {
+        self.toggle_simple_method(pipeline, audit_logger, account, method_segment, false)
+            .await
+    }
+
+    async fn toggle_simple_method<R: RegionLoginGate>(
+        &self,
+        pipeline: &RobloxHttpPipeline<R>,
+        audit_logger: Option<&StructuredAuditLogger>,
+        account: &AccountRecord,
+        method_segment: &str,
+        enable: bool,
     ) -> ToolOutcome {
         if let Err(popup) =
             enforce_credential_requirement(&TWO_FACTOR_CONFIG_META, account, audit_logger)
@@ -251,10 +213,11 @@ impl TwoFactorConfigTool {
             };
         };
 
+        let verb = if enable { "enable" } else { "disable" };
         let mut req = PipelineRequest::new(
             Method::POST,
             format!(
-                "{}/v1/users/{uid}/configuration/{method_segment}/disable",
+                "{}/v1/users/{uid}/configuration/{method_segment}/{verb}",
                 self.twostep_base_url
             ),
         );
@@ -266,15 +229,18 @@ impl TwoFactorConfigTool {
 
         match pipeline.execute(&req).await {
             Ok(resp) if resp.status == 200 => ToolOutcome::Success {
-                summary: format!("Disabled '{method_segment}' two-step verification"),
-                data: Some(json!({ "disabled": method_segment })),
+                summary: format!(
+                    "{} '{method_segment}' two-step verification",
+                    if enable { "Enabled" } else { "Disabled" }
+                ),
+                data: Some(json!({ verb: method_segment })),
             },
             Ok(resp) => {
                 let detail = extract_roblox_error_detail(&resp.body)
                     .map(|d| format!(" — {d}"))
                     .unwrap_or_default();
                 ToolOutcome::Failed {
-                    reason: format!("Disable 2FA returned HTTP {}{detail}", resp.status),
+                    reason: format!("{verb} 2FA returned HTTP {}{detail}", resp.status),
                 }
             }
             Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
@@ -327,14 +293,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unlocks_pin_enables_totp_and_saves_secret_to_vault()
+    async fn enables_totp_and_saves_secret_to_vault_without_deprecated_pin()
     -> Result<(), Box<dyn std::error::Error>> {
         let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/account/pin/unlock"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"unlockedUntil":300}"#))
-            .mount(&server)
-            .await;
         Mock::given(method("POST"))
             .and(path("/v1/users/101/configuration/authenticator/enable"))
             .respond_with(ResponseTemplate::new(200).set_body_string(
@@ -376,9 +337,8 @@ mod tests {
         acc.security_token = Some(SecretString::new("cookie-sec"));
 
         let tool = TwoFactorConfigTool::new(server.uri(), server.uri());
-        let pin = SecretString::new("1234");
         let outcome = tool
-            .enable_authenticator(&pipeline, Some(&store), None, &mut acc, Some(&pin))
+            .enable_authenticator(&pipeline, Some(&store), None, &mut acc, None)
             .await;
         assert!(outcome.is_success());
         assert_eq!(

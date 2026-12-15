@@ -1,7 +1,8 @@
 <!--
   Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Update tool count to 26, mention Email OTP & Passkey on Sign In & Import, and clamp palette height/margins for small screens.
   - 1.0.3 (2026-12-15): Surface SAM Debug Lab navigation & reload-exit entries in Command Palette exclusively when Debug Mode is active.
   - 1.0.2 (2026-12-14): Update Tools Studio description to reflect all 25 built-in account tools.
   - 1.0.1 (2026-12-14): Add Sign In & Import tab and open ToolExecutionModal directly when picking a tool.
@@ -22,9 +23,9 @@
 
   const baseEntries: PaletteEntry[] = [
     { id: 'nav-accounts', label: EN.nav.accounts, detail: 'Switch workspace', run: () => go('accounts') },
-    { id: 'nav-signin', label: EN.nav.signin, detail: 'Credentials, Cookie, Official Roblox QR, Browser, Migration', run: () => go('signin') },
+    { id: 'nav-signin', label: EN.nav.signin, detail: 'Password, Email OTP, Passkey, Quick Login, Cookie, Browser, Migration', run: () => go('signin') },
     { id: 'nav-servers', label: EN.nav.servers, detail: 'Public/VIP servers, Player Finder, Outfits', run: () => go('servers') },
-    { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 25 Account Tools & Batch Runner', run: () => go('tools') },
+    { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 26 Account Tools & Batch Runner', run: () => go('tools') },
     { id: 'nav-proxies', label: EN.nav.proxies, detail: 'Manage Proxy Pool & 6 routing algorithms', run: () => go('proxies') },
     { id: 'nav-remote', label: EN.nav.remote, detail: 'Mobile QR Pairing & Local Loopback API', run: () => go('remote') },
     { id: 'nav-settings', label: EN.nav.settings, detail: 'Client channels, FastFlags, Theme Studio', run: () => go('settings') },
@@ -99,13 +100,16 @@
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    padding-top: 12vh;
+    padding: 10vh 12px 16px;
     z-index: 60;
   }
 
   .palette {
     width: 100%;
     max-width: 560px;
+    max-height: min(80dvh, calc(100dvh - 32px));
+    display: flex;
+    flex-direction: column;
     background: var(--sam-surface-elevated);
     border: 1px solid var(--sam-border-strong);
     border-radius: var(--sam-radius-md);
@@ -115,6 +119,7 @@
 
   .palette-input {
     width: 100%;
+    flex-shrink: 0;
     padding: 16px 18px;
     background: transparent;
     border: none;
@@ -125,8 +130,11 @@
   }
 
   .results {
-    max-height: 360px;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: 8px;
     display: flex;
     flex-direction: column;

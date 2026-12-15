@@ -1,7 +1,8 @@
 <!--
-  Centered Tool Configuration, Live Batch Progress, Status Summary, and Result Popup Modal for all 25 SAM tools.
-  @version 1.0.9
+  Centered 3-Tier Scrollable Tool Configuration, Live Batch Progress, and Result Modal for all 26 SAM tools.
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-15): Convert to strict 3-tier layout (pinned header, scrollable body, pinned footer) fixing vertical clipping across all resolutions; add Open Multi-Browser (2+), 5-OS native Save File Export, ExperiencePicker for Publish/Gamepass/Places, custom gamepass icon & honest Private-experience 404 warnings, Change Birthday pre-fetch + password + Month/Day/Year selectors, sequential Change Password 2FA readiness summary, and remove deprecated Account PIN from 2FA manager.
   - 1.0.9 (2026-12-15): Always allow optional Current Password override on Change Password (even for UserPass accounts with outdated saved passwords) and Add Or Change Mail.
   - 1.0.8 (2026-12-15): Include copy_username, copy_password, copy_credentials, and formatted_text_export as status-agnostic tools, guard double-clicks in executeTool, and mark sensitive password/PIN inputs data-no-persist.
   - 1.0.7 (2026-12-14): Display target @usernames in modal header, add 1-click Open Browser recovery button on HTTP 401/expired/CAPTCHA rows, and pass exact PasswordLogin touchpoint + batch count to VietnamWarningModal.
@@ -17,11 +18,14 @@
     type BatchAccountResult,
     type BatchProgressEvent,
     type ChallengeReplayResultDto,
+    type CreatorExperienceDto,
     type ToolMetadata,
     type ToolOutcome,
   } from '../api/tauri-client';
+  import ExperiencePicker from '../components/ExperiencePicker.svelte';
   import { appStore } from '../stores/app-state.svelte';
   import { copyTextToClipboard, isAccountOperational } from '../utils/clipboard';
+  import { isStatusAgnosticTool } from '../utils/login-source-labels';
 
   interface RowView {
     accountId?: string;
@@ -31,6 +35,9 @@
     copyValue?: string;
     fallbackUrl?: string;
     headshotUrl?: string;
+    creatorHubUrl?: string;
+    warningNote?: string;
+    universeId?: number;
   }
 
   let paramText1 = $state('');
@@ -44,12 +51,44 @@
   let showPerAccountOld = $state(false);
   let rowFilter = $state<'all' | 'success' | 'challenge' | 'warning' | 'failed'>('all');
 
+  // Change Birthday pre-fetched state
+  let currentBirthdateLabel = $state('');
+  let loadingBirthdate = $state(false);
+  let birthYear = $state('2000');
+  let birthMonth = $state('1');
+  let birthDay = $state('15');
+  let birthdayPassword = $state('');
+
+  // Create Gamepass optional custom icon state
+  let customIconName = $state('');
+  let customIconMime = $state('image/png');
+  let customIconBytes = $state<number[] | null>(null);
+  let selectedExperience = $state<CreatorExperienceDto | null>(null);
+
   let running = $state(false);
+  let savingFile = $state(false);
   let totalCount = $state(0);
   let doneCount = $state(0);
   let rows = $state<RowView[]>([]);
   let lastToolId = $state<string | null>(null);
   let previewSeed = $state(0);
+
+  const MONTHS = [
+    { val: '1', label: '01 — January' },
+    { val: '2', label: '02 — February' },
+    { val: '3', label: '03 — March' },
+    { val: '4', label: '04 — April' },
+    { val: '5', label: '05 — May' },
+    { val: '6', label: '06 — June' },
+    { val: '7', label: '07 — July' },
+    { val: '8', label: '08 — August' },
+    { val: '9', label: '09 — September' },
+    { val: '10', label: '10 — October' },
+    { val: '11', label: '11 — November' },
+    { val: '12', label: '12 — December' },
+  ];
+  const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1));
+  const YEARS = Array.from({ length: 120 }, (_, i) => String(2025 - i));
 
   const RENAME_VARS = [
     { tag: '[random_char:4]', label: 'Letters (A-Z, a-z)' },
@@ -63,11 +102,7 @@
     { tag: '[username]', label: 'Account username' },
   ];
 
-  const PASSWORD_VARS = [
-    ...RENAME_VARS,
-    { tag: '[random_symbol:2]', label: 'Symbols (!@#$…)' },
-  ];
-
+  const PASSWORD_VARS = [...RENAME_VARS, { tag: '[random_symbol:2]', label: 'Symbols (!@#$…)' }];
   const PREVIEW_WORDS = ['Nova', 'Vex', 'Kiro', 'Zyn', 'Lux', 'Aero', 'Nyx', 'Echo', 'Flux', 'Kaze', 'Sora', 'Volt'];
 
   const TOOLS_WITHOUT_INPUT = new Set([
@@ -96,14 +131,7 @@
 
   let targetIds = $derived.by(() => {
     const tid = modal?.tool.id ?? '';
-    const statusAgnostic =
-      tid === 'check_live' ||
-      tid === 'get_cookies' ||
-      tid === 'copy_username' ||
-      tid === 'copy_password' ||
-      tid === 'copy_credentials' ||
-      tid === 'formatted_text_export';
-    if (statusAgnostic) {
+    if (isStatusAgnosticTool(tid)) {
       if (appStore.selectedAccountIds.length > 0) return [...appStore.selectedAccountIds];
       return appStore.accounts.map((a) => a.account_id);
     }
@@ -119,9 +147,17 @@
     return appStore.accounts.filter((a) => set.has(a.account_id));
   });
 
+  let firstTargetAccount = $derived(targetAccounts[0] ?? null);
+
   let accountsNeedingOldPassword = $derived.by(() => {
     if (modal?.tool.id !== 'change_password') return [];
     return targetAccounts.filter((a) => a.login_source !== 'user_pass' || !a.has_password);
+  });
+
+  let changePw2faSummary = $derived.by(() => {
+    if (modal?.tool.id !== 'change_password') return { autoTotp: 0, manualOrKey: 0 };
+    const autoTotp = targetAccounts.filter((a) => a.has_totp).length;
+    return { autoTotp, manualOrKey: targetAccounts.length - autoTotp };
   });
 
   let passwordMismatchDetected = $derived(
@@ -144,9 +180,7 @@
 
   function sampleFrom(alphabet: string, len: number): string {
     let out = '';
-    for (let i = 0; i < len; i++) {
-      out += alphabet[Math.floor(Math.random() * alphabet.length)];
-    }
+    for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
     return out;
   }
 
@@ -158,33 +192,15 @@
       const [namePart, argPart] = inner.split(':');
       const norm = namePart.trim().toLowerCase().replace(/[-\s]+/g, '_');
       const count = argPart ? Math.min(24, Math.max(1, Number(argPart.trim()) || 4)) : undefined;
-      if (['random_char', 'random_character', 'random_characters', 'rand_char', 'letter', 'letters', 'a_z'].includes(norm)) {
-        return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', count ?? 4);
-      }
-      if (['random_upper', 'rand_upper', 'upper'].includes(norm)) {
-        return sampleFrom('ABCDEFGHIJKLMNOPQRSTUVWXYZ', count ?? 4);
-      }
-      if (['random_lower', 'rand_lower', 'lower'].includes(norm)) {
-        return sampleFrom('abcdefghijklmnopqrstuvwxyz', count ?? 4);
-      }
-      if (['random_num', 'random_number', 'random_numbers', 'rand_num', 'num', 'number', 'digits', '0_9'].includes(norm)) {
-        return sampleFrom('0123456789', count ?? 4);
-      }
-      if (['random_alnum', 'random_alphanumeric', 'rand_alnum', 'random', 'rand'].includes(norm)) {
-        return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', count ?? 4);
-      }
-      if (['random_symbol', 'rand_symbol', 'symbol', 'sym'].includes(norm)) {
-        return sampleFrom('!@#$%^&*_-+=?', count ?? 2);
-      }
-      if (['random_word', 'rand_word', 'word'].includes(norm)) {
-        return PREVIEW_WORDS[Math.floor(Math.random() * PREVIEW_WORDS.length)];
-      }
-      if (['username', 'user'].includes(norm)) {
-        return fallbackUser;
-      }
-      if (['index', 'i', 'seq'].includes(norm)) {
-        return count ? String(idx).padStart(count, '0') : String(idx);
-      }
+      if (['random_char', 'random_character', 'random_characters', 'rand_char', 'letter', 'letters', 'a_z'].includes(norm)) return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', count ?? 4);
+      if (['random_upper', 'rand_upper', 'upper'].includes(norm)) return sampleFrom('ABCDEFGHIJKLMNOPQRSTUVWXYZ', count ?? 4);
+      if (['random_lower', 'rand_lower', 'lower'].includes(norm)) return sampleFrom('abcdefghijklmnopqrstuvwxyz', count ?? 4);
+      if (['random_num', 'random_number', 'random_numbers', 'rand_num', 'num', 'number', 'digits', '0_9'].includes(norm)) return sampleFrom('0123456789', count ?? 4);
+      if (['random_alnum', 'random_alphanumeric', 'rand_alnum', 'random', 'rand'].includes(norm)) return sampleFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', count ?? 4);
+      if (['random_symbol', 'rand_symbol', 'symbol', 'sym'].includes(norm)) return sampleFrom('!@#$%^&*_-+=?', count ?? 2);
+      if (['random_word', 'rand_word', 'word'].includes(norm)) return PREVIEW_WORDS[Math.floor(Math.random() * PREVIEW_WORDS.length)];
+      if (['username', 'user'].includes(norm)) return fallbackUser;
+      if (['index', 'i', 'seq'].includes(norm)) return count ? String(idx).padStart(count, '0') : String(idx);
       return whole;
     });
     if (!sanitizeDisplayName) return expanded;
@@ -192,12 +208,8 @@
     let out = '';
     let usedUnderscore = false;
     for (const ch of expanded) {
-      if (/[A-Za-z0-9]/.test(ch)) {
-        out += ch;
-      } else if (ch === '_' && !usedUnderscore && out.length > 0) {
-        out += '_';
-        usedUnderscore = true;
-      }
+      if (/[A-Za-z0-9]/.test(ch)) out += ch;
+      else if (ch === '_' && !usedUnderscore && out.length > 0) { out += '_'; usedUnderscore = true; }
     }
     out = out.replace(/_+$/, '');
     if (hasVar && out.length > 20) out = out.slice(0, 20).replace(/_+$/, '');
@@ -215,45 +227,65 @@
     const isDisplay = modal?.tool.id === 'change_display_name';
     const isPassword = modal?.tool.id === 'change_password';
     if (!isDisplay && !isPassword) return [];
-    const sampleUser = appStore.accounts.find((a) => a.account_id === targetIds[0])?.username || 'PlayerOne';
+    const sampleUser = firstTargetAccount?.username || 'PlayerOne';
     return [1, 2, 3].map((idx) => expandTemplate(paramText1, idx, sampleUser, isDisplay));
   });
+
+  async function hydrateCurrentBirthdate(accountId: string) {
+    loadingBirthdate = true;
+    currentBirthdateLabel = '';
+    try {
+      const res = await samApi.toolsFetchAccountBirthdate(accountId);
+      if (res.ok && res.data) {
+        const { birthYear: y, birthMonth: m, birthDay: d } = res.data;
+        if (y > 1900) birthYear = String(y);
+        if (m >= 1 && m <= 12) birthMonth = String(m);
+        if (d >= 1 && d <= 31) birthDay = String(d);
+        currentBirthdateLabel = `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}/${y}`;
+      }
+    } finally {
+      loadingBirthdate = false;
+    }
+  }
 
   $effect(() => {
     const current = appStore.activeToolModal;
     if (!current) {
       lastToolId = null;
       appStore.challengeReplayListener = null;
+      appStore.pendingPasswordTargets = {};
       return;
     }
     appStore.challengeReplayListener = (replay: ChallengeReplayResultDto) => {
       if (modal && replay.tool_id === modal.tool.id) {
         const updated = mapOutcomeRow(replay.username, replay.outcome, replay.account_id);
-        const idx = rows.findIndex(
-          (r) => r.accountId === replay.account_id || r.label === replay.username,
-        );
-        if (idx >= 0) {
-          rows = rows.map((r, i) => (i === idx ? updated : r));
-        } else {
-          rows = [...rows, updated];
-        }
+        const idx = rows.findIndex((r) => r.accountId === replay.account_id || r.label === replay.username);
+        rows = idx >= 0 ? rows.map((r, i) => (i === idx ? updated : r)) : [...rows, updated];
       }
     };
     if (current.tool.id !== lastToolId) {
       lastToolId = current.tool.id;
       paramText1 = defaultText1(current.tool.id);
-      paramText2 = '';
+      paramText2 = current.tool.id === 'two_factor_config' ? 'authenticator' : '';
       paramNum1 = '';
       paramNum2 = '';
-      paramBool1 = false;
+      paramBool1 = current.tool.id === 'create_gamepass';
       paramBool2 = false;
       sharedOldPassword = '';
       perAccountOldPasswords = {};
       showPerAccountOld = false;
+      birthdayPassword = '';
+      currentBirthdateLabel = '';
+      customIconName = '';
+      customIconBytes = null;
+      selectedExperience = null;
       rowFilter = 'all';
       rows = [];
       totalCount = 0;
       doneCount = 0;
+      if (current.tool.id === 'change_birthday' && targetIds[0]) {
+        void hydrateCurrentBirthdate(targetIds[0]);
+      }
       if (current.autoRun || TOOLS_WITHOUT_INPUT.has(current.tool.id)) {
         void executeTool(current.tool);
       }
@@ -266,7 +298,29 @@
     if (toolId === 'get_cookies') return 'raw';
     if (toolId === 'formatted_text_export') return 'five_line';
     if (toolId === 'create_gamepass') return 'VIP Pass';
+    if (toolId === 'open_multi_browser') return 'https://www.roblox.com/home';
     return '';
+  }
+
+  async function onCustomIconPicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      appStore.pushToast('warn', 'Custom gamepass icon must be 5 MB or smaller.');
+      input.value = '';
+      return;
+    }
+    const buf = await file.arrayBuffer();
+    customIconBytes = Array.from(new Uint8Array(buf));
+    customIconName = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+    customIconMime = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  }
+
+  function clearCustomIcon() {
+    customIconBytes = null;
+    customIconName = '';
+    customIconMime = 'image/png';
   }
 
   function buildParams(tool: ToolMetadata, overrideTokenId?: string): Record<string, unknown> {
@@ -281,22 +335,21 @@
       case 'change_password':
         p.new_password = paramText1;
         if (sharedOldPassword) p.current_password = sharedOldPassword;
-        if (Object.keys(perAccountOldPasswords).length > 0) {
-          p.current_passwords = perAccountOldPasswords;
-        }
+        if (Object.keys(perAccountOldPasswords).length > 0) p.current_passwords = perAccountOldPasswords;
         break;
       case 'change_display_name':
         p.display_name = paramText1.trim();
         break;
       case 'change_birthday':
-        p.year = Number(paramNum1) || 2000;
-        p.month = Number(paramNum2) || 1;
-        p.day = Number(paramText1) || 15;
+        p.year = Number(birthYear) || 2000;
+        p.month = Number(birthMonth) || 1;
+        p.day = Number(birthDay) || 15;
+        if (birthdayPassword) p.password = birthdayPassword;
         break;
       case 'two_factor_config':
         p.action = paramText1 || 'inspect';
-        p.pin = paramText2;
         if (paramText1 === 'disable') p.method = paramText2 || 'authenticator';
+        if (paramText1 === 'enable_totp' && paramText2) p.password = paramText2;
         break;
       case 'privacy_and_social':
         p.action = paramText1 || 'unblock_all';
@@ -319,6 +372,11 @@
         p.price = Number(paramNum2) || 10;
         p.name = paramText1.trim() || 'VIP Pass';
         p.description = paramText2.trim();
+        p.auto_publish = paramBool1;
+        if (customIconBytes && customIconBytes.length > 0) {
+          p.icon_bytes = customIconBytes;
+          p.icon_mime = customIconMime;
+        }
         break;
       case 'buy_gamepass':
         p.gamepass_url = paramText1.trim();
@@ -346,7 +404,22 @@
       const clip = typeof data.clipboard_text === 'string' ? data.clipboard_text : undefined;
       const headshot = typeof data.headshot_url === 'string' ? data.headshot_url : undefined;
       const url = typeof data.url === 'string' ? data.url : undefined;
-      return { accountId, label, status: 'success', detail: outcome.summary, copyValue: clip ?? outcome.summary, fallbackUrl: url, headshotUrl: headshot };
+      const creatorHubUrl = typeof data.creator_hub_url === 'string' ? data.creator_hub_url : undefined;
+      const warningNote = typeof data.warning_note === 'string' ? data.warning_note : undefined;
+      const universeId = typeof data.universe_id === 'number' ? data.universe_id : undefined;
+      const isPrivateWarn = data.universe_is_public === false || data.public_listing_verified === false;
+      return {
+        accountId,
+        label,
+        status: isPrivateWarn ? 'warning' : 'success',
+        detail: outcome.summary,
+        copyValue: clip ?? outcome.summary,
+        fallbackUrl: url,
+        headshotUrl: headshot,
+        creatorHubUrl,
+        warningNote,
+        universeId,
+      };
     }
     if (outcome.kind === 'warning_popup') {
       return { accountId, label, status: 'warning', detail: `${outcome.title}: ${outcome.message}` };
@@ -378,7 +451,14 @@
     if (!row.accountId) return false;
     if (row.status === 'challenge') return true;
     const low = row.detail.toLowerCase();
-    return low.includes('401') || low.includes('expired') || low.includes('not authenticated') || low.includes('captcha');
+    return (
+      low.includes('401') ||
+      low.includes('expired') ||
+      low.includes('not authenticated') ||
+      low.includes('captcha') ||
+      low.includes('age-verified') ||
+      low.includes('content maturity')
+    );
   }
 
   async function promptVietnamGuardAndRetry(tool: ToolMetadata) {
@@ -392,7 +472,95 @@
     }
   }
 
+  async function runExportToFileDialog() {
+    if (savingFile || targetIds.length === 0) return;
+    savingFile = true;
+    try {
+      const res = await samApi.toolsExportAccountsWithDialog(
+        targetIds,
+        paramText1 || 'five_line',
+        paramBool1,
+        paramBool2,
+      );
+      if (!res.ok) {
+        appStore.pushToast('error', res.error?.message ?? 'Export failed.');
+        return;
+      }
+      if (!res.data) {
+        appStore.pushToast('info', 'Export cancelled.');
+        return;
+      }
+      const saved = res.data;
+      rows = [
+        {
+          label: saved.file_name,
+          status: 'success',
+          detail: `Saved ${saved.account_count} account(s) (${saved.size_bytes.toLocaleString()} bytes) to ${saved.file_path}`,
+          copyValue: saved.file_path,
+        },
+      ];
+      totalCount = saved.account_count;
+      doneCount = saved.account_count;
+      await appStore.refreshLogs();
+      appStore.pushToast('success', `Exported ${saved.account_count} account(s) to ${saved.file_name}.`);
+    } finally {
+      savingFile = false;
+    }
+  }
+
+  async function runMultiBrowser(overrideTokenId?: string) {
+    if (running) return;
+    if (targetIds.length < 2) {
+      appStore.pushToast('warn', 'Open Multi-Browser requires at least 2 live authenticated accounts.');
+      return;
+    }
+    running = true;
+    rows = [];
+    totalCount = targetIds.length;
+    doneCount = 0;
+    try {
+      const res = await samApi.authOpenMultiBrowser(
+        targetIds,
+        paramText1.trim() || 'https://www.roblox.com/home',
+        overrideTokenId,
+      );
+      if (!res.ok || !res.data) {
+        appStore.pushToast('error', res.error?.message ?? 'Failed launching Multi-Browser.');
+        return;
+      }
+      if (res.data.vietnam_advisory) {
+        appStore.vietnamAdvisory = res.data.vietnam_advisory;
+        appStore.vietnamPendingUses = targetIds.length;
+        appStore.vietnamPendingCallback = async (tok?: string) => runMultiBrowser(tok);
+        return;
+      }
+      doneCount = res.data.items.length;
+      rows = res.data.items.map((item) => ({
+        accountId: item.account_id,
+        label: item.username,
+        status:
+          item.status === 'opened' || item.status === 'completed'
+            ? 'success'
+            : item.status === 'skipped'
+              ? 'warning'
+              : 'failed',
+        detail: item.detail,
+      }));
+      await appStore.refreshLogs();
+      appStore.pushToast(
+        res.data.opened > 0 ? 'success' : 'warn',
+        `Opened ${res.data.opened} isolated browser session(s).`,
+      );
+    } finally {
+      running = false;
+    }
+  }
+
   async function executeTool(tool: ToolMetadata, overrideTokenId?: string) {
+    if (tool.id === 'open_multi_browser') {
+      await runMultiBrowser(overrideTokenId);
+      return;
+    }
     if (running) return;
     const ids = targetIds;
     if (ids.length === 0) {
@@ -402,6 +570,12 @@
     if (!tool.supports_batch && ids.length > 1) {
       appStore.pushToast('warn', `${tool.name} supports only 1 account at a time. Select a single account first.`);
       return;
+    }
+
+    if (tool.id === 'change_password' && paramText1) {
+      const map: Record<string, string> = {};
+      for (const acc of targetAccounts) map[acc.account_id] = paramText1;
+      appStore.pendingPasswordTargets = map;
     }
 
     running = true;
@@ -421,11 +595,7 @@
           totalCount = ev.payload.total;
           rows = [
             ...rows,
-            mapOutcomeRow(
-              ev.payload.latest.account_label,
-              ev.payload.latest.outcome,
-              ev.payload.latest.account_id,
-            ),
+            mapOutcomeRow(ev.payload.latest.account_label, ev.payload.latest.outcome, ev.payload.latest.account_id),
           ];
         }
       });
@@ -433,7 +603,8 @@
 
     try {
       if (useBatch) {
-        const res = await samApi.toolsRunBatchGeneric(tool.id, ids, params, 6);
+        const conc = tool.id === 'change_password' ? 1 : 6;
+        const res = await samApi.toolsRunBatchGeneric(tool.id, ids, params, conc);
         if (!res.ok || !res.data) {
           appStore.pushToast('error', res.error?.message ?? 'Batch execution failed.');
           return;
@@ -497,13 +668,25 @@
         }
         await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
         appStore.pushToast(
-          outcome.kind === 'success' ? 'success' : outcome.kind === 'failed' ? 'error' : 'warn',
+          rows[0].status === 'success' ? 'success' : rows[0].status === 'failed' ? 'error' : 'warn',
           rows[0].detail,
         );
       }
     } finally {
       if (unlisten) unlisten();
       running = false;
+    }
+  }
+
+  async function recheckAndPublishUniverse(row: RowView) {
+    if (!row.accountId || !row.universeId) return;
+    const res = await samApi.toolsExecuteSingle('publish_game', row.accountId, {
+      universe_id: String(row.universeId),
+    });
+    if (res.ok && res.data) {
+      const updated = mapOutcomeRow(row.label, res.data, row.accountId);
+      rows = [...rows, updated];
+      appStore.pushToast(updated.status === 'success' ? 'success' : 'warn', updated.detail);
     }
   }
 
@@ -518,15 +701,13 @@
       return;
     }
     const ok = await copyTextToClipboard(lines.join(isSingleLine ? '\n' : '\n\n'));
-    appStore.pushToast(
-      ok ? 'success' : 'error',
-      ok ? `Copied ${lines.length} line(s) to clipboard.` : 'Clipboard copy failed.',
-    );
+    appStore.pushToast(ok ? 'success' : 'error', ok ? `Copied ${lines.length} line(s) to clipboard.` : 'Clipboard copy failed.');
   }
 
   async function closeModal() {
     if (running) await samApi.toolsCancelActiveBatch();
     appStore.challengeReplayListener = null;
+    appStore.pendingPasswordTargets = {};
     appStore.activeToolModal = null;
   }
 </script>
@@ -537,317 +718,453 @@
   <div class="backdrop" onclick={closeModal}>
     <div class="dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
       <header class="head">
-        <div>
+        <div class="head-copy">
           <h2>{modal.tool.name}</h2>
           <p>{modal.tool.description}</p>
         </div>
         <button type="button" class="close-x" onclick={closeModal}>Close</button>
       </header>
 
-      <div class="target-strip">
-        <span>
-          Target: <strong>{targetIds.length}</strong> account(s)
-          {#if targetLabelsPreview}
-            <span class="mono">({targetLabelsPreview})</span>
-          {/if}
-          —
-          <span class="mode-tag" class:batch={modal.tool.supports_batch} class:single={!modal.tool.supports_batch}>
-            {modal.tool.supports_batch ? 'Batch + Single' : 'Single Account Only'}
+      <div class="modal-body">
+        <div class="target-strip">
+          <span>
+            Target: <strong>{targetIds.length}</strong> account(s)
+            {#if targetLabelsPreview}
+              <span class="mono">({targetLabelsPreview})</span>
+            {/if}
+            —
+            <span class="mode-tag" class:batch={modal.tool.supports_batch} class:single={!modal.tool.supports_batch}>
+              {modal.tool.id === 'open_multi_browser'
+                ? 'Min 2 Live Accounts'
+                : modal.tool.supports_batch
+                  ? 'Batch + Single'
+                  : 'Single Account Only'}
+            </span>
           </span>
-        </span>
-        {#if totalCount > 0}
-          <span class="prog-text">{doneCount} / {totalCount}</span>
-        {/if}
-      </div>
-
-      {#if !modal.tool.supports_batch && targetIds.length > 1}
-        <div class="warn-strip">
-          This tool only runs on <strong>1 account at a time</strong> to prevent accidental bulk actions. Close this window and select a single account.
+          {#if totalCount > 0}
+            <span class="prog-text">{doneCount} / {totalCount}</span>
+          {/if}
         </div>
-      {/if}
 
-      {#if !TOOLS_WITHOUT_INPUT.has(modal.tool.id)}
-        <div class="params-grid">
-          {#if modal.tool.id === 'add_or_change_mail'}
-            <input class="input" bind:value={paramText1} placeholder="New email address" />
-            <input
-              class="input"
-              type="password"
-              bind:value={paramText2}
-              autocapitalize="none"
-              autocorrect="off"
-              spellcheck="false"
-              data-no-persist="true"
-              placeholder="Current password (optional — override if saved password is missing/outdated)"
-            />
-            <label class="chk"><input type="checkbox" bind:checked={paramBool1} /> Skip verification email</label>
-          {:else if modal.tool.id === 'change_password'}
-            <div class="rename-builder">
+        {#if !modal.tool.supports_batch && targetIds.length > 1}
+          <div class="warn-strip">
+            This tool only runs on <strong>1 account at a time</strong>. Close this window and select a single account.
+          </div>
+        {/if}
+        {#if modal.tool.id === 'open_multi_browser' && targetIds.length < 2}
+          <div class="warn-strip">
+            <strong>Open Multi-Browser</strong> requires at least <strong>2 live authenticated accounts</strong> (currently {targetIds.length} selected). To open 1 account, click <strong>Open Browser</strong> directly on its card in Accounts Deck.
+          </div>
+        {/if}
+
+        {#if !TOOLS_WITHOUT_INPUT.has(modal.tool.id)}
+          <div class="params-grid">
+            {#if modal.tool.id === 'open_multi_browser'}
+              <input class="input span-all" bind:value={paramText1} placeholder="Target URL (default: https://www.roblox.com/home)" />
+              <div class="info-note span-all">
+                Desktop opens staggered cascaded isolated windows (one profile per account). Mobile guides sequential native sheets (1/N … N/N) cleanly without memory pressure.
+              </div>
+            {:else if modal.tool.id === 'add_or_change_mail'}
+              <input class="input" bind:value={paramText1} placeholder="New email address" />
               <input
                 class="input"
-                type="text"
-                bind:value={paramText1}
+                type="password"
+                bind:value={paramText2}
                 autocapitalize="none"
                 autocorrect="off"
                 spellcheck="false"
                 data-no-persist="true"
-                placeholder="New password or template (e.g. Strata![random_char:4][random_num:3])"
+                placeholder="Current password (optional — override if saved password is missing/outdated)"
               />
-              <div class="var-guide">
-                <div class="guide-head">
-                  <strong>Password Variables (click to insert)</strong>
-                  <button type="button" class="tiny-btn" onclick={() => (previewSeed += 1)}>Shuffle Preview</button>
-                </div>
-                <div class="var-chips">
-                  {#each PASSWORD_VARS as v}
-                    <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
-                      <code class="v-tag">{v.tag}</code>
-                      <span class="v-desc">{v.label}</span>
-                    </button>
-                  {/each}
-                </div>
-                <p class="guide-note">
-                  Supports batch multi-account updates. Minimum <strong>8 characters</strong>, cannot equal username. If Roblox prompts 2FA, the verification queue opens sequentially per account.
-                </p>
-              </div>
-              {#if templatePreviews.length > 0}
-                {@const firstLen = templatePreviews[0].length}
-                <div class="preview-strip">
-                  <span class="pv-label">Live Preview:</span>
-                  <div class="pv-pills">
-                    {#each templatePreviews as sample}
-                      <span class="pv-pill mono">{sample}</span>
-                    {/each}
-                  </div>
-                  <span class="len-pill" class:bad={firstLen < 8}>{firstLen} chars</span>
-                </div>
-              {/if}
-
-              <div class="old-pw-box" class:highlight-old={passwordMismatchDetected || accountsNeedingOldPassword.length > 0}>
-                <div class="guide-head">
-                  <strong>
-                    {#if accountsNeedingOldPassword.length > 0}
-                      Current Password Required ({accountsNeedingOldPassword.length} account(s) without saved password)
-                    {:else if passwordMismatchDetected}
-                      Current Password Mismatch — Enter Real Current Password Below
-                    {:else}
-                      Current Password Override (Optional — uses saved vault password when blank)
-                    {/if}
-                  </strong>
-                  {#if targetAccounts.length > 1}
-                    <button type="button" class="tiny-btn" onclick={() => (showPerAccountOld = !showPerAccountOld)}>
-                      {showPerAccountOld ? 'Hide Per-Account' : 'Per-Account Overrides'}
-                    </button>
-                  {/if}
+              <label class="chk span-all"><input type="checkbox" bind:checked={paramBool1} /> Skip verification email</label>
+            {:else if modal.tool.id === 'change_password'}
+              <div class="rename-builder">
+                <div class="readiness-strip">
+                  <span>Runs sequentially (1 account at a time) for clean 2FA handling:</span>
+                  <span class="pill ok">Auto-TOTP Ready: {changePw2faSummary.autoTotp}</span>
+                  <span class="pill warn">Manual 2FA / Security Key: {changePw2faSummary.manualOrKey}</span>
                 </div>
                 <input
                   class="input"
-                  type="password"
-                  bind:value={sharedOldPassword}
+                  type="text"
+                  bind:value={paramText1}
                   autocapitalize="none"
                   autocorrect="off"
                   spellcheck="false"
                   data-no-persist="true"
-                  placeholder={accountsNeedingOldPassword.length > 0
-                    ? 'Current password for cookie/session accounts'
-                    : 'Optional: override saved password if outdated'}
+                  placeholder="New password or template (e.g. Strata![random_char:4][random_num:3])"
                 />
-                {#if showPerAccountOld}
-                  <div class="per-acc-old">
-                    {#each targetAccounts as acc (acc.account_id)}
-                      <label class="old-row">
-                        <span class="old-user">@{acc.username}</span>
-                        <input
-                          class="input compact-in"
-                          type="password"
-                          data-no-persist="true"
-                          value={perAccountOldPasswords[acc.account_id] ?? ''}
-                          oninput={(e) => {
-                            perAccountOldPasswords = {
-                              ...perAccountOldPasswords,
-                              [acc.account_id]: (e.currentTarget as HTMLInputElement).value,
-                            };
-                          }}
-                          placeholder="Custom current password (optional)"
-                        />
-                      </label>
+                <div class="var-guide">
+                  <div class="guide-head">
+                    <strong>Password Variables (click to insert)</strong>
+                    <button type="button" class="tiny-btn" onclick={() => (previewSeed += 1)}>Shuffle Preview</button>
+                  </div>
+                  <div class="var-chips">
+                    {#each PASSWORD_VARS as v}
+                      <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
+                        <code class="v-tag">{v.tag}</code>
+                        <span class="v-desc">{v.label}</span>
+                      </button>
                     {/each}
+                  </div>
+                  <p class="guide-note">
+                    Minimum <strong>8 characters</strong>, cannot equal username. Accounts with a Hardware Security Key offer 1-click logged-in browser handoff + Copy New Password.
+                  </p>
+                </div>
+                {#if templatePreviews.length > 0}
+                  {@const firstLen = templatePreviews[0].length}
+                  <div class="preview-strip">
+                    <span class="pv-label">Live Preview:</span>
+                    <div class="pv-pills">
+                      {#each templatePreviews as sample}
+                        <span class="pv-pill mono">{sample}</span>
+                      {/each}
+                    </div>
+                    <span class="len-pill" class:bad={firstLen < 8}>{firstLen} chars</span>
+                  </div>
+                {/if}
+
+                <div class="old-pw-box" class:highlight-old={passwordMismatchDetected || accountsNeedingOldPassword.length > 0}>
+                  <div class="guide-head">
+                    <strong>
+                      {#if accountsNeedingOldPassword.length > 0}
+                        Current Password Required ({accountsNeedingOldPassword.length} account(s) without saved password)
+                      {:else if passwordMismatchDetected}
+                        Current Password Mismatch — Enter Real Current Password Below
+                      {:else}
+                        Current Password Override (Optional — uses saved vault password when blank)
+                      {/if}
+                    </strong>
+                    {#if targetAccounts.length > 1}
+                      <button type="button" class="tiny-btn" onclick={() => (showPerAccountOld = !showPerAccountOld)}>
+                        {showPerAccountOld ? 'Hide Per-Account' : 'Per-Account Overrides'}
+                      </button>
+                    {/if}
+                  </div>
+                  <input
+                    class="input"
+                    type="password"
+                    bind:value={sharedOldPassword}
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                    data-no-persist="true"
+                    placeholder={accountsNeedingOldPassword.length > 0
+                      ? 'Current password for session/cookie accounts'
+                      : 'Optional: override saved password if outdated'}
+                  />
+                  {#if showPerAccountOld}
+                    <div class="per-acc-old">
+                      {#each targetAccounts as acc (acc.account_id)}
+                        <label class="old-row">
+                          <span class="old-user">@{acc.username}</span>
+                          <input
+                            class="input compact-in"
+                            type="password"
+                            data-no-persist="true"
+                            value={perAccountOldPasswords[acc.account_id] ?? ''}
+                            oninput={(e) => {
+                              perAccountOldPasswords = {
+                                ...perAccountOldPasswords,
+                                [acc.account_id]: (e.currentTarget as HTMLInputElement).value,
+                              };
+                            }}
+                            placeholder="Custom current password (optional)"
+                          />
+                        </label>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            {:else if modal.tool.id === 'change_display_name'}
+              <div class="rename-builder">
+                <input
+                  class="input"
+                  bind:value={paramText1}
+                  placeholder="Display name or template (e.g. Strata_[random_char:4][random_num:3])"
+                />
+                <div class="var-guide">
+                  <div class="guide-head">
+                    <strong>Template Variables (click to insert)</strong>
+                    <button type="button" class="tiny-btn" onclick={() => (previewSeed += 1)}>Shuffle Preview</button>
+                  </div>
+                  <div class="var-chips">
+                    {#each RENAME_VARS as v}
+                      <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
+                        <code class="v-tag">{v.tag}</code>
+                        <span class="v-desc">{v.label}</span>
+                      </button>
+                    {/each}
+                  </div>
+                  <p class="guide-note">
+                    Roblox rules: <strong>3–20 chars</strong>, letters/digits + max 1 underscore <code>_</code>, <strong>7-day cooldown</strong> per account.
+                  </p>
+                </div>
+                {#if templatePreviews.length > 0}
+                  {@const firstLen = templatePreviews[0].length}
+                  <div class="preview-strip">
+                    <span class="pv-label">Live Preview:</span>
+                    <div class="pv-pills">
+                      {#each templatePreviews as sample}
+                        <span class="pv-pill mono">{sample}</span>
+                      {/each}
+                    </div>
+                    <span class="len-pill" class:bad={firstLen < 3 || firstLen > 20}>{firstLen}/20 chars</span>
                   </div>
                 {/if}
               </div>
-            </div>
-          {:else if modal.tool.id === 'change_display_name'}
-            <div class="rename-builder">
-              <input
-                class="input"
-                bind:value={paramText1}
-                placeholder="Display name or template (e.g. Strata_[random_char:4][random_num:3])"
-              />
-              <div class="var-guide">
-                <div class="guide-head">
-                  <strong>Template Variables (click to insert)</strong>
-                  <button type="button" class="tiny-btn" onclick={() => (previewSeed += 1)}>Shuffle Preview</button>
-                </div>
-                <div class="var-chips">
-                  {#each RENAME_VARS as v}
-                    <button type="button" class="var-chip" onclick={() => insertVar(v.tag)} title={v.label}>
-                      <code class="v-tag">{v.tag}</code>
-                      <span class="v-desc">{v.label}</span>
-                    </button>
-                  {/each}
-                </div>
-                <p class="guide-note">
-                  Roblox rules: <strong>3–20 chars</strong>, letters/digits + max 1 underscore <code>_</code>, <strong>7-day cooldown</strong> per account.
-                </p>
+            {:else if modal.tool.id === 'change_birthday'}
+              <div class="info-note span-all">
+                {#if loadingBirthdate}
+                  Loading current birth date from Roblox…
+                {:else if currentBirthdateLabel}
+                  Current account birth date: <strong class="mono">{currentBirthdateLabel}</strong>
+                {:else}
+                  Roblox requires your account password and may prompt 2FA when changing birth dates. Age-verified (ID) accounts cannot change their birth date via API.
+                {/if}
               </div>
-              {#if templatePreviews.length > 0}
-                {@const firstLen = templatePreviews[0].length}
-                <div class="preview-strip">
-                  <span class="pv-label">Live Preview:</span>
-                  <div class="pv-pills">
-                    {#each templatePreviews as sample}
-                      <span class="pv-pill mono">{sample}</span>
-                    {/each}
-                  </div>
-                  <span class="len-pill" class:bad={firstLen < 3 || firstLen > 20}>
-                    {firstLen}/20 chars
-                  </span>
-                </div>
-              {/if}
-            </div>
-          {:else if modal.tool.id === 'change_birthday'}
-            <input class="input" bind:value={paramNum1} placeholder="Year (e.g. 2000)" />
-            <input class="input" bind:value={paramNum2} placeholder="Month (1-12)" />
-            <input class="input" bind:value={paramText1} placeholder="Day (1-31)" />
-          {:else if modal.tool.id === 'two_factor_config'}
-            <select class="input" bind:value={paramText1}>
-              <option value="inspect">Inspect 2FA &amp; Passkey Status</option>
-              <option value="enable_totp">Enable Authenticator TOTP</option>
-              <option value="disable">Disable 2FA Method</option>
-            </select>
-            <input class="input" bind:value={paramText2} data-no-persist="true" placeholder={paramText1 === 'disable' ? 'Method: authenticator / email / sms' : 'Account PIN (optional)'} />
-          {:else if modal.tool.id === 'privacy_and_social'}
-            <select class="input" bind:value={paramText1}>
-              <option value="unblock_all">Unblock All Users</option>
-              <option value="friend_request">Send Friend Request</option>
-              <option value="follow_privacy">Update Follow Privacy</option>
-            </select>
-            {#if paramText1 === 'friend_request'}
-              <input class="input" bind:value={paramNum1} placeholder="Target numeric User ID" />
-            {:else if paramText1 === 'follow_privacy'}
-              <select class="input" bind:value={paramText2}>
-                <option value="AllUsers">AllUsers</option>
-                <option value="Followers">Followers</option>
-                <option value="Following">Following</option>
-                <option value="Friends">Friends</option>
-                <option value="NoOne">NoOne</option>
+              <label class="field-col">
+                <span>Month</span>
+                <select class="input" bind:value={birthMonth}>
+                  {#each MONTHS as m}<option value={m.val}>{m.label}</option>{/each}
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Day</span>
+                <select class="input" bind:value={birthDay}>
+                  {#each DAYS as d}<option value={d}>{d}</option>{/each}
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Year</span>
+                <select class="input" bind:value={birthYear}>
+                  {#each YEARS as y}<option value={y}>{y}</option>{/each}
+                </select>
+              </label>
+              <label class="field-col span-all">
+                <span>Confirmation Password (optional if saved in vault)</span>
+                <input
+                  class="input"
+                  type="password"
+                  data-no-persist="true"
+                  bind:value={birthdayPassword}
+                  placeholder="Account password for Roblox confirmation"
+                />
+              </label>
+            {:else if modal.tool.id === 'two_factor_config'}
+              <select class="input" bind:value={paramText1}>
+                <option value="inspect">Inspect 2FA &amp; Passkey Status</option>
+                <option value="enable_totp">Enable Authenticator App (TOTP)</option>
+                <option value="enable_email">Enable Email 2FA</option>
+                <option value="enable_sms">Enable SMS 2FA</option>
+                <option value="disable">Disable 2FA Method</option>
               </select>
-            {/if}
-          {:else if modal.tool.id === 'auto_avatar_bundle'}
-            <input class="input" bind:value={paramNum1} placeholder="Catalog Bundle ID (leave blank / 0 for free random bundle)" />
-          {:else if modal.tool.id === 'outfit_viewer_and_equip'}
-            <input class="input" bind:value={paramNum1} placeholder="Target Username or User ID (list outfits)" />
-            <input class="input" bind:value={paramNum2} placeholder="Or Outfit ID (4-step equip)" />
-          {:else if modal.tool.id === 'universe_places' || modal.tool.id === 'publish_game'}
-            <input class="input" bind:value={paramNum1} placeholder="Universe ID" />
-          {:else if modal.tool.id === 'create_gamepass'}
-            <input class="input" bind:value={paramNum1} placeholder="Universe ID or Place ID (0 = auto pick & activate Public)" />
-            <input class="input" bind:value={paramText1} placeholder="Gamepass Name" />
-            <input class="input" bind:value={paramNum2} placeholder="Price in Robux (e.g. 10)" />
-            <input class="input" bind:value={paramText2} placeholder="Description (optional)" />
-          {:else if modal.tool.id === 'buy_gamepass'}
-            <input class="input" bind:value={paramText1} placeholder="Gamepass URL or numeric Gamepass ID" />
-            <input class="input" bind:value={paramNum2} placeholder="Max Price cap in Robux (optional)" />
-          {:else if modal.tool.id === 'buy_paid_game'}
-            <input class="input" bind:value={paramText1} placeholder="Experience URL or numeric Place ID" />
-            <input class="input" bind:value={paramNum2} placeholder="Max Price cap in Robux (optional)" />
-          {:else if modal.tool.id === 'get_cookies'}
-            <select class="input" bind:value={paramText1}>
-              <option value="raw">Cookie Only (1 cookie per line)</option>
-              <option value="user_cookie">Username : Cookie (1 per line)</option>
-            </select>
-          {:else if modal.tool.id === 'formatted_text_export'}
-            <select class="input" bind:value={paramText1}>
-              <option value="five_line">5-Line Human Report</option>
-              <option value="csv">CSV Spreadsheet</option>
-              <option value="json">Pretty JSON</option>
-            </select>
-            <label class="chk"><input type="checkbox" bind:checked={paramBool1} /> Include Passwords (UserPass only)</label>
-            <label class="chk"><input type="checkbox" bind:checked={paramBool2} /> Include Cookies</label>
-          {/if}
-        </div>
-      {/if}
-
-      {#if totalCount > 0}
-        <div class="progress-track">
-          <div class="progress-fill" style="width: {Math.round((doneCount / Math.max(totalCount, 1)) * 100)}%"></div>
-        </div>
-      {/if}
-
-      {#if rows.length > 1 || modal.tool.id === 'check_live' || modal.tool.id === 'read_mail'}
-        <div class="stats-bar">
-          <button type="button" class="stat-chip" class:active={rowFilter === 'all'} onclick={() => (rowFilter = 'all')}>
-            All ({rowStats.all})
-          </button>
-          <button type="button" class="stat-chip ok" class:active={rowFilter === 'success'} onclick={() => (rowFilter = 'success')}>
-            Success ({rowStats.success})
-          </button>
-          {#if rowStats.challenge > 0}
-            <button type="button" class="stat-chip warn" class:active={rowFilter === 'challenge'} onclick={() => (rowFilter = 'challenge')}>
-              2FA / Captcha ({rowStats.challenge})
-            </button>
-          {/if}
-          {#if rowStats.warning > 0}
-            <button type="button" class="stat-chip warn" class:active={rowFilter === 'warning'} onclick={() => (rowFilter = 'warning')}>
-              Warn ({rowStats.warning})
-            </button>
-          {/if}
-          {#if rowStats.failed > 0}
-            <button type="button" class="stat-chip bad" class:active={rowFilter === 'failed'} onclick={() => (rowFilter = 'failed')}>
-              Failed ({rowStats.failed})
-            </button>
-          {/if}
-        </div>
-      {/if}
-
-      <div class="results-box">
-        {#if running && rows.length === 0}
-          <div class="empty-msg">Executing {modal.tool.name} via ProxyRouter &amp; RobloxHttpPipeline…</div>
-        {:else if visibleRows.length === 0}
-          <div class="empty-msg">
-            {rows.length === 0 ? 'Configure parameters above and click Execute to run.' : 'No results match the selected filter.'}
-          </div>
-        {:else}
-          {#each visibleRows as r}
-            <div class="res-row">
-              {#if r.headshotUrl}
-                <img class="headshot" src={r.headshotUrl} alt={r.label} />
+              {#if paramText1 === 'disable'}
+                <select class="input" bind:value={paramText2}>
+                  <option value="authenticator">Authenticator App (TOTP)</option>
+                  <option value="email">Email 2FA</option>
+                  <option value="sms">SMS 2FA</option>
+                </select>
+              {:else if paramText1 === 'enable_totp'}
+                <input
+                  class="input"
+                  type="password"
+                  data-no-persist="true"
+                  bind:value={paramText2}
+                  placeholder="Account password (optional if saved in vault)"
+                />
               {/if}
-              <div class="res-main">
-                <div class="res-top">
-                  <strong>@{r.label}</strong>
-                  <span class="st-pill {r.status}">{r.status.toUpperCase()}</span>
-                </div>
-                {#if modal.tool.id === 'read_mail' && r.status === 'success' && r.copyValue}
-                  <div class="mail-line mono">{r.copyValue}</div>
-                {/if}
-                <p class="res-detail">{r.detail}</p>
-                {#if r.fallbackUrl}
-                  <div class="res-link mono">{r.fallbackUrl}</div>
-                {/if}
-                {#if needsBrowserRecovery(r) && r.accountId}
-                  <button
-                    type="button"
-                    class="tiny-btn"
-                    onclick={() => void appStore.openAccountBrowser(r.accountId!, r.label, r.fallbackUrl)}
-                  >
-                    Open Browser to Fix @{r.label}
-                  </button>
+            {:else if modal.tool.id === 'privacy_and_social'}
+              <select class="input" bind:value={paramText1}>
+                <option value="unblock_all">Unblock All Users</option>
+                <option value="friend_request">Send Friend Request</option>
+                <option value="follow_privacy">Update Follow Privacy</option>
+              </select>
+              {#if paramText1 === 'friend_request'}
+                <input class="input" bind:value={paramNum1} placeholder="Target numeric User ID" />
+              {:else if paramText1 === 'follow_privacy'}
+                <select class="input" bind:value={paramText2}>
+                  <option value="AllUsers">AllUsers</option>
+                  <option value="Followers">Followers</option>
+                  <option value="Following">Following</option>
+                  <option value="Friends">Friends</option>
+                  <option value="NoOne">NoOne</option>
+                </select>
+              {/if}
+            {:else if modal.tool.id === 'auto_avatar_bundle'}
+              <input class="input span-all" bind:value={paramNum1} placeholder="Catalog Bundle ID (leave blank / 0 for free random bundle)" />
+            {:else if modal.tool.id === 'outfit_viewer_and_equip'}
+              <input class="input" bind:value={paramNum1} placeholder="Target Username or User ID (list outfits)" />
+              <input class="input" bind:value={paramNum2} placeholder="Or Outfit ID (4-step equip)" />
+            {:else if modal.tool.id === 'universe_places' || modal.tool.id === 'publish_game'}
+              {#if firstTargetAccount}
+                <ExperiencePicker
+                  accountId={firstTargetAccount.account_id}
+                  accountUsername={firstTargetAccount.username}
+                  bind:selectedUniverseId={paramNum1}
+                  preferPrivate={modal.tool.id === 'publish_game'}
+                  onSelectExperience={(exp) => (selectedExperience = exp)}
+                />
+              {:else}
+                <input class="input span-all" bind:value={paramNum1} placeholder="Universe ID" />
+              {/if}
+            {:else if modal.tool.id === 'create_gamepass'}
+              {#if firstTargetAccount}
+                <ExperiencePicker
+                  accountId={firstTargetAccount.account_id}
+                  accountUsername={firstTargetAccount.username}
+                  bind:selectedUniverseId={paramNum1}
+                  preferPrivate={false}
+                  onSelectExperience={(exp) => (selectedExperience = exp)}
+                />
+              {/if}
+              <input class="input" bind:value={paramText1} placeholder="Gamepass Name (e.g. VIP Pass)" />
+              <input class="input" bind:value={paramNum2} placeholder="Price in Robux (e.g. 10)" />
+              <input class="input span-all" bind:value={paramText2} placeholder="Description (optional)" />
+              <label class="chk span-all">
+                <input type="checkbox" bind:checked={paramBool1} />
+                Auto-publish Experience if currently Private (required for public gamepass links)
+              </label>
+              <div class="icon-row span-all">
+                <label class="file-btn">
+                  <span>{customIconName ? `Icon: ${customIconName}` : 'Choose Custom Icon (.png / .jpg — optional)'}</span>
+                  <input type="file" accept="image/png,image/jpeg" onchange={onCustomIconPicked} hidden />
+                </label>
+                {#if customIconName}
+                  <button type="button" class="tiny-btn" onclick={clearCustomIcon}>Reset Default</button>
                 {/if}
               </div>
-            </div>
-          {/each}
+              {#if selectedExperience && !selectedExperience.is_public}
+                <div class="warn-strip span-all">
+                  Selected Experience <strong>{selectedExperience.name}</strong> is currently <strong>PRIVATE</strong>. If Roblox requires a Content Maturity rating before publishing, the gamepass will exist inside Creator Hub but its public URL will return 404 until published.
+                </div>
+              {/if}
+            {:else if modal.tool.id === 'buy_gamepass'}
+              <input class="input" bind:value={paramText1} placeholder="Gamepass URL or numeric Gamepass ID" />
+              <input class="input" bind:value={paramNum2} placeholder="Max Price cap in Robux (optional)" />
+            {:else if modal.tool.id === 'buy_paid_game'}
+              <input class="input" bind:value={paramText1} placeholder="Experience URL or numeric Place ID" />
+              <input class="input" bind:value={paramNum2} placeholder="Max Price cap in Robux (optional)" />
+            {:else if modal.tool.id === 'get_cookies'}
+              <select class="input span-all" bind:value={paramText1}>
+                <option value="raw">Cookie Only (1 cookie per line)</option>
+                <option value="user_cookie">Username : Cookie (1 per line)</option>
+              </select>
+            {:else if modal.tool.id === 'formatted_text_export'}
+              <select class="input span-all" bind:value={paramText1}>
+                <option value="five_line">5-Line Human Report (.txt)</option>
+                <option value="csv">CSV Spreadsheet (.csv)</option>
+                <option value="json">Pretty JSON (.json)</option>
+              </select>
+              <label class="chk"><input type="checkbox" bind:checked={paramBool1} /> Include Passwords (UserPass only)</label>
+              <label class="chk"><input type="checkbox" bind:checked={paramBool2} /> Include Cookies</label>
+              <div class="info-note span-all">
+                Click <strong>Export &amp; Choose Save Location…</strong> to pick any folder on Windows, macOS, Linux, Android (SAF), or iOS (Files), or use <strong>Copy to Clipboard</strong>.
+              </div>
+            {/if}
+          </div>
         {/if}
+
+        {#if totalCount > 0}
+          <div class="progress-track">
+            <div class="progress-fill" style="width: {Math.round((doneCount / Math.max(totalCount, 1)) * 100)}%"></div>
+          </div>
+        {/if}
+
+        {#if rows.length > 1 || modal.tool.id === 'check_live' || modal.tool.id === 'read_mail'}
+          <div class="stats-bar">
+            <button type="button" class="stat-chip" class:active={rowFilter === 'all'} onclick={() => (rowFilter = 'all')}>
+              All ({rowStats.all})
+            </button>
+            <button type="button" class="stat-chip ok" class:active={rowFilter === 'success'} onclick={() => (rowFilter = 'success')}>
+              Success ({rowStats.success})
+            </button>
+            {#if rowStats.challenge > 0}
+              <button type="button" class="stat-chip warn" class:active={rowFilter === 'challenge'} onclick={() => (rowFilter = 'challenge')}>
+                2FA / Captcha ({rowStats.challenge})
+              </button>
+            {/if}
+            {#if rowStats.warning > 0}
+              <button type="button" class="stat-chip warn" class:active={rowFilter === 'warning'} onclick={() => (rowFilter = 'warning')}>
+                Warn ({rowStats.warning})
+              </button>
+            {/if}
+            {#if rowStats.failed > 0}
+              <button type="button" class="stat-chip bad" class:active={rowFilter === 'failed'} onclick={() => (rowFilter = 'failed')}>
+                Failed ({rowStats.failed})
+              </button>
+            {/if}
+          </div>
+        {/if}
+
+        <div class="results-box">
+          {#if running && rows.length === 0}
+            <div class="empty-msg">Executing {modal.tool.name} via ProxyRouter &amp; RobloxHttpPipeline…</div>
+          {:else if visibleRows.length === 0}
+            <div class="empty-msg">
+              {rows.length === 0 ? 'Configure parameters above and click Execute to run.' : 'No results match the selected filter.'}
+            </div>
+          {:else}
+            {#each visibleRows as r}
+              <div class="res-row">
+                {#if r.headshotUrl}
+                  <img class="headshot" src={r.headshotUrl} alt={r.label} />
+                {/if}
+                <div class="res-main">
+                  <div class="res-top">
+                    <strong>{r.label.startsWith('@') || r.label.includes('.') ? r.label : `@${r.label}`}</strong>
+                    <span class="st-pill {r.status}">{r.status.toUpperCase()}</span>
+                  </div>
+                  {#if modal.tool.id === 'read_mail' && r.status === 'success' && r.copyValue}
+                    <div class="mail-line mono">{r.copyValue}</div>
+                  {/if}
+                  <p class="res-detail">{r.detail}</p>
+                  {#if r.warningNote}
+                    <div class="res-warn-box">{r.warningNote}</div>
+                  {/if}
+                  {#if r.fallbackUrl}
+                    <div class="res-link mono">{r.fallbackUrl}</div>
+                  {/if}
+                  <div class="res-actions">
+                    {#if r.creatorHubUrl && r.accountId}
+                      <button
+                        type="button"
+                        class="tiny-btn accent"
+                        onclick={() => void appStore.openAccountBrowser(r.accountId!, r.label, r.creatorHubUrl)}
+                      >
+                        Open Creator Hub (Logged In)
+                      </button>
+                    {/if}
+                    {#if r.universeId && r.status === 'warning' && r.accountId}
+                      <button type="button" class="tiny-btn" onclick={() => void recheckAndPublishUniverse(r)}>
+                        Recheck &amp; Publish
+                      </button>
+                    {/if}
+                    {#if needsBrowserRecovery(r) && r.accountId}
+                      <button
+                        type="button"
+                        class="tiny-btn"
+                        onclick={() =>
+                          void appStore.openAccountBrowser(
+                            r.accountId!,
+                            r.label,
+                            modal?.tool.id === 'change_birthday'
+                              ? 'https://www.roblox.com/my/account#!/info'
+                              : r.fallbackUrl,
+                          )}
+                      >
+                        {modal.tool.id === 'change_birthday'
+                          ? 'Open Account Info (Logged In)'
+                          : `Open Browser to Fix @${r.label}`}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {/each}
+          {/if}
+        </div>
       </div>
 
       <footer class="foot">
@@ -864,7 +1181,24 @@
               Verify 2FA ({appStore.challengeQueue.length})
             </button>
           {/if}
-          {#if running}
+          {#if modal.tool.id === 'formatted_text_export'}
+            <button
+              type="button"
+              class="btn primary"
+              disabled={savingFile || targetIds.length === 0}
+              onclick={() => void runExportToFileDialog()}
+            >
+              {savingFile ? 'Opening Picker…' : 'Export & Choose Save Location…'}
+            </button>
+            <button
+              type="button"
+              class="btn ghost"
+              disabled={running || targetIds.length === 0}
+              onclick={() => executeTool(modal.tool)}
+            >
+              Copy to Clipboard
+            </button>
+          {:else if running}
             <button type="button" class="btn danger" onclick={() => samApi.toolsCancelActiveBatch()}>
               Stop
             </button>
@@ -872,10 +1206,19 @@
             <button
               type="button"
               class="btn primary"
-              disabled={!modal.tool.supports_batch && targetIds.length > 1}
+              disabled={(!modal.tool.supports_batch && targetIds.length > 1) ||
+                (modal.tool.id === 'open_multi_browser' && targetIds.length < 2)}
               onclick={() => executeTool(modal.tool)}
             >
-              {rows.length > 0 ? 'Run Again' : modal.tool.supports_batch && targetIds.length > 1 ? `Execute Batch (${targetIds.length})` : 'Execute'}
+              {#if modal.tool.id === 'open_multi_browser'}
+                Open Multi-Browser ({targetIds.length})
+              {:else if rows.length > 0}
+                Run Again
+              {:else if modal.tool.supports_batch && targetIds.length > 1}
+                Execute Batch ({targetIds.length})
+              {:else}
+                Execute
+              {/if}
             </button>
           {/if}
           <button type="button" class="btn ghost" onclick={closeModal}>Close</button>
@@ -886,25 +1229,77 @@
 {/if}
 
 <style>
-  .backdrop { position: fixed; inset: 0; background: rgba(5, 6, 8, 0.78); backdrop-filter: blur(10px); display: grid; place-items: center; padding: 20px; z-index: 80; }
-  .dialog { width: 100%; max-width: 720px; max-height: 88vh; background: var(--sam-surface-elevated); border: 1px solid var(--sam-border-strong); border-radius: var(--sam-radius-lg); padding: 22px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65); }
-  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 6, 8, 0.78);
+    backdrop-filter: blur(10px);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    z-index: 80;
+  }
+  .dialog {
+    width: 100%;
+    max-width: 740px;
+    max-height: min(90dvh, calc(100dvh - 24px));
+    overflow: hidden;
+    background: var(--sam-surface-elevated);
+    border: 1px solid var(--sam-border-strong);
+    border-radius: var(--sam-radius-lg);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+  }
+  .head {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .head-copy { min-width: 0; }
   .head h2 { margin: 0 0 4px; font-size: 18px; }
-  .head p { margin: 0; color: var(--sam-muted); font-size: 12.5px; }
+  .head p { margin: 0; color: var(--sam-muted); font-size: 12.5px; line-height: 1.4; }
   .close-x { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--sam-border); background: transparent; color: var(--sam-muted); cursor: pointer; flex-shrink: 0; }
+
+  .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 4px;
+  }
+
   .target-strip { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--sam-muted); padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
   .mode-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 4px; }
   .mode-tag.batch { background: rgba(48, 209, 88, 0.14); color: var(--sam-green); }
   .mode-tag.single { background: rgba(255, 159, 10, 0.14); color: var(--sam-amber); }
-  .warn-strip { padding: 10px 12px; border-radius: 10px; background: rgba(255, 159, 10, 0.12); border: 1px solid rgba(255, 159, 10, 0.4); color: var(--sam-amber); font-size: 12px; }
+  .warn-strip { padding: 10px 12px; border-radius: 10px; background: rgba(255, 159, 10, 0.12); border: 1px solid rgba(255, 159, 10, 0.4); color: var(--sam-amber); font-size: 12px; line-height: 1.45; }
+  .info-note { padding: 9px 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.08); border: 1px solid rgba(127, 178, 255, 0.25); color: var(--sam-muted); font-size: 12px; line-height: 1.45; }
   .prog-text { color: var(--sam-blue); font-weight: 600; }
-  .params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+
+  .params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .span-all { grid-column: 1 / -1; }
+  .field-col { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--sam-muted); }
   .rename-builder { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
-  .var-guide, .old-pw-box { padding: 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.06); border: 1px solid rgba(127, 178, 255, 0.24); display: flex; flex-direction: column; gap: 8px; }
+  .readiness-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--sam-muted); }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .pill.ok { background: rgba(48, 209, 88, 0.15); color: var(--sam-green); }
+  .pill.warn { background: rgba(255, 159, 10, 0.15); color: var(--sam-amber); }
+
+  .var-guide, .old-pw-box { padding: 11px 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.06); border: 1px solid rgba(127, 178, 255, 0.24); display: flex; flex-direction: column; gap: 8px; }
   .old-pw-box { background: rgba(255, 159, 10, 0.05); border-color: rgba(255, 159, 10, 0.22); }
   .old-pw-box.highlight-old { background: rgba(255, 159, 10, 0.12); border-color: rgba(255, 159, 10, 0.55); }
   .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--sam-ink); }
-  .tiny-btn { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--sam-border-strong); background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
+  .tiny-btn { height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--sam-border-strong); background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  .tiny-btn.accent { background: rgba(127, 178, 255, 0.16); border-color: rgba(127, 178, 255, 0.45); color: var(--sam-blue); }
   .var-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .var-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--sam-border-strong); background: rgba(8, 10, 15, 0.85); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
   .var-chip:hover { border-color: var(--sam-blue); background: rgba(127, 178, 255, 0.14); }
@@ -922,9 +1317,11 @@
   .pv-pill { padding: 2px 8px; border-radius: 6px; background: rgba(8, 10, 15, 0.75); border: 1px solid var(--sam-border); color: var(--sam-ink); font-size: 11.5px; }
   .len-pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(48, 209, 88, 0.18); color: var(--sam-green); }
   .len-pill.bad { background: rgba(255, 159, 10, 0.2); color: var(--sam-amber); }
-  .input { height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--sam-border-strong); background: var(--sam-bg); color: var(--sam-ink); font-size: 13px; }
+  .input { width: 100%; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--sam-border-strong); background: var(--sam-bg); color: var(--sam-ink); font-size: 13px; box-sizing: border-box; }
   .chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sam-muted); }
-  .progress-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .icon-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .file-btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px dashed var(--sam-border-strong); background: rgba(255, 255, 255, 0.03); color: var(--sam-ink); font-size: 12px; cursor: pointer; }
+  .progress-track { flex-shrink: 0; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
   .progress-fill { height: 100%; background: linear-gradient(90deg, var(--sam-blue), var(--sam-green)); transition: width 0.2s ease; }
 
   .stats-bar { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -934,11 +1331,11 @@
   .stat-chip.warn.active { border-color: var(--sam-amber); background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); }
   .stat-chip.bad.active { border-color: var(--sam-red); background: rgba(255, 69, 58, 0.16); color: var(--sam-red); }
 
-  .results-box { flex: 1; min-height: 150px; max-height: 320px; overflow-y: auto; border: 1px solid var(--sam-border); border-radius: 12px; background: #080a0f; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .empty-msg { color: var(--sam-dim); font-size: 13px; text-align: center; padding: 36px 12px; }
+  .results-box { min-height: 110px; border: 1px solid var(--sam-border); border-radius: 12px; background: var(--sam-bg); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .empty-msg { color: var(--sam-dim); font-size: 13px; text-align: center; padding: 24px 12px; }
   .res-row { display: flex; gap: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--sam-border); }
   .headshot { width: 58px; height: 58px; border-radius: 10px; object-fit: cover; border: 1px solid var(--sam-border); }
-  .res-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .res-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
   .res-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
   .mail-line { font-size: 12.5px; font-weight: 600; color: var(--sam-blue); word-break: break-all; }
   .st-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; flex-shrink: 0; }
@@ -946,10 +1343,22 @@
   .st-pill.warning, .st-pill.challenge { background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); }
   .st-pill.failed { background: rgba(255, 69, 58, 0.16); color: var(--sam-red); }
   .st-pill.cancelled { background: rgba(255, 255, 255, 0.08); color: var(--sam-muted); }
-  .res-detail { margin: 0; font-size: 12.5px; color: var(--sam-muted); word-break: break-word; }
+  .res-detail { margin: 0; font-size: 12.5px; color: var(--sam-muted); word-break: break-word; line-height: 1.45; }
+  .res-warn-box { padding: 8px 10px; border-radius: 8px; background: rgba(255, 159, 10, 0.1); border: 1px solid rgba(255, 159, 10, 0.35); color: var(--sam-amber); font-size: 11.5px; line-height: 1.45; }
   .res-link { font-size: 11.5px; color: var(--sam-blue); word-break: break-all; }
+  .res-actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+  .foot {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--sam-border);
+    flex-wrap: wrap;
+  }
   .foot-right { display: flex; gap: 8px; flex-wrap: wrap; }
   .btn { height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--sam-border); font-size: 13px; font-weight: 600; cursor: pointer; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -960,10 +1369,9 @@
 
   @media (max-width: 820px) {
     .backdrop { padding: 8px; }
-    .dialog { max-height: 92dvh; padding: 14px; border-radius: 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; gap: 10px; }
+    .dialog { max-height: 92dvh; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 18px; gap: 10px; }
     .params-grid { grid-template-columns: 1fr; }
     .old-row { flex-direction: column; align-items: stretch; gap: 4px; }
-    .results-box { max-height: 260px; padding: 10px; }
     .foot { flex-direction: column; align-items: stretch; gap: 8px; }
     .foot-right { width: 100%; justify-content: stretch; }
     .foot .btn { flex: 1; min-height: 42px; }

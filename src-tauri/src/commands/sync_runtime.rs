@@ -1,7 +1,8 @@
 //! Background auto-sync runtime loop, LAN listener + Iroh P2P QUIC bootstrap, and vault bridge.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Record background peer sync failures cleanly to audit logs and Live Console without popping intrusive toast alerts.
 //! - 1.0.6 (2026-12-15): Refresh PipelineSessionHooks whenever peer sync merges updated accounts so synced HBA P-256 keys sign requests immediately.
 //! - 1.0.5 (2026-12-15): Populate peer_disconnected: false on error SyncPeerOutcome fallback.
 //! - 1.0.4 (2026-12-15): Reuse shared DeviceSyncClient, skip DisconnectedByPeer peers, emit disconnected_by_peer live events, and apply battery-friendly exponential offline backoff (15s -> 30s -> 60s).
@@ -224,7 +225,11 @@ pub fn spawn_device_sync_runtime(app: AppHandle, state: &SamAppState) {
                 }
                 if let Some(disc) = outcomes.iter().find(|o| o.peer_disconnected) {
                     emit_sync_event(&app, "disconnected_by_peer", &disc.peer_name, disc.error.clone());
-                } else if outcomes.iter().any(|o| o.error.is_some()) {
+                } else if let Some(failed) = outcomes.iter().find(|o| o.error.is_some()) {
+                    if offline_streak == 0 || offline_streak.is_multiple_of(5) {
+                        let msg = failed.error.as_deref().unwrap_or("Peer unreachable");
+                        let _ = audit.log(AuditLevel::Warn, "device_sync", &format!("Background sync failed for '{}': {msg}", failed.peer_name), None);
+                    }
                     offline_streak = offline_streak.saturating_add(1);
                 } else if !outcomes.is_empty() {
                     offline_streak = 0;

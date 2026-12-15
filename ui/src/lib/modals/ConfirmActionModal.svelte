@@ -1,8 +1,9 @@
 <!--
   Reusable native SAM confirmation dialog (centered modal on Desktop, slide-up bottom sheet on Mobile)
   used for Unpair, Unpair All, Confirm Peer Disconnect, Delete Accounts, and destructive actions across all 5 OSes.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Enforce max-height scrollable viewport clamping so confirmation dialogs never clip on short screens.
   - 1.0.1 (2026-12-15): Use theme-aware surface variable instead of hardcoded dark hex for Clean Light theme compatibility.
   - 1.0.0 (2026-12-15): Initial ConfirmActionModal with full keyboard Escape support and touch-friendly Mobile bottom-sheet presentation.
 -->
@@ -72,6 +73,10 @@
   .modal {
     width: 100%;
     max-width: 440px;
+    max-height: min(90dvh, calc(100dvh - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--sam-surface-elevated, var(--sam-surface));
     border: 1px solid var(--sam-border-strong);
     border-radius: 20px;

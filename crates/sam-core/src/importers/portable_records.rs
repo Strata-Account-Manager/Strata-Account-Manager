@@ -1,7 +1,8 @@
 //! Portable account transfer data schema and record conversion helpers.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Support EmailOneTimeCode and Passkey login sources via AccountLoginSource::as_str/parse_loose.
 //! - 1.0.3 (2026-12-15): Preserve optional HBA private key and companion session cookies in JSON/ZIP/TAR.GZ/ZSTD backups when include_cookies is enabled.
 //! - 1.0.2 (2026-12-14): Move JSON and TSV codecs into tsv_json_codec.rs to stay strictly under 300 lines.
 //! - 1.0.1 (2026-12-14): Align robux_balance type to Option<u64> matching AccountRecord.
@@ -134,12 +135,7 @@ impl PortableAccountRow {
         include_passwords: bool,
         include_cookies: bool,
     ) -> Self {
-        let login_source = match rec.login_source {
-            AccountLoginSource::UserPass => "user_pass",
-            AccountLoginSource::Cookie => "cookie",
-            AccountLoginSource::QuickLogin => "quick_login",
-            AccountLoginSource::BrowserInteractive => "browser_interactive",
-        };
+        let login_source = rec.login_source.as_str();
         let password = if include_passwords
             && rec.login_source == AccountLoginSource::UserPass
         {
@@ -197,14 +193,13 @@ impl PortableAccountRow {
         if uname.is_empty() && self.cookie.trim().is_empty() {
             return None;
         }
-        let source = match self.login_source.trim().to_ascii_lowercase().as_str() {
-            "user_pass" | "password" => AccountLoginSource::UserPass,
-            "quick_login" => AccountLoginSource::QuickLogin,
-            "browser_interactive" | "browser" => AccountLoginSource::BrowserInteractive,
-            "cookie" => AccountLoginSource::Cookie,
-            _ if !self.password.trim().is_empty() => AccountLoginSource::UserPass,
-            _ => AccountLoginSource::Cookie,
-        };
+        let source = AccountLoginSource::parse_loose(&self.login_source).unwrap_or_else(|| {
+            if !self.password.trim().is_empty() {
+                AccountLoginSource::UserPass
+            } else {
+                AccountLoginSource::Cookie
+            }
+        });
         let mut rec = AccountRecord::new(uname, source);
         rec.user_id = self.user_id;
         rec.display_name = self.display_name.filter(|s| !s.trim().is_empty());

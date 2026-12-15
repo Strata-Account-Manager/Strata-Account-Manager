@@ -1,16 +1,13 @@
-//! RFC 7578 multipart payload builder, valid 150x150 default PNG icon, and slug helper for game passes.
+//! RFC 7578 multipart payload builder, valid 150x150 default PNG icon, custom icon support, and slug helper for game passes.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Add custom PNG/JPEG icon upload support in build_gamepass_multipart_with_icon and move two-way gamepass verification to gamepass_verifier.rs.
 //! - 1.0.3 (2026-12-14): Move universe discovery/activation to universe_activator.rs to avoid dead code.
 //! - 1.0.2 (2026-12-14): Upgrade default embedded gamepass icon from 1x1 to a valid 150x150 neutral slate PNG accepted by Roblox Open Cloud.
 //! - 1.0.1 (2026-12-14): Add resolve_default_universe helper using develop/v1/user/universes.
 //! - 1.0.0 (2026-12-14): Extract game pass multipart form builder, embedded icon PNG, and URL slugifier from create_gamepass_tool.
 
-use crate::account::AccountRecord;
-use crate::region::RegionLoginGate;
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
-use reqwest::Method;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -32,16 +29,6 @@ pub(crate) struct CreatedGamepassJson {
     pub price: Option<u64>,
     #[serde(rename = "priceInformation", default)]
     pub price_information: Option<PriceInfoNested>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GamepassProductInfoJson {
-    #[serde(rename = "IsForSale", alias = "isForSale", default)]
-    is_for_sale: bool,
-    #[serde(rename = "PriceInRobux", alias = "priceInRobux", alias = "price", default)]
-    price_in_robux: Option<u64>,
-    #[serde(rename = "priceInformation", default)]
-    price_information: Option<PriceInfoNested>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,42 +58,6 @@ pub(crate) fn format_open_cloud_error(prefix: &str, status: u16, body: &str) -> 
     format!("{prefix} with HTTP {status}")
 }
 
-/// Verifies live game pass pricing across `apis/game-passes` and legacy `economy` product-info.
-pub(crate) async fn verify_gamepass_live_sale<R: RegionLoginGate>(
-    pipeline: &RobloxHttpPipeline<R>,
-    apis_base_url: &str,
-    economy_base_url: &str,
-    account: &AccountRecord,
-    game_pass_id: u64,
-    expected_price: u64,
-) -> Result<(), String> {
-    let urls = [
-        format!("{apis_base_url}/game-passes/v1/game-passes/{game_pass_id}/product-info"),
-        format!("{economy_base_url}/v1/game-pass/{game_pass_id}/game-pass-product-info"),
-    ];
-    for url in &urls {
-        let mut req = PipelineRequest::new(Method::GET, url.clone());
-        req.account_id = Some(account.account_id);
-        req.security_token = account.security_token.clone();
-        if let Ok(resp) = pipeline.execute(&req).await
-            && resp.status == 200
-            && let Ok(info) = serde_json::from_str::<GamepassProductInfoJson>(&resp.body)
-        {
-            let observed = info
-                .price_in_robux
-                .or_else(|| info.price_information.as_ref().and_then(|p| p.default_price_in_robux));
-            if info.is_for_sale && observed == Some(expected_price) {
-                return Ok(());
-            }
-            return Err(format!(
-                "Gamepass {game_pass_id} verification mismatch: expected on-sale at {expected_price} Robux, observed isForSale={} price={observed:?}",
-                info.is_for_sale
-            ));
-        }
-    }
-    Err(format!("Gamepass {game_pass_id} sale verification returned non-200 on product-info"))
-}
-
 /// Valid 150x150 neutral dark-slate PNG embedded for default game pass icon uploads.
 const DEFAULT_GAMEPASS_ICON_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -130,12 +81,14 @@ const DEFAULT_GAMEPASS_ICON_PNG: &[u8] = &[
     0xD9, 0x53, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-/// Builds an RFC 7578 `multipart/form-data` payload for Roblox Open Cloud Game Pass create/PATCH.
-pub(crate) fn build_gamepass_multipart(
+/// Builds an RFC 7578 `multipart/form-data` payload for Roblox Open Cloud Game Pass create/PATCH,
+/// optionally attaching a user-supplied custom PNG/JPEG icon instead of the default 150x150 icon.
+pub(crate) fn build_gamepass_multipart_with_icon(
     name: &str,
     description: &str,
     price: u64,
     include_icon: bool,
+    custom_icon: Option<(&[u8], &str)>,
 ) -> (String, Vec<u8>) {
     let boundary = format!("----SamBoundary{}", Uuid::new_v4().simple());
     let mut out = format!(
@@ -146,13 +99,24 @@ pub(crate) fn build_gamepass_multipart(
     )
     .into_bytes();
     if include_icon {
+        let (icon_bytes, mime, filename) = match custom_icon {
+            Some((bytes, content_type)) if !bytes.is_empty() => {
+                let ext = if content_type.contains("jpeg") || content_type.contains("jpg") {
+                    "icon.jpg"
+                } else {
+                    "icon.png"
+                };
+                (bytes, content_type, ext)
+            }
+            _ => (DEFAULT_GAMEPASS_ICON_PNG, "image/png", "icon.png"),
+        };
         out.extend_from_slice(
             format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"imageFile\"; filename=\"icon.png\"\r\nContent-Type: image/png\r\n\r\n"
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"imageFile\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n"
             )
             .as_bytes(),
         );
-        out.extend_from_slice(DEFAULT_GAMEPASS_ICON_PNG);
+        out.extend_from_slice(icon_bytes);
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());

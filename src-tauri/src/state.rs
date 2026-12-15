@@ -1,7 +1,8 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-15): Hydrate network.respect_system_proxy on ReqwestTransportFactory at startup and hold pending_email_otp session state.
 //! - 1.0.8 (2026-12-15): Hydrate persisted debug.mode_enabled flag from SAMData/config.toml alongside CLI/env triggers across all 5 OSes.
 //! - 1.0.7 (2026-12-15): Share reusable DeviceSyncClient across commands/runtime and hold opt-in debug_mode_enabled flag + debug_vault_snapshot for Debug Lab.
 //! - 1.0.6 (2026-12-14): Hold global interactive 2FA pending_challenges queue and maintenance_shutdown token in SamAppState.
@@ -28,7 +29,7 @@ use sam_core::region::{GeoIpProber, VietnamLoginGuard};
 use sam_core::remote::{
     DeviceSyncClient, DeviceSyncEngine, LocalLoopbackApiServer, MobileCompanionPairingServer,
 };
-use sam_core::roblox_api::auth::InboundQuickLoginSession;
+use sam_core::roblox_api::auth::{EmailOtpChallenge, InboundQuickLoginSession};
 use sam_core::roblox_api::pipeline::RobloxHttpPipeline;
 use sam_core::storage::AtomicVaultStore;
 use sam_core::tools::ToolRegistry;
@@ -89,7 +90,7 @@ pub struct SamAppState {
     pub transport_factory: Arc<ReqwestTransportFactory>,
     /// Unified Roblox HTTP pipeline enforcing proxy, CSRF, and 2FA challenge resolution.
     pub pipeline: Arc<RobloxHttpPipeline<VietnamLoginGuard>>,
-    /// Built-in 24-tool metadata catalog.
+    /// Built-in 26-tool metadata catalog.
     pub tool_registry: Arc<ToolRegistry>,
     /// Isolated per-account native WebView lifecycle manager.
     pub webviews: Arc<IsolatedWebviewManager>,
@@ -117,6 +118,8 @@ pub struct SamAppState {
     pub active_batch_cancel: RwLock<Option<CancellationToken>>,
     /// Active inbound Roblox Quick Login session (holds zeroized `private_key` strictly in Rust).
     pub inbound_quick_login: RwLock<Option<InboundQuickLoginSession>>,
+    /// Active passwordless Email One-Time Code challenge session awaiting user verification code.
+    pub pending_email_otp: RwLock<Option<EmailOtpChallenge>>,
     /// Global FIFO queue of interactive 2FA/challenge prompts awaiting user verification.
     pub pending_challenges: Arc<RwLock<Vec<PendingChallengeEntry>>>,
     /// Cooperative shutdown token for the continuous background cookie refresh loop.
@@ -148,6 +151,8 @@ impl SamAppState {
         ));
         let router_dyn: Arc<dyn ProxyRouter> = proxy_resolver.clone();
         let transport_factory = Arc::new(ReqwestTransportFactory::new(15_000));
+        transport_factory
+            .set_respect_system_proxy(config_val.get_bool("network.respect_system_proxy").unwrap_or(true));
 
         let twostep_url = config_val
             .get_str("roblox.twostep_base_url")
@@ -222,6 +227,7 @@ impl SamAppState {
             loopback_server: RwLock::new(None),
             active_batch_cancel: RwLock::new(None),
             inbound_quick_login: RwLock::new(None),
+            pending_email_otp: RwLock::new(None),
             pending_challenges: Arc::new(RwLock::new(Vec::new())),
             maintenance_shutdown: CancellationToken::new(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

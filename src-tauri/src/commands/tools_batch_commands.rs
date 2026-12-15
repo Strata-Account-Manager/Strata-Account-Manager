@@ -1,7 +1,8 @@
 //! Batch account tool execution Tauri commands with real-time progress events and cancellation.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Force sequential execution (concurrency = 1) for change_password batches so interactive 2FA challenges resolve cleanly per account without colliding.
 //! - 1.0.7 (2026-12-15): Continue batch progress emitter on broadcast RecvError::Lagged and trigger instant multi-device sync after batch tool updates.
 //! - 1.0.6 (2026-12-14): Emit sam://vault-updated when batch tool execution finishes so live account status dots refresh automatically.
 //! - 1.0.5 (2026-12-14): Queue per-account interactive 2FA challenges during batch execution via capture_pending_challenge_if_any.
@@ -65,7 +66,12 @@ async fn dispatch_batch(
         let cfg = state.config.read().await;
         ToolEndpoints::from_config(&cfg)
     });
-    let runner = BatchToolRunner::new(concurrency.unwrap_or(6));
+    let effective_concurrency = if tool_id == "change_password" {
+        1
+    } else {
+        concurrency.unwrap_or(6)
+    };
+    let runner = BatchToolRunner::new(effective_concurrency);
     let mut rx = runner.subscribe();
     let app_clone = app.clone();
     let emitter = tokio::spawn(async move {

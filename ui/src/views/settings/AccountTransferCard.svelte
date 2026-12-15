@@ -2,8 +2,9 @@
   Settings card for 6-format portable Account Export & Import organized into two 3-button rows:
   Row 1 (Plain / Document): .tsv, .docx, .json
   Row 2 (Compressed Archives): .zip, .tar.gz, .zstd
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Update export subtitle to reflect native Save File location picker support across all 5 OSes (Windows, macOS, Linux, Android SAF, iOS Files).
   - 1.0.3 (2026-12-15): Support native iOS/Android 6-format account import via file input -> vaultImportAccountsBytes, hide desktop-only Open Exports Folder button on mobile, and use 2-column format grid below 480px.
   - 1.0.2 (2026-12-14): Remove unused code CSS selector for zero-warning svelte-check.
   - 1.0.1 (2026-12-14): Invoke native OS Save As and Open File dialogs directly via Rust commands for all 6 Export and Import buttons.
@@ -138,7 +139,7 @@
       <h2>Account Export &amp; Import</h2>
       <p class="muted">
         {mode === 'export'
-          ? 'Choose any format below to open the Save As dialog and pick where to save your backup.'
+          ? 'Choose any format below to open your OS Save File picker (Windows, macOS, Linux, Android Files, or iOS Files) and pick where to save.'
           : 'Choose any format below to open the file picker and import accounts into your encrypted vault.'}
       </p>
     </div>

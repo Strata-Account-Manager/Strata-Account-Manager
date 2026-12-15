@@ -3,8 +3,9 @@
 //! Handles `challengeMetadata` encoded either as a JSON object or as a nested JSON string,
 //! unwraps `chef` generic challenge wrappers, and preserves the original `actionType`.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Remove deprecated AccountPin challenge kind (permanently retired by Roblox).
 //! - 1.0.2 (2026-12-15): Classify ProofOfWork explicitly, avoid defaulting non-2SV challenges to Authenticator, and support twoStepVerificationChallengeId / shouldShowRememberDeviceCheckbox metadata keys.
 //! - 1.0.1 (2026-12-14): Expand TwoStepMediaType and ChallengeKind to cover all 7 Roblox verification methods (Authenticator, Email, SMS, RecoveryCodes, CrossDevice, Passkey, SecurityKey) plus Reauthentication and AccountPin.
 //! - 1.0.0 (2026-12-13): Initial ChallengeEnvelopeParser supporting string/object metadata and chef unwrapping.
@@ -33,8 +34,6 @@ pub enum ChallengeKind {
     SecurityQuestions,
     /// Password re-authentication prompt.
     Reauthentication,
-    /// Account PIN unlock prompt.
-    AccountPin,
     /// Unrecognized challenge type name.
     Other(String),
 }
@@ -209,7 +208,6 @@ fn classify_challenge_type(raw: &str) -> ChallengeKind {
         "securitykey" | "security_key" => ChallengeKind::SecurityKey,
         "securityquestions" | "security_questions" => ChallengeKind::SecurityQuestions,
         "reauthentication" | "password" => ChallengeKind::Reauthentication,
-        "accountpin" | "account_pin" => ChallengeKind::AccountPin,
         other => ChallengeKind::Other(other.to_owned()),
     }
 }

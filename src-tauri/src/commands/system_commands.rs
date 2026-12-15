@@ -1,7 +1,8 @@
 //! Typed Tauri commands for configuration, Mobile Companion QR pairing, Loopback API, Notch window, and audit logs.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Live-sync network.respect_system_proxy changes into ReqwestTransportFactory and VietnamLoginGuard and invalidate cached Geo-IP state.
 //! - 1.0.4 (2026-12-14): Gate desktop-only Floating Notch window creation behind #[cfg(desktop)] for clean Android/iOS mobile builds.
 //! - 1.0.3 (2026-12-13): Extract desktop integration commands (autostart, external browser discovery) into desktop_integration_commands.rs.
 //! - 1.0.2 (2026-12-13): Add Start with Windows autostart commands and external browser discovery command.
@@ -122,60 +123,47 @@ pub async fn system_set_config_value(
     key: String,
     value: serde_json::Value,
 ) -> Result<SamCommandResponse<bool>, ()> {
-    let typed = if let Some(b) = value.as_bool() {
+    let bool_val = value.as_bool();
+    let typed = if let Some(b) = bool_val {
         ConfigValue::Boolean(b)
     } else if let Some(i) = value.as_i64() {
         ConfigValue::Integer(i)
     } else if let Some(s) = value.as_str() {
         ConfigValue::String(s.to_owned())
     } else {
-        return Ok(SamCommandResponse::failure(
-            sam_core::error::SamError::config("Unsupported configuration value type"),
-        ));
+        return Ok(SamCommandResponse::failure(sam_core::error::SamError::config("Unsupported configuration value type")));
     };
 
     let mut cfg = state.config.write().await;
-    if let Err(err) = cfg.set(&key, typed) {
-        return Ok(SamCommandResponse::failure(err));
-    }
-    let config_path = state.data_dir.join("config.toml");
-    if let Err(err) = cfg.save_toml_atomic(&config_path) {
-        return Ok(SamCommandResponse::failure(err));
+    if let Err(err) = cfg.set(&key, typed) { return Ok(SamCommandResponse::failure(err)); }
+    if let Err(err) = cfg.save_toml_atomic(&state.data_dir.join("config.toml")) { return Ok(SamCommandResponse::failure(err)); }
+    drop(cfg);
+    if key == "network.respect_system_proxy"
+        && let Some(enabled) = bool_val
+    {
+        state.transport_factory.set_respect_system_proxy(enabled);
+        state.vietnam_guard.set_respect_system_proxy(enabled);
+        state.vietnam_guard.invalidate_all();
     }
     Ok(SamCommandResponse::success(true))
 }
 
 /// Generates a one-time QR pairing payload (`X25519` + 6-digit PIN) for Mobile Companion.
 #[tauri::command]
-pub async fn system_create_mobile_pairing_qr(
-    state: State<'_, SamAppState>,
-    ttl_seconds: Option<i64>,
-) -> Result<SamCommandResponse<QrPairingPayload>, ()> {
-    let res = state
-        .companion_server
-        .create_pairing_offer(ttl_seconds.unwrap_or(180));
-    Ok(SamCommandResponse::from_result(res))
+pub async fn system_create_mobile_pairing_qr(state: State<'_, SamAppState>, ttl_seconds: Option<i64>) -> Result<SamCommandResponse<QrPairingPayload>, ()> {
+    Ok(SamCommandResponse::from_result(state.companion_server.create_pairing_offer(ttl_seconds.unwrap_or(180))))
 }
 
 /// Lists all currently paired mobile companion devices.
 #[tauri::command]
-pub async fn system_list_paired_devices(
-    state: State<'_, SamAppState>,
-) -> Result<SamCommandResponse<Vec<(Uuid, String)>>, ()> {
-    Ok(SamCommandResponse::success(
-        state.companion_server.list_paired_devices(),
-    ))
+pub async fn system_list_paired_devices(state: State<'_, SamAppState>) -> Result<SamCommandResponse<Vec<(Uuid, String)>>, ()> {
+    Ok(SamCommandResponse::success(state.companion_server.list_paired_devices()))
 }
 
 /// Revokes a paired mobile companion session immediately.
 #[tauri::command]
-pub async fn system_revoke_paired_device(
-    state: State<'_, SamAppState>,
-    session_id: Uuid,
-) -> Result<SamCommandResponse<bool>, ()> {
-    Ok(SamCommandResponse::success(
-        state.companion_server.revoke_device(session_id),
-    ))
+pub async fn system_revoke_paired_device(state: State<'_, SamAppState>, session_id: Uuid) -> Result<SamCommandResponse<bool>, ()> {
+    Ok(SamCommandResponse::success(state.companion_server.revoke_device(session_id)))
 }
 
 /// Starts or stops the hardened `127.0.0.1` loopback HTTP API server.

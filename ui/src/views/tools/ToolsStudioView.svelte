@@ -1,7 +1,8 @@
 <!--
-  25-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.8
+  26-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-15): Use shared isStatusAgnosticTool & formatLoginSource helpers (unlocking formatted_text_export & copy_full_credentials), support 26th tool Open Multi-Browser (2+) min-2 enforcement, and polish narrow mobile filter bars.
   - 1.0.8 (2026-12-15): Clarify 0-live-accounts banner (local copy/Check Live remain available) and add toast feedback when cancelling an active batch job.
   - 1.0.7 (2026-12-15): Include copy_username, copy_password, and copy_credentials as status-agnostic local vault tools so expired UserPass accounts can still copy credentials safely.
   - 1.0.6 (2026-12-14): Allow selecting accounts in any status for Check Live Status and Get Cookies, highlight Variables support on both Change Display Name and Change Password, and display all 25 built-in tools.
@@ -17,6 +18,7 @@
   import { samApi, type ToolMetadata } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { accountDotClass, accountDotTooltip, isAccountOperational } from '../../lib/utils/clipboard';
+  import { formatLoginSource, isStatusAgnosticTool } from '../../lib/utils/login-source-labels';
 
   let categoryFilter = $state<string>('all');
   let modeFilter = $state<'all' | 'batch' | 'single'>('all');
@@ -31,16 +33,6 @@
   let singleCount = $derived(appStore.toolsCatalog.filter((t) => !t.supports_batch).length);
   let multiSelected = $derived(selectedLiveIds.length > 1);
   let multiAnySelected = $derived(selectedAnyCount > 1);
-
-  function isStatusAgnosticTool(toolId: string): boolean {
-    return (
-      toolId === 'check_live' ||
-      toolId === 'get_cookies' ||
-      toolId === 'copy_username' ||
-      toolId === 'copy_password' ||
-      toolId === 'copy_credentials'
-    );
-  }
 
   let visibleTools = $derived.by(() => {
     return appStore.toolsCatalog.filter((t) => {
@@ -93,6 +85,19 @@
         'error',
         'Tools are locked: no accounts are logged in with a valid cookie. Run Check Live or Open Browser first.',
       );
+      return;
+    }
+    if (tool.id === 'open_multi_browser') {
+      const ids = selectedLiveIds.length >= 2 ? selectedLiveIds : liveAccounts.map((a) => a.account_id);
+      if (ids.length < 2) {
+        appStore.pushToast(
+          'warn',
+          'Open Multi-Browser requires at least 2 live authenticated accounts. To open 1 account, use Open Browser on its card.',
+        );
+        return;
+      }
+      appStore.selectedAccountIds = ids;
+      appStore.openToolModal(tool, false);
       return;
     }
     if (selectedLiveIds.length === 0) {
@@ -160,7 +165,7 @@
           >
             <span class="dot {accountDotClass(acc)}"></span>
             <span class="chip-name">@{acc.username || 'unnamed'}</span>
-            <span class="chip-src">{ready ? acc.login_source : acc.status}</span>
+            <span class="chip-src">{ready ? formatLoginSource(acc.login_source) : acc.status}</span>
           </button>
         {/each}
       </div>
@@ -215,7 +220,8 @@
       {@const noLive = statusAgnostic ? appStore.accounts.length === 0 : liveAccounts.length === 0}
       {@const activeSelCount = statusAgnostic ? selectedAnyCount : selectedLiveIds.length}
       {@const lockedForMulti = !tool.supports_batch && (statusAgnostic ? multiAnySelected : multiSelected)}
-      {@const cardDisabled = noLive || lockedForMulti}
+      {@const needsTwoLive = tool.id === 'open_multi_browser' && liveAccounts.length < 2}
+      {@const cardDisabled = noLive || lockedForMulti || needsTwoLive}
       <article class="tool-card" class:dimmed={cardDisabled}>
         <div class="tool-top">
           <h3>{tool.name}</h3>
@@ -237,17 +243,25 @@
         <p>{tool.description}</p>
         <div class="tool-foot">
           <span class="cap-pill" class:cap-batch={tool.supports_batch} class:cap-single={!tool.supports_batch}>
-            {tool.supports_batch ? 'Batch + Single' : 'Single Only'}
+            {tool.id === 'open_multi_browser' ? 'Min 2 Live' : tool.supports_batch ? 'Batch + Single' : 'Single Only'}
           </span>
           <button
             type="button"
             class="run-btn"
             disabled={cardDisabled}
-            title={noLive ? 'Blocked: sign in with at least one valid account first' : lockedForMulti ? 'Select exactly 1 account to run this Single-Account tool' : 'Open tool'}
+            title={noLive
+              ? 'Blocked: sign in with at least one valid account first'
+              : needsTwoLive
+                ? 'Requires at least 2 live authenticated accounts'
+                : lockedForMulti
+                  ? 'Select exactly 1 account to run this Single-Account tool'
+                  : 'Open tool'}
             onclick={() => launchTool(tool)}
           >
             {#if noLive}
               Login Required
+            {:else if needsTwoLive}
+              Min 2 Live
             {:else if lockedForMulti}
               Select 1 Account
             {:else if tool.supports_batch && activeSelCount > 1}

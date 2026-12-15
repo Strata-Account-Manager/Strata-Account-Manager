@@ -1,9 +1,10 @@
 <!--
   Global Multi-Method Interactive 2FA / Challenge Verification Queue Modal (Desktop & Mobile).
-  Displays the exact account identity (Display Name + @username) and dynamically lists only the
-  verification methods supported by Roblox for that account, then replays the original tool seamlessly.
-  @version 1.0.3
+  Displays the exact account identity (Display Name + @username), enforces bounded UI timeouts
+  with always-clickable Cancel, and offers 1-click logged-in browser handoff for Hardware Security Keys / Passkeys.
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Convert to 3-tier pinned-header/scrollable-body/pinned-footer layout, wrap all IPC awaits in try/finally with live elapsed timer and always-enabled Cancel, and add Hardware Security Key logged-in browser + Copy New Password handoff.
   - 1.0.3 (2026-12-15): Display Live Roblox Session indicator, separate Browser Verification (ProofOfWork/CAPTCHA) from 2-Step Verification, add Refresh Challenge button on expiry/rejection, and auto-refresh queue for chained challenges.
   - 1.0.2 (2026-12-15): Clean up resend cooldown timer on destroy, snapshot pendingId before await to eliminate queue race, and mark 2FA code input data-no-persist.
   - 1.0.1 (2026-12-14): Full 7-method Roblox 2FA Queue Modal (Authenticator, Email, SMS, RecoveryCode, CrossDevice, Passkey, SecurityKey) with Send/Resend OTP, automatic tool replay, sequential multi-account progress, and responsive Desktop/Mobile optimization.
@@ -17,6 +18,7 @@
     type TwoStepMediaType,
   } from '../api/tauri-client';
   import { appStore } from '../stores/app-state.svelte';
+  import { copyTextToClipboard } from '../utils/clipboard';
 
   let current = $derived(appStore.challengeQueue[0] ?? null);
   let queueTotal = $derived(appStore.challengeQueue.length);
@@ -26,11 +28,14 @@
   let submitting = $state(false);
   let sendingCode = $state(false);
   let refreshingChallenge = $state(false);
+  let elapsedSec = $state(0);
   let resendCooldown = $state(0);
   let statusMessage = $state('');
   let errorMessage = $state('');
   let lastPendingId = $state<string | null>(null);
+  let dismissedIds = new Set<string>();
   let cooldownTimer: ReturnType<typeof setInterval> | null = null;
+  let elapsedTimer: ReturnType<typeof setInterval> | null = null;
 
   let isBrowserOnlyChallenge = $derived(
     Boolean(current && current.challenge_kind !== 'two_step_verification'),
@@ -42,11 +47,18 @@
       null,
   );
 
+  let pendingNewPassword = $derived(
+    current && current.tool_id === 'change_password'
+      ? appStore.pendingPasswordTargets[current.account_id] ?? ''
+      : '',
+  );
+
   $effect(() => {
     const item = current;
     if (!item) {
       lastPendingId = null;
       clearCooldown();
+      stopElapsed();
       return;
     }
     if (item.pending_id !== lastPendingId) {
@@ -55,7 +67,10 @@
       codeInput = '';
       statusMessage = '';
       errorMessage = '';
+      submitting = false;
+      refreshingChallenge = false;
       clearCooldown();
+      stopElapsed();
     }
   });
 
@@ -67,8 +82,25 @@
     resendCooldown = 0;
   }
 
+  function startElapsed() {
+    stopElapsed();
+    elapsedSec = 0;
+    elapsedTimer = setInterval(() => {
+      elapsedSec += 1;
+    }, 1000);
+  }
+
+  function stopElapsed() {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+    elapsedSec = 0;
+  }
+
   onDestroy(() => {
     clearCooldown();
+    stopElapsed();
   });
 
   function startCooldown() {
@@ -84,13 +116,18 @@
     if (!current || !activeMethod || sendingCode || resendCooldown > 0) return;
     sendingCode = true;
     errorMessage = '';
-    const res = await samApi.challengeSendCode(current.pending_id, activeMethod.media_type);
-    sendingCode = false;
-    if (res.ok && res.data) {
-      statusMessage = res.data;
-      startCooldown();
-    } else {
-      errorMessage = res.error?.message ?? 'Failed sending verification code.';
+    try {
+      const res = await samApi.challengeSendCode(current.pending_id, activeMethod.media_type);
+      if (res.ok && res.data) {
+        statusMessage = res.data;
+        startCooldown();
+      } else {
+        errorMessage = res.error?.message ?? 'Failed sending verification code.';
+      }
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : 'Network error sending verification code.';
+    } finally {
+      sendingCode = false;
     }
   }
 
@@ -100,32 +137,53 @@
     refreshingChallenge = true;
     errorMessage = '';
     statusMessage = 'Requesting fresh challenge session from Roblox…';
-    const res = await samApi.challengeRefresh(pendingId);
-    refreshingChallenge = false;
-    if (res.ok && res.data) {
-      const updated = res.data;
-      appStore.challengeQueue = appStore.challengeQueue.map((c) =>
-        c.pending_id === pendingId ? updated : c,
-      );
-      codeInput = '';
-      statusMessage = 'Fresh Roblox challenge established. Enter a new code to continue.';
-    } else {
+    startElapsed();
+    try {
+      const res = await samApi.challengeRefresh(pendingId);
+      if (dismissedIds.has(pendingId)) return;
+      if (res.ok && res.data) {
+        const updated = res.data;
+        appStore.challengeQueue = appStore.challengeQueue.map((c) =>
+          c.pending_id === pendingId ? updated : c,
+        );
+        codeInput = '';
+        statusMessage = 'Fresh Roblox challenge established. Enter a new code to continue.';
+      } else {
+        statusMessage = '';
+        errorMessage = res.error?.message ?? 'Failed refreshing challenge session.';
+      }
+    } catch (err) {
       statusMessage = '';
-      errorMessage = res.error?.message ?? 'Failed refreshing challenge session.';
+      errorMessage = err instanceof Error ? err.message : 'Challenge refresh failed.';
+    } finally {
+      refreshingChallenge = false;
+      stopElapsed();
     }
+  }
+
+  async function copyPendingPassword() {
+    if (!pendingNewPassword) return;
+    const ok = await copyTextToClipboard(pendingNewPassword);
+    appStore.pushToast(ok ? 'success' : 'error', ok ? 'Copied target new password to clipboard.' : 'Clipboard copy failed.');
+  }
+
+  async function openBrowserHandoff() {
+    if (!current) return;
+    const pendingId = current.pending_id;
+    const targetUrl =
+      current.tool_id === 'change_password'
+        ? 'https://www.roblox.com/my/account#!/info'
+        : current.fallback_url ?? 'https://www.roblox.com/my/account#!/security';
+    dismissedIds.add(pendingId);
+    await appStore.openAccountBrowser(current.account_id, current.username, targetUrl);
+    await samApi.challengeDismiss(pendingId);
+    appStore.challengeQueue = appStore.challengeQueue.filter((c) => c.pending_id !== pendingId);
   }
 
   async function submitVerification() {
     if (!current || !activeMethod || submitting) return;
     if (activeMethod.requires_browser) {
-      const pendingId = current.pending_id;
-      await appStore.openAccountBrowser(
-        current.account_id,
-        current.username,
-        current.fallback_url ?? 'https://www.roblox.com/login',
-      );
-      await samApi.challengeDismiss(pendingId);
-      appStore.challengeQueue = appStore.challengeQueue.filter((c) => c.pending_id !== pendingId);
+      await openBrowserHandoff();
       return;
     }
     if (activeMethod.requires_code_input && !codeInput.trim()) {
@@ -137,45 +195,63 @@
     submitting = true;
     errorMessage = '';
     statusMessage = 'Verifying over live Roblox session and replaying action…';
-    const res = await samApi.challengeSubmitAndReplay(
-      pendingId,
-      activeMethod.media_type,
-      codeInput.trim(),
-    );
-    submitting = false;
+    startElapsed();
+    try {
+      const res = await samApi.challengeSubmitAndReplay(
+        pendingId,
+        activeMethod.media_type,
+        codeInput.trim(),
+      );
+      if (dismissedIds.has(pendingId)) return;
 
-    if (!res.ok || !res.data) {
-      errorMessage = res.error?.message ?? 'Verification failed. Check your code and try again.';
-      statusMessage = '';
-      return;
-    }
+      if (!res.ok || !res.data) {
+        errorMessage = res.error?.message ?? 'Verification failed. Check your code and try again.';
+        statusMessage = '';
+        return;
+      }
 
-    const replay = res.data;
-    appStore.challengeQueue = appStore.challengeQueue.filter(
-      (c) => c.pending_id !== pendingId,
-    );
-    if (appStore.challengeReplayListener) {
-      appStore.challengeReplayListener(replay);
-    }
-    if (replay.outcome.kind === 'interactive_challenge_required') {
-      await appStore.refreshPendingChallenges();
-    }
-    await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
+      const replay = res.data;
+      appStore.challengeQueue = appStore.challengeQueue.filter(
+        (c) => c.pending_id !== pendingId,
+      );
+      if (appStore.challengeReplayListener) {
+        appStore.challengeReplayListener(replay);
+      }
+      if (replay.outcome.kind === 'interactive_challenge_required') {
+        await appStore.refreshPendingChallenges();
+      }
+      await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
 
-    if (replay.outcome.kind === 'success') {
-      appStore.pushToast('success', `@${replay.username}: ${replay.outcome.summary}`);
-    } else if (replay.outcome.kind === 'failed') {
-      appStore.pushToast('error', `@${replay.username}: ${replay.outcome.reason}`);
-    } else {
-      appStore.pushToast('info', `@${replay.username}: Verification completed.`);
+      if (replay.outcome.kind === 'success') {
+        appStore.pushToast('success', `@${replay.username}: ${replay.outcome.summary}`);
+      } else if (replay.outcome.kind === 'failed') {
+        appStore.pushToast('error', `@${replay.username}: ${replay.outcome.reason}`);
+      } else {
+        appStore.pushToast('info', `@${replay.username}: Verification completed.`);
+      }
+    } catch (err) {
+      if (!dismissedIds.has(pendingId)) {
+        statusMessage = '';
+        errorMessage =
+          err instanceof Error
+            ? `Verification error: ${err.message}`
+            : 'Unexpected verification error. Click Refresh Challenge or try again.';
+      }
+    } finally {
+      submitting = false;
+      stopElapsed();
     }
   }
 
   async function skipAccount() {
     if (!current) return;
     const id = current.pending_id;
-    await samApi.challengeDismiss(id);
+    dismissedIds.add(id);
+    submitting = false;
+    refreshingChallenge = false;
+    stopElapsed();
     appStore.challengeQueue = appStore.challengeQueue.filter((c) => c.pending_id !== id);
+    await samApi.challengeDismiss(id);
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -204,99 +280,116 @@
         <span class="tool-tag">{current.tool_id.replaceAll('_', ' ')}</span>
       </header>
 
-      <div class="identity-card">
-        <div class="id-label">Verifying Account</div>
-        <div class="id-main">
-          <strong class="display-name">{current.display_name}</strong>
-          <span class="username-pill">@{current.username}</span>
+      <div class="modal-body">
+        <div class="identity-card">
+          <div class="id-label">Verifying Account</div>
+          <div class="id-main">
+            <strong class="display-name">{current.display_name}</strong>
+            <span class="username-pill">@{current.username}</span>
+          </div>
+          <p class="reason">{current.reason}</p>
         </div>
-        <p class="reason">{current.reason}</p>
-      </div>
 
-      <div class="methods-block">
-        <span class="sec-label">Available Verification Methods ({current.available_methods.length})</span>
-        <div class="methods-grid">
-          {#each current.available_methods as method (method.media_type)}
-            <button
-              type="button"
-              class="method-btn"
-              class:active={activeMethod?.media_type === method.media_type}
-              onclick={() => {
-                selectedMedia = method.media_type;
-                errorMessage = '';
-              }}
-            >
-              <span class="m-title">{method.label}</span>
-              {#if method.is_primary}
-                <span class="m-primary">Primary</span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </div>
-
-      {#if activeMethod}
-        <div class="input-panel">
-          {#if activeMethod.supports_send_code}
-            <div class="send-row">
-              <span class="hint-text">
-                {activeMethod.media_type === 'cross_device'
-                  ? 'Approve the Roblox security prompt on your trusted phone/device, then tap Verify.'
-                  : 'Request a fresh verification code from Roblox if you have not received one.'}
-              </span>
+        <div class="methods-block">
+          <span class="sec-label">Available Verification Methods ({current.available_methods.length})</span>
+          <div class="methods-grid">
+            {#each current.available_methods as method (method.media_type)}
               <button
                 type="button"
-                class="btn secondary"
-                disabled={sendingCode || resendCooldown > 0}
-                onclick={sendCode}
+                class="method-btn"
+                class:active={activeMethod?.media_type === method.media_type}
+                onclick={() => {
+                  selectedMedia = method.media_type;
+                  errorMessage = '';
+                }}
               >
-                {#if sendingCode}
-                  Sending…
-                {:else if resendCooldown > 0}
-                  Resend ({resendCooldown}s)
-                {:else}
-                  {activeMethod.media_type === 'cross_device' ? 'Resend Prompt' : 'Send Code'}
+                <span class="m-title">{method.label}</span>
+                {#if method.is_primary}
+                  <span class="m-primary">Primary</span>
                 {/if}
               </button>
-            </div>
-          {/if}
-
-          {#if activeMethod.requires_code_input}
-            <label class="code-field">
-              <span>
-                {activeMethod.media_type === 'recovery_code'
-                  ? 'Enter 9-Character Recovery Backup Code'
-                  : 'Enter 6-Digit Verification Code'}
-              </span>
-              <input
-                type="text"
-                class="code-input"
-                inputmode={activeMethod.media_type === 'recovery_code' ? 'text' : 'numeric'}
-                autocomplete="one-time-code"
-                data-no-persist="true"
-                bind:value={codeInput}
-                onkeydown={handleKeydown}
-                placeholder={activeMethod.media_type === 'recovery_code' ? 'XXXX-XXXXX' : '000000'}
-              />
-            </label>
-          {:else if activeMethod.requires_browser}
-            <div class="browser-notice">
-              This method requires native browser WebAuthn / interactive verification. Open the isolated
-              browser for <strong>@{current.username}</strong> to finish verification.
-            </div>
-          {/if}
+            {/each}
+          </div>
         </div>
-      {/if}
 
-      {#if statusMessage}
-        <div class="msg ok">{statusMessage}</div>
-      {/if}
-      {#if errorMessage}
-        <div class="msg err">{errorMessage}</div>
-      {/if}
+        {#if activeMethod}
+          <div class="input-panel">
+            {#if activeMethod.supports_send_code}
+              <div class="send-row">
+                <span class="hint-text">
+                  {activeMethod.media_type === 'cross_device'
+                    ? 'Approve the Roblox security prompt on your trusted phone/device, then tap Verify.'
+                    : 'Request a fresh verification code from Roblox if you have not received one.'}
+                </span>
+                <button
+                  type="button"
+                  class="btn secondary"
+                  disabled={sendingCode || resendCooldown > 0}
+                  onclick={sendCode}
+                >
+                  {#if sendingCode}
+                    Sending…
+                  {:else if resendCooldown > 0}
+                    Resend ({resendCooldown}s)
+                  {:else}
+                    {activeMethod.media_type === 'cross_device' ? 'Resend Prompt' : 'Send Code'}
+                  {/if}
+                </button>
+              </div>
+            {/if}
+
+            {#if activeMethod.requires_code_input}
+              <label class="code-field">
+                <span>
+                  {activeMethod.media_type === 'recovery_code'
+                    ? 'Enter 9-Character Recovery Backup Code'
+                    : 'Enter 6-Digit Verification Code'}
+                </span>
+                <input
+                  type="text"
+                  class="code-input"
+                  inputmode={activeMethod.media_type === 'recovery_code' ? 'text' : 'numeric'}
+                  autocomplete="one-time-code"
+                  data-no-persist="true"
+                  bind:value={codeInput}
+                  onkeydown={handleKeydown}
+                  placeholder={activeMethod.media_type === 'recovery_code' ? 'XXXX-XXXXX' : '000000'}
+                />
+              </label>
+            {:else if activeMethod.requires_browser}
+              <div class="browser-notice">
+                <p>
+                  <strong>{activeMethod.label}</strong> uses WebAuthn / FIDO2 hardware signing directly in your OS browser.
+                  Open <strong>@{current.username}</strong> already signed in to finish this action in one step.
+                </p>
+                {#if pendingNewPassword}
+                  <div class="handoff-row">
+                    <button type="button" class="btn secondary" onclick={copyPendingPassword}>
+                      Copy Target New Password
+                    </button>
+                    <span class="hint-text">Paste into Roblox Account Info, then update saved password in Edit Account.</span>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        {#if statusMessage}
+          <div class="msg ok">
+            {statusMessage}
+            {#if (submitting || refreshingChallenge) && elapsedSec > 0}
+              <span class="elapsed">({elapsedSec}s / 30s)</span>
+            {/if}
+          </div>
+        {/if}
+        {#if errorMessage}
+          <div class="msg err">{errorMessage}</div>
+        {/if}
+      </div>
 
       <footer class="actions">
-        <button type="button" class="btn ghost" disabled={submitting || refreshingChallenge} onclick={skipAccount}>
+        <button type="button" class="btn ghost" onclick={skipAccount}>
           {queueTotal > 1 ? 'Skip Account' : 'Cancel'}
         </button>
         {#if !isBrowserOnlyChallenge}
@@ -317,9 +410,11 @@
           onclick={submitVerification}
         >
           {#if submitting}
-            Verifying…
+            Verifying{elapsedSec > 0 ? ` (${elapsedSec}s)…` : '…'}
           {:else if activeMethod?.requires_browser}
-            Open Browser (Auto-Capture)
+            {current.tool_id === 'change_password'
+              ? 'Open Account Info (Logged In)'
+              : 'Open Browser (Logged In)'}
           {:else}
             Verify &amp; Continue
           {/if}
@@ -343,28 +438,41 @@
 
   .modal-card {
     width: 100%;
-    max-width: 520px;
-    max-height: 90dvh;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    max-width: 540px;
+    max-height: min(90dvh, calc(100dvh - 24px));
+    overflow: hidden;
     background: var(--sam-surface-elevated);
     border: 1px solid var(--sam-border-strong);
     border-radius: 20px;
-    padding: 20px;
+    padding: 18px 20px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
   }
 
   .top-bar {
+    flex-shrink: 0;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
-  .badges { display: flex; align-items: center; gap: 8px; }
+
+  .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 2px;
+  }
+
+  .badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .chip {
     padding: 4px 10px;
     border-radius: 999px;
@@ -374,10 +482,7 @@
     font-weight: 700;
     letter-spacing: 0.04em;
   }
-  .chip.browser-chip {
-    background: rgba(255, 159, 10, 0.16);
-    color: var(--sam-amber);
-  }
+  .chip.browser-chip { background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); }
   .live-pill {
     padding: 4px 10px;
     border-radius: 999px;
@@ -395,11 +500,7 @@
     font-size: 11px;
     font-weight: 700;
   }
-  .tool-tag {
-    font-size: 11.5px;
-    color: var(--sam-dim);
-    text-transform: capitalize;
-  }
+  .tool-tag { font-size: 11.5px; color: var(--sam-dim); text-transform: capitalize; }
 
   .identity-card {
     padding: 13px 14px;
@@ -425,11 +526,7 @@
 
   .methods-block { display: flex; flex-direction: column; gap: 8px; }
   .sec-label { font-size: 12px; font-weight: 600; color: var(--sam-muted); }
-  .methods-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-    gap: 8px;
-  }
+  .methods-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; }
   .method-btn {
     min-height: 44px;
     padding: 8px 12px;
@@ -446,10 +543,7 @@
     font-weight: 600;
     cursor: pointer;
   }
-  .method-btn.active {
-    background: rgba(127, 178, 255, 0.16);
-    border-color: var(--sam-blue);
-  }
+  .method-btn.active { background: rgba(127, 178, 255, 0.16); border-color: var(--sam-blue); }
   .m-primary {
     font-size: 10px;
     padding: 2px 6px;
@@ -495,25 +589,29 @@
     font-size: 12.5px;
     color: var(--sam-muted);
     line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
+  .browser-notice p { margin: 0; }
+  .handoff-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-  .msg {
-    padding: 10px 12px;
-    border-radius: 10px;
-    font-size: 12px;
-    line-height: 1.4;
-  }
+  .msg { padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.4; }
   .msg.ok { background: rgba(48, 209, 88, 0.12); color: var(--sam-green); border: 1px solid rgba(48, 209, 88, 0.3); }
   .msg.err { background: rgba(255, 69, 58, 0.12); color: var(--sam-red); border: 1px solid rgba(255, 69, 58, 0.35); }
+  .elapsed { font-weight: 700; margin-left: 6px; }
 
   .actions {
+    flex-shrink: 0;
     display: flex;
     justify-content: flex-end;
     gap: 10px;
-    padding-top: 2px;
+    padding-top: 10px;
+    border-top: 1px solid var(--sam-border);
+    flex-wrap: wrap;
   }
   .btn {
-    min-height: 42px;
+    min-height: 40px;
     padding: 0 16px;
     border-radius: 12px;
     border: 1px solid var(--sam-border-strong);
@@ -528,16 +626,16 @@
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
 
   @media (max-width: 640px) {
-    .overlay { padding: 10px; align-items: end; }
+    .overlay { padding: 8px; align-items: end; }
     .modal-card {
       max-height: 92dvh;
       border-radius: 20px 20px 16px 16px;
-      padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
-      gap: 12px;
+      padding: 16px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+      gap: 10px;
     }
     .methods-grid { grid-template-columns: 1fr; }
     .send-row { flex-direction: column; align-items: stretch; }
     .actions { flex-direction: column-reverse; }
-    .actions .btn { width: 100%; min-height: 46px; }
+    .actions .btn { width: 100%; min-height: 44px; }
   }
 </style>

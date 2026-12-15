@@ -1,7 +1,8 @@
 //! Account lifecycle enums, cookie aging stages, and saved window geometry.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Add EmailOneTimeCode and Passkey variants plus canonical display/slug helpers to AccountLoginSource.
 //! - 1.0.1 (2026-12-13): Remove internal task and external project references from doc comments.
 //! - 1.0.0 (2026-12-13): Initial AccountLoginSource, AccountHealthStatus, CookieAgingStage, and SavedWindowRect.
 
@@ -11,15 +12,58 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountLoginSource {
-    /// Imported or signed in via `username:password` (optional TOTP).
+    /// Imported or signed in via `username:password`, `email:password`, or `phone:password` (optional TOTP).
     #[default]
     UserPass,
+    /// Authenticated via Roblox Email One-Time Code flow (passwordless).
+    EmailOneTimeCode,
+    /// Authenticated via WebAuthn / FIDO2 Passkey flow (passwordless).
+    Passkey,
     /// Imported via raw `.ROBLOSECURITY` security token.
     Cookie,
     /// Authenticated via two-way Quick Login code/QR flow.
     QuickLogin,
     /// Authenticated interactively inside an isolated WebView or external browser.
     BrowserInteractive,
+}
+
+impl AccountLoginSource {
+    /// Returns the canonical `snake_case` serialization identifier.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserPass => "user_pass",
+            Self::EmailOneTimeCode => "email_one_time_code",
+            Self::Passkey => "passkey",
+            Self::Cookie => "cookie",
+            Self::QuickLogin => "quick_login",
+            Self::BrowserInteractive => "browser_interactive",
+        }
+    }
+
+    /// Returns a concise English label describing the authentication method.
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::UserPass => "Password",
+            Self::EmailOneTimeCode => "Email OTP",
+            Self::Passkey => "Passkey",
+            Self::Cookie => "Cookie",
+            Self::QuickLogin => "Quick Login",
+            Self::BrowserInteractive => "Browser",
+        }
+    }
+
+    /// Parses a serialized or legacy string representation into an [`AccountLoginSource`].
+    pub fn parse_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "user_pass" | "password" | "userpass" => Some(Self::UserPass),
+            "email_one_time_code" | "email_otp" | "otp" => Some(Self::EmailOneTimeCode),
+            "passkey" | "webauthn" => Some(Self::Passkey),
+            "quick_login" | "quicklogin" => Some(Self::QuickLogin),
+            "browser_interactive" | "browser" => Some(Self::BrowserInteractive),
+            "cookie" | "raw_cookie" => Some(Self::Cookie),
+            _ => None,
+        }
+    }
 }
 
 /// Account verification, suspension, and challenge lifecycle status.

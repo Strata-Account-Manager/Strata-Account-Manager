@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.11
+ * @version 1.0.12
  * Changelog:
+ * - 1.0.12 (2026-12-15): Silence yellow toasts on sync offline errors (console + Live Console only), add focus/online debounced VPN region refresh, add openMultiBrowser + expectedLoginSource forwarding, and hold RAM-only pendingPasswordTargets for Security Key handoff.
  * - 1.0.11 (2026-12-15): Forward optional rebindHba parameter through openAccountBrowser and VietnamLoginGuard retry callbacks.
  * - 1.0.10 (2026-12-15): Add forceRecheck option to refreshRegionStatus() so tapping the region chip busts the Geo-IP cache and reports live exit country.
  * - 1.0.9 (2026-12-15): Add zero-flash persisted Debug Mode boot hint, cross-OS triggerDebugModeReload() with fullscreen transition overlay, and sam://debug-mode-reload listener.
@@ -21,6 +22,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   samApi,
   setIpcTelemetryEnabled,
+  type AccountLoginSource,
   type AccountViewDto,
   type AuditEntry,
   type ChallengeReplayResultDto,
@@ -146,6 +148,7 @@ class SamAppStore {
   externalBrowsers = $state<string[]>([]);
   regionCountry = $state<string>('UNKNOWN');
   regionExitIp = $state<string>('');
+  regionProvider = $state<string>('');
 
   // Active overlays and modals
   commandPaletteOpen = $state(false);
@@ -157,6 +160,7 @@ class SamAppStore {
   interactiveChallenge = $state<InteractiveChallengePrompt | null>(null);
   challengeQueue = $state<PendingChallengeDto[]>([]);
   challengeReplayListener: ((res: ChallengeReplayResultDto) => void) | null = null;
+  pendingPasswordTargets = $state<Record<string, string>>({});
   toasts = $state<ToastNotice[]>([]);
   syncEventTick = $state(0);
   disconnectedPeerCount = $state(0);
@@ -185,7 +189,7 @@ class SamAppStore {
   private quickLoginGroup = '001 Main';
 
   private syncEventsAttached = false;
-  private lastOfflineToastAt = 0;
+  private lastFocusRegionCheckAt = 0;
 
   filteredAccounts = $derived.by(() => {
     const q = this.searchQuery.trim().toLowerCase();
@@ -408,11 +412,9 @@ class SamAppStore {
           } else if (payload.kind === 'unpaired') {
             void this.refreshSyncBadgeCount();
           } else if (payload.kind === 'offline_error' && payload.error) {
-            const now = Date.now();
-            if (now - this.lastOfflineToastAt > 6000) {
-              this.lastOfflineToastAt = now;
-              this.pushToast('warn', payload.error);
-            }
+            // Log sync transport failures quietly to Live Console + DevTools without intrusive toast alerts.
+            console.warn('[SAM Sync]', payload.error);
+            void this.refreshLogs();
           }
         },
       );
@@ -447,9 +449,18 @@ class SamAppStore {
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && this.quickLoginCode) {
-          void this.pollQuickLoginOnce();
+        if (document.visibilityState === 'visible') {
+          if (this.quickLoginCode) void this.pollQuickLoginOnce();
+          void this.refreshRegionStatusOnFocus();
         }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', () => {
+        void this.refreshRegionStatusOnFocus();
+      });
+      window.addEventListener('online', () => {
+        void this.refreshRegionStatus(true);
       });
     }
   }
@@ -477,6 +488,13 @@ class SamAppStore {
     if (res.ok && res.data) this.configEntries = res.data;
   }
 
+  async refreshRegionStatusOnFocus(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastFocusRegionCheckAt < 20_000) return;
+    this.lastFocusRegionCheckAt = now;
+    await this.refreshRegionStatus(false);
+  }
+
   async refreshRegionStatus(forceRecheck = false): Promise<void> {
     const res = forceRecheck
       ? await samApi.authRecheckVietnamGuard('browser_interactive_login')
@@ -485,10 +503,12 @@ class SamAppStore {
       if (res.data.verdict === 'vietnam_warning') {
         this.regionCountry = 'VN';
         this.regionExitIp = res.data.masked_exit_ip;
+        this.regionProvider = res.data.provider ?? '';
         if (forceRecheck) this.pushToast('warn', `Exit IP region: Vietnam (VN — ${res.data.masked_exit_ip}).`);
       } else {
         this.regionCountry = res.data.observation.country_code;
         this.regionExitIp = res.data.observation.exit_ip;
+        this.regionProvider = res.data.observation.provider ?? '';
         if (forceRecheck) this.pushToast('success', `Exit IP region: ${res.data.observation.country_code}.`);
       }
     } else if (forceRecheck) {
@@ -514,13 +534,17 @@ class SamAppStore {
     proxyId?: string,
     overrideTokenId?: string,
     rebindHba?: boolean,
+    expectedLoginSource?: AccountLoginSource,
   ): Promise<void> {
+    const acc = this.accounts.find((a) => a.account_id === accountId);
+    const isLive = !rebindHba && Boolean(acc && acc.has_cookie && acc.status === 'valid');
     const res = await samApi.authOpenIsolatedWebview(
       accountId,
       targetUrl,
       proxyId,
       overrideTokenId,
       rebindHba,
+      expectedLoginSource,
     );
     if (!res.ok) {
       this.pushToast('error', res.error?.message ?? 'Failed opening isolated browser.');
@@ -534,20 +558,51 @@ class SamAppStore {
     } | null;
     if (payload?.status === 'vietnam_warning' && payload.advisory) {
       this.vietnamAdvisory = payload.advisory;
+      this.vietnamPendingUses = 1;
       this.vietnamPendingCallback = async (tok?: string) =>
-        this.openAccountBrowser(accountId, label, targetUrl, proxyId, tok, rebindHba);
+        this.openAccountBrowser(accountId, label, targetUrl, proxyId, tok, rebindHba, expectedLoginSource);
       return;
     }
     if (payload?.status === 'mobile_captured') {
       await Promise.all([this.refreshAccounts(), this.refreshLogs()]);
       if (payload.captured) {
-        this.pushToast('success', `Captured live cookie for @${payload.username || label} and freed browser RAM.`);
-      } else {
-        this.pushToast('info', 'Browser closed without capturing a new cookie.');
+        this.pushToast('success', `Captured live session for @${payload.username || label} and freed browser RAM.`);
+      } else if (!isLive) {
+        this.pushToast('info', 'Browser closed without capturing a new session.');
       }
       return;
     }
-    this.pushToast('success', `Opened isolated browser for @${label}. Sign in to capture cookie automatically.`);
+    this.pushToast(
+      'success',
+      isLive
+        ? `Opened live browser session for @${label}.`
+        : `Opened sign-in browser for @${label}. Sign in to verify automatically.`,
+    );
+  }
+
+  async openMultiBrowser(
+    accountIds: string[],
+    targetUrl?: string,
+    overrideTokenId?: string,
+  ): Promise<void> {
+    const res = await samApi.authOpenMultiBrowser(accountIds, targetUrl, overrideTokenId);
+    if (!res.ok || !res.data) {
+      this.pushToast('warn', res.error?.message ?? 'Open Multi-Browser requires at least 2 live accounts.');
+      return;
+    }
+    if (res.data.vietnam_advisory) {
+      this.vietnamAdvisory = res.data.vietnam_advisory;
+      this.vietnamPendingUses = Math.max(1, accountIds.length);
+      this.vietnamPendingCallback = async (tok?: string) =>
+        this.openMultiBrowser(accountIds, targetUrl, tok);
+      return;
+    }
+    await this.refreshLogs();
+    const msg =
+      res.data.mode === 'mobile_sequential'
+        ? `Completed ${res.data.opened} mobile browser session(s).`
+        : `Opened ${res.data.opened} isolated browser window(s)${res.data.skipped_or_failed > 0 ? ` (${res.data.skipped_or_failed} skipped)` : ''}.`;
+    this.pushToast(res.data.opened > 0 ? 'success' : 'warn', msg);
   }
 
   async startInboundQuickLogin(group = '001 Main', overrideTokenId?: string): Promise<void> {

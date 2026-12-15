@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.18
+//! @version 1.0.19
 //! Changelog:
+//! - 1.0.19 (2026-12-15): Register Email OTP sign-in, Open Multi-Browser (2+), 5-OS Export Accounts picker, Creator Experience Picker, and current Birthdate commands.
 //! - 1.0.18 (2026-12-15): Register challenge_commands::challenge_refresh for live 2FA challenge renewal.
 //! - 1.0.17 (2026-12-15): Restrict portable exe-adjacent SAMData folder to Windows/unpacked Linux so macOS .app bundles and Mobile always use OS app_data_dir, and register vault_import_accounts_bytes.
 //! - 1.0.16 (2026-12-15): Register sync_confirm_peer_disconnect, sync_dismiss_disconnect_notice, and opt-in Debug Lab commands.
@@ -30,10 +31,11 @@ pub mod state;
 
 use crate::commands::{
     auth_commands, auth_login_commands, challenge_commands, debug_commands, debug_sim_commands,
-    desktop_integration_commands, launcher_commands, maintenance_runtime, mobile_launch_commands,
-    outfit_commands, proxy_commands, quick_login_commands, servers_commands, sync_commands,
-    sync_runtime, system_commands, tools_batch_commands, tools_commands, tools_dispatch_commands,
-    transfer_commands, vault_commands,
+    desktop_integration_commands, email_otp_commands, experience_picker_commands,
+    file_export_dialog, launcher_commands, maintenance_runtime, mobile_launch_commands,
+    multi_browser_commands, outfit_commands, proxy_commands, quick_login_commands,
+    servers_commands, sync_commands, sync_runtime, system_commands, tools_batch_commands,
+    tools_commands, tools_dispatch_commands, transfer_commands, vault_commands,
 };
 use crate::state::SamAppState;
 use std::path::PathBuf;
@@ -112,6 +114,9 @@ pub fn run() {
             auth_commands::auth_issue_vn_continue_once,
             auth_commands::auth_open_isolated_webview,
             auth_commands::auth_close_isolated_webview,
+            multi_browser_commands::auth_open_multi_browser,
+            email_otp_commands::auth_send_email_otp,
+            email_otp_commands::auth_verify_email_otp,
             quick_login_commands::auth_start_quick_login,
             quick_login_commands::auth_poll_quick_login,
             quick_login_commands::auth_cancel_quick_login,
@@ -146,13 +151,16 @@ pub fn run() {
             launcher_commands::launcher_arrange_windows,
             launcher_commands::launcher_patch_fast_flags,
             launcher_commands::launcher_launch_account,
-            // 25 Account Tools, Batch Runner & Interactive 2FA Challenge Queue
+            // 26 Account Tools, Batch Runner & Interactive 2FA Challenge Queue
             tools_commands::tools_list_catalog,
             tools_commands::tools_run_copy_password,
             tools_commands::tools_run_copy_credentials,
             tools_commands::tools_run_copy_username,
             tools_commands::tools_run_copy_batch,
             tools_commands::tools_run_export_text,
+            file_export_dialog::tools_export_accounts_with_dialog,
+            experience_picker_commands::tools_list_account_experiences,
+            experience_picker_commands::tools_fetch_account_birthdate,
             tools_batch_commands::tools_run_check_live_batch,
             tools_batch_commands::tools_run_check_robux_batch,
             tools_batch_commands::tools_run_batch_generic,

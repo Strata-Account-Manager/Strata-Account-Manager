@@ -5,8 +5,9 @@
 //! signed in via Cookie, Quick Login, or Browser Interactive, the guard logs an English `WARN`
 //! audit record and produces a [`ToolWarningPopup`] so the UI alerts the operator immediately.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Add EmailOneTimeCode and Passkey labels to login_source_english_label.
 //! - 1.0.1 (2026-12-14): Add enforce_authenticated_live_account guard blocking all tools on failed, unverified, or cookie-less accounts with WARN log + WarningPopup.
 //! - 1.0.0 (2026-12-13): Initial AccountTool metadata, ToolOutcome, CredentialRequirement, and warning popup guard.
 
@@ -230,6 +231,8 @@ pub fn account_display_label(account: &AccountRecord) -> String {
 pub const fn login_source_english_label(source: AccountLoginSource) -> &'static str {
     match source {
         AccountLoginSource::UserPass => "Username & Password",
+        AccountLoginSource::EmailOneTimeCode => "Email One-Time Code",
+        AccountLoginSource::Passkey => "Passkey",
         AccountLoginSource::Cookie => "Cookie",
         AccountLoginSource::QuickLogin => "Quick Login",
         AccountLoginSource::BrowserInteractive => "Browser Login",

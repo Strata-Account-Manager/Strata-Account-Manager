@@ -1,8 +1,9 @@
 /**
  * Centralized 100% English UI dictionary for Strata Account Manager (SAM).
  *
- * @version 1.0.2
+ * @version 1.0.3
  * Changelog:
+ * - 1.0.3 (2026-12-15): Update built-in tool count to 26 and add Verify Account + Open Multi-Browser (2+) strings.
  * - 1.0.2 (2026-12-14): Update Tools Studio subtitle count to 25 built-in account tools.
  * - 1.0.1 (2026-12-13): Add Sign In & Import tab labels, Start with Windows, and DPAPI security copy.
  * - 1.0.0 (2026-12-13): Initial English dictionary covering all 6 workspaces, warning modals, notch, and disclaimers.
@@ -47,6 +48,8 @@ export const EN = {
     addOrImport: 'Add / Import',
     quickLogin: 'Quick Login',
     openBrowser: 'Open Browser',
+    verifyAccount: 'Verify Account',
+    openMultiBrowser: 'Open Multi-Browser (2+)',
     copyPassword: 'Copy Password',
     copyCredentials: 'Copy User:Pass',
     copyUsername: 'Copy Username',
@@ -75,7 +78,7 @@ export const EN = {
   },
   tools: {
     title: 'Account Tools & Batch Studio',
-    subtitle: '25 single-responsibility automation tools routed exclusively through ProxyRouter and unified 2FA challenge handling.',
+    subtitle: '26 single-responsibility automation tools routed exclusively through ProxyRouter and unified 2FA challenge handling.',
     runSelected: 'Run on Selected',
     cancelBatch: 'Stop Batch',
     passwordOnlyBadge: 'Password Login Only',

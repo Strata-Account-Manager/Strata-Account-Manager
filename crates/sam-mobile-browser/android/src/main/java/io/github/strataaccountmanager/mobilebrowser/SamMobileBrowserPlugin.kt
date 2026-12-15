@@ -1,5 +1,6 @@
-// @version 1.0.3
+// @version 1.0.4
 // Changelog:
+// - 1.0.4 (2026-12-15): Set Max-Age + SameSite on seeded cookies for reliable live browse mode, avoid wiping SAM WebStorage localStorage, observe detectedLoginSource, skip prefill on live sessions, and add native Android SAF ACTION_CREATE_DOCUMENT saveFile command.
 // - 1.0.3 (2026-12-15): Clear WebStorage on fresh logins, inject HBA P-256 seed script on onPageStarted, seed existing companion cookies, and return captured companionCookies.
 // - 1.0.2 (2026-12-15): Guard parseArgs with try/catch, apply fitsSystemWindows for Android 15 edge-to-edge cutout clearance, and report cookie capture only when token is fresh.
 // - 1.0.1 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
@@ -10,19 +11,22 @@ package io.github.strataaccountmanager.mobilebrowser
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -31,6 +35,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 @InvokeArg
 class OpenBrowserArgs {
@@ -39,13 +44,97 @@ class OpenBrowserArgs {
     var existingCookie: String? = null
     var companionCookies: List<String>? = null
     var hbaSeedScript: String? = null
+    var observerScript: String? = null
     var prefillUsername: String? = null
     var prefillPassword: String? = null
     var captureAndClose: Boolean = true
 }
 
+@InvokeArg
+class SaveFileArgs {
+    var tempPath: String = ""
+    var defaultName: String = "sam-export.txt"
+    var mimeType: String = "application/octet-stream"
+}
+
 @TauriPlugin
 class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) {
+    private var pendingSaveTempPath: String? = null
+    private var pendingSaveDefaultName: String? = null
+
+    @Command
+    fun saveFile(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(SaveFileArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid saveFile arguments: ${ex.message ?: "parse error"}")
+            return
+        }
+        val staged = File(args.tempPath)
+        if (!staged.exists() || !staged.isFile) {
+            invoke.reject("Staged export file does not exist")
+            return
+        }
+        pendingSaveTempPath = args.tempPath
+        pendingSaveDefaultName = args.defaultName
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (args.mimeType.isBlank()) "application/octet-stream" else args.mimeType
+            putExtra(Intent.EXTRA_TITLE, args.defaultName)
+        }
+        startActivityForResult(invoke, intent, "onSaveFileResult")
+    }
+
+    @ActivityCallback
+    fun onSaveFileResult(invoke: Invoke, result: ActivityResult) {
+        val stagedPath = pendingSaveTempPath
+        val fallbackName = pendingSaveDefaultName ?: "sam-export"
+        pendingSaveTempPath = null
+        pendingSaveDefaultName = null
+        val stagedFile = stagedPath?.let { File(it) }
+
+        try {
+            val uri = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || uri == null) {
+                val ret = JSObject()
+                ret.put("saved", false)
+                ret.put("cancelled", true)
+                invoke.resolve(ret)
+                return
+            }
+            if (stagedFile == null || !stagedFile.exists()) {
+                invoke.reject("Staged export file expired before write")
+                return
+            }
+            activity.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                stagedFile.inputStream().use { inp -> inp.copyTo(out) }
+            } ?: run {
+                invoke.reject("Unable to open chosen destination for writing")
+                return
+            }
+
+            var displayName = fallbackName
+            activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+            }
+            val ret = JSObject()
+            ret.put("saved", true)
+            ret.put("cancelled", false)
+            ret.put("displayPath", displayName)
+            ret.put("fileName", displayName)
+            invoke.resolve(ret)
+        } catch (ex: Exception) {
+            invoke.reject("Android SAF export failed: ${ex.message ?: "I/O error"}")
+        } finally {
+            stagedFile?.delete()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Command
     fun openBrowser(invoke: Invoke) {
@@ -60,19 +149,17 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             cookieManager.setAcceptCookie(true)
             cookieManager.removeAllCookies {
                 val existing = args.existingCookie?.trim()
-                if (existing.isNullOrEmpty()) {
-                    WebStorage.getInstance().deleteAllData()
-                } else {
+                if (!existing.isNullOrEmpty()) {
                     cookieManager.setCookie(
                         "https://www.roblox.com",
-                        ".ROBLOSECURITY=$existing; Domain=.roblox.com; Path=/; Secure; HttpOnly"
+                        ".ROBLOSECURITY=$existing; Domain=.roblox.com; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"
                     )
                     args.companionCookies?.forEach { pair ->
                         val cleaned = pair.trim()
                         if (cleaned.contains("=") && !cleaned.startsWith(".ROBLOSECURITY=", ignoreCase = true)) {
                             cookieManager.setCookie(
                                 "https://www.roblox.com",
-                                "$cleaned; Domain=.roblox.com; Path=/; Secure"
+                                "$cleaned; Domain=.roblox.com; Path=/; Max-Age=31536000; Secure; SameSite=Lax"
                             )
                         }
                     }
@@ -137,6 +224,8 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
 
         val handler = Handler(Looper.getMainLooper())
         var completed = false
+        var detectedMethod: String? = null
+        val isLiveBrowse = !args.existingCookie.isNullOrBlank()
 
         fun extractRoblosecurity(): String? {
             val raw = cookieManager.getCookie("https://www.roblox.com") ?: return null
@@ -163,6 +252,7 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             if (completed) return
             completed = true
             val companions = if (captured) extractCompanionCookies() else emptyList()
+            val method = detectedMethod
             handler.removeCallbacks(pollRunnable)
             cookieManager.removeAllCookies(null)
             cookieManager.flush()
@@ -178,10 +268,19 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             ret.put("captured", captured)
             ret.put("closed", true)
             if (token != null) ret.put("cookie", token)
+            if (!method.isNullOrBlank()) ret.put("detectedLoginSource", method)
             val compArr = JSONArray()
             companions.forEach { compArr.put(it) }
             ret.put("companionCookies", compArr)
             invoke.resolve(ret)
+        }
+
+        fun pollMethodThenFinish(captured: Boolean, token: String?) {
+            webView.evaluateJavascript("window.__samDetectedLoginSource || ''") { raw ->
+                val cleaned = raw?.trim()?.trim('"')
+                if (!cleaned.isNullOrEmpty() && cleaned != "null") detectedMethod = cleaned
+                finishAndRelease(captured, token)
+            }
         }
 
         pollRunnable = Runnable {
@@ -189,7 +288,7 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             val found = extractRoblosecurity()
             val isFresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
             if (args.captureAndClose && isFresh) {
-                finishAndRelease(true, found)
+                pollMethodThenFinish(true, found)
             } else {
                 handler.postDelayed(pollRunnable, 800L)
             }
@@ -198,20 +297,20 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
         closeBtn.setOnClickListener {
             val found = extractRoblosecurity()
             val fresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
-            finishAndRelease(fresh, if (fresh) found else null)
+            pollMethodThenFinish(fresh, if (fresh) found else null)
         }
         dialog.setOnCancelListener {
             val found = extractRoblosecurity()
             val fresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
-            finishAndRelease(fresh, if (fresh) found else null)
+            pollMethodThenFinish(fresh, if (fresh) found else null)
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                val seed = args.hbaSeedScript
-                if (!seed.isNullOrEmpty() && url?.lowercase()?.contains("roblox.com") == true) {
-                    view?.evaluateJavascript(seed, null)
+                if (url?.lowercase()?.contains("roblox.com") == true) {
+                    args.hbaSeedScript?.takeIf { it.isNotEmpty() }?.let { view?.evaluateJavascript(it, null) }
+                    args.observerScript?.takeIf { it.isNotEmpty() }?.let { view?.evaluateJavascript(it, null) }
                 }
             }
 
@@ -220,10 +319,10 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
                 val found = extractRoblosecurity()
                 val isFresh = found != null && (args.existingCookie.isNullOrEmpty() || found != args.existingCookie)
                 if (args.captureAndClose && isFresh) {
-                    finishAndRelease(true, found)
+                    pollMethodThenFinish(true, found)
                     return
                 }
-                if (url?.lowercase()?.contains("/login") == true) {
+                if (!isLiveBrowse && url?.lowercase()?.contains("/login") == true) {
                     val u = args.prefillUsername.orEmpty()
                     val p = args.prefillPassword.orEmpty()
                     if (u.isNotEmpty() || p.isNotEmpty()) {

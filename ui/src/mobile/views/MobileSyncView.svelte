@@ -2,8 +2,9 @@
   Purpose-built Mobile Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC)
   with 1-tap Clipboard Paste + automatic 6-digit PIN extraction, P2P QUIC/DERP status,
   Two-Way / directional One-Way sync selector, and instant Unpair controls.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Fix iOS Device Name & Interval row CSS specificity bug that clipped Save off-screen, and silence yellow sync failure toasts (log quietly to Live Console & browser console).
   - 1.0.2 (2026-12-15): Add native bottom-sheet confirmation for Unpair, Unpair All, and Confirm Peer Disconnect, display DisconnectedByPeer alert cards & Recent Disconnects history, and add Mobile sync interval setting.
   - 1.0.1 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh, zero-typing automatic PIN extraction from pasted JSON, symmetric two-sided direction propagation + Flip button, and offline sync error alerts.
   - 1.0.0 (2026-12-14): Initial MobileSyncView designed specifically for iOS & Android touch screens.
@@ -157,7 +158,8 @@
     if (res.ok && res.data) {
       await refreshState();
       if (res.data.last_sync_error) {
-        appStore.pushToast('warn', res.data.last_sync_error);
+        console.warn('[SAM Sync]', res.data.last_sync_error);
+        void appStore.refreshLogs();
       } else {
         appStore.pushToast('success', `Updated direction on both devices with "${res.data.peer_name}".`);
       }
@@ -190,10 +192,12 @@
         const tx = [...new Set(res.data.map((r) => r.transport.toUpperCase()))].join('/');
         appStore.pushToast('success', `Synced ${res.data.length} device(s) via ${tx}.`);
       } else {
-        appStore.pushToast('warn', `${failed[0].peer_name}: ${failed[0].error}`);
+        console.warn('[SAM Sync]', `${failed[0].peer_name}: ${failed[0].error}`);
+        void appStore.refreshLogs();
       }
     } else {
-      appStore.pushToast('error', res.error?.message ?? 'Sync failed.');
+      console.warn('[SAM Sync]', res.error?.message ?? 'Sync failed.');
+      void appStore.refreshLogs();
     }
   }
 
@@ -281,10 +285,18 @@
       />
     </label>
 
-    <div class="name-row">
-      <input class="in" type="text" bind:value={deviceName} placeholder="Device Name (e.g. Shiroz-iPhone)" />
-      <input class="in int-in" type="number" min="10" max="3600" bind:value={syncIntervalSecs} aria-label="Sync interval seconds" title="Auto-sync interval (sec)" />
-      <button type="button" class="btn ghost" onclick={() => saveSettings()}>Save</button>
+    <div class="sync-fields">
+      <label class="field-lbl">
+        <span>Device Name</span>
+        <input class="in" type="text" bind:value={deviceName} placeholder="Device Name (e.g. SAM-Mobile)" />
+      </label>
+      <div class="interval-row">
+        <label class="field-lbl int-field">
+          <span>Interval (sec)</span>
+          <input class="in int-in" type="number" min="10" max="3600" bind:value={syncIntervalSecs} aria-label="Sync interval seconds" />
+        </label>
+        <button type="button" class="btn ghost save-btn" onclick={() => saveSettings()}>Save</button>
+      </div>
     </div>
   </article>
 
@@ -506,8 +518,11 @@
   .switch-row span { display: block; font-size: 12px; color: var(--sam-muted); margin-top: 2px; }
   .switch-row input { width: 22px; height: 22px; flex-shrink: 0; }
 
-  .name-row { display: flex; gap: 8px; }
-  .int-in { width: 74px; flex-shrink: 0; text-align: center; }
+  .sync-fields { display: flex; flex-direction: column; gap: 10px; }
+  .field-lbl { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--sam-muted); min-width: 0; }
+  .interval-row { display: flex; align-items: flex-end; gap: 8px; }
+  .int-field { flex: 1 1 120px; min-width: 0; }
+  .save-btn { min-width: 92px; height: 42px; }
   .peer.peer-disc { border-color: rgba(255, 69, 58, 0.55); background: rgba(255, 69, 58, 0.09); }
   .disc-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255, 69, 58, 0.22); color: var(--sam-red); margin-left: auto; }
   .disc-msg { font-size: 12.5px; color: #ffb4ae; line-height: 1.45; }
@@ -518,6 +533,7 @@
   .in, .area {
     width: 100%;
     min-width: 0;
+    box-sizing: border-box;
     padding: 10px 12px;
     border-radius: 11px;
     border: 1px solid var(--sam-border-strong);
@@ -525,6 +541,7 @@
     color: var(--sam-ink);
   }
   .in { height: 42px; }
+  .in.int-in { text-align: center; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
   .seg {

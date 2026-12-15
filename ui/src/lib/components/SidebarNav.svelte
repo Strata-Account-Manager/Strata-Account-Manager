@@ -1,7 +1,8 @@
 <!--
   Minimalist vertical workspace navigation rail.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-15): Update fallback Tools Studio count badge to 26 tools.
   - 1.0.6 (2026-12-15): Use theme-aware surface variable instead of hardcoded dark background for Clean Light theme readability.
   - 1.0.5 (2026-12-15): Display Debug Lab tab when Debug Mode is active and highlight disconnected peer alerts on Remote & Mobile.
   - 1.0.4 (2026-12-14): Show live dynamic Tools Studio count (25 tools) instead of hardcoded 24.
@@ -19,7 +20,7 @@
       { id: 'accounts', label: EN.nav.accounts, mobileLabel: 'Accounts', tag: 'ACC' },
       { id: 'signin', label: EN.nav.signin, mobileLabel: 'Sign In', tag: 'NEW' },
       { id: 'servers', label: EN.nav.servers, mobileLabel: 'Servers', tag: 'SRV' },
-      { id: 'tools', label: EN.nav.tools, mobileLabel: 'Tools', tag: '25' },
+      { id: 'tools', label: EN.nav.tools, mobileLabel: 'Tools', tag: '26' },
       { id: 'proxies', label: EN.nav.proxies, mobileLabel: 'Proxies', tag: 'PRX' },
       { id: 'remote', label: EN.nav.remote, mobileLabel: 'Sync', tag: 'P2P' },
       { id: 'settings', label: EN.nav.settings, mobileLabel: 'Settings', tag: 'CFG' },

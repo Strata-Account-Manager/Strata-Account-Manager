@@ -1,8 +1,9 @@
 //! `ChangePasswordTool`: batch-capable password changer supporting variable templates,
 //! manual current-password prompts for cookie/session accounts, 2FA replay, and atomic persistence.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Stamp cookie_updated_utc and last_used_utc when password change rotates the session cookie so Multi-Device Sync propagates fresh credentials immediately.
 //! - 1.0.2 (2026-12-14): Enable batch mode, integrate PasswordTemplate variables, allow current-password override for Cookie/QuickLogin accounts, and persist updated password + rotated cookie atomically.
 //! - 1.0.1 (2026-12-14): Mark ChangePasswordTool as single-account only for safe per-account password updates.
 //! - 1.0.0 (2026-12-13): Initial ChangePasswordTool enforcing password login-source warning popup and atomic vault persistence.
@@ -179,6 +180,9 @@ impl ChangePasswordTool {
         let cookie_rotated = resp.rotated_security_token.is_some();
         if let Some(new_cookie) = resp.rotated_security_token {
             account.security_token = Some(new_cookie);
+            let now = chrono::Utc::now();
+            account.cookie_updated_utc = Some(now);
+            account.last_used_utc = Some(now);
         }
 
         if let Some(store) = vault

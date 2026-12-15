@@ -1,7 +1,8 @@
 //! Typed Tauri commands for real two-way Roblox Quick Login (QR PNG, live status polling, cookie redemption, outbound approval).
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Use shared dedup_and_merge_account so Quick Login always marks login_source = QuickLogin even when re-authenticating an existing vault account.
 //! - 1.0.6 (2026-12-15): Redeem Quick Login via redeem_inbound_session to persist HBA P-256 key, companion cookies, cookie_updated_utc, session_ip_country, and register pipeline session hooks.
 //! - 1.0.5 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.4 (2026-12-14): Keep Quick Login session alive across transient redemption errors, deduplicate existing vault accounts by user_id/username, mark newly redeemed cookies Valid even if profile check hiccups, and emit sam://vault-updated.
@@ -10,6 +11,7 @@
 //! - 1.0.1 (2026-12-14): Fix inbound Quick Login redemption after approval by avoiding double VietnamLoginGuard consumption, accepting Validated/CodeValid, checking direct Set-Cookie on /login/status, and verifying identity via AccountHealthEvaluator.
 //! - 1.0.0 (2026-12-14): Split Quick Login into a dedicated command module with official Roblox QR PNG fetch, status polling + AuthToken redemption, cancel, and two-step outbound approval.
 
+use crate::commands::account_upsert_dedup::dedup_and_merge_account;
 use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
@@ -210,30 +212,10 @@ pub async fn auth_poll_quick_login(
         }
     };
 
-    if let Ok(all) = store.list().await
-        && let Some(mut existing) = all.into_iter().find(|a| {
-            (rec.user_id.is_some() && a.user_id == rec.user_id)
-                || (!rec.username.is_empty() && a.username.eq_ignore_ascii_case(&rec.username))
-        })
-    {
-        existing.security_token = rec.security_token.clone();
-        if rec.hba_private_key_pkcs8.is_some() {
-            existing.hba_private_key_pkcs8 = rec.hba_private_key_pkcs8.clone();
-        }
-        existing.merge_companion_cookies(&rec.companion_cookies);
-        if rec.session_ip_country.is_some() {
-            existing.session_ip_country = rec.session_ip_country.clone();
-        }
-        existing.cookie_updated_utc = rec.cookie_updated_utc;
-        existing.status = rec.status;
-        existing.status_detail = rec.status_detail.clone();
-        existing.user_id = rec.user_id.or(existing.user_id);
-        if !rec.username.is_empty() { existing.username = rec.username.clone(); }
-        if rec.display_name.is_some() { existing.display_name = rec.display_name.clone(); }
-        existing.last_used_utc = rec.last_used_utc;
-        existing.last_checked_utc = rec.last_checked_utc;
-        rec = existing;
-    }
+    rec = match dedup_and_merge_account(&store, rec, false).await {
+        Ok(merged) => merged,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
     state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);

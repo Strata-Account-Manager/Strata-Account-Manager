@@ -1,7 +1,8 @@
 //! `PublishGameTool`: checks activation eligibility and publishes a Universe with full 2FA replay.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Attach Creator Hub Origin/Referer headers on configuration PATCH fallback and surface Roblox error details cleanly.
 //! - 1.0.2 (2026-12-14): Mark PublishGameTool as single-account only since universe publication is creator-specific.
 //! - 1.0.1 (2026-12-14): Check maturityRated eligibility, link to live Creator Hub /experience-questionnaire, and send Origin/Referer headers.
 //! - 1.0.0 (2026-12-13): Initial PublishGameTool handling activation-eligibility, activate POST, and PATCH configuration fallback.
@@ -145,6 +146,13 @@ impl PublishGameTool {
         patch_req.user_id = account.user_id;
         patch_req.security_token = account.security_token.clone();
         patch_req.totp_secret = account.totp_secret.clone();
+        patch_req
+            .extra_headers
+            .push(("Origin".to_owned(), "https://create.roblox.com".to_owned()));
+        patch_req.extra_headers.push((
+            "Referer".to_owned(),
+            format!("https://create.roblox.com/dashboard/creations/experiences/{universe_id}/configure"),
+        ));
         patch_req.json_body = Some(json!({ "privacyType": "Public" }));
 
         match pipeline.execute(&patch_req).await {

@@ -1,7 +1,8 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Delegate network and Geo-IP defaults to network_and_region_defaults.rs (TTL 30s, system proxy support, IPv4 preference, tertiary consensus provider).
 //! - 1.0.7 (2026-12-15): Default maintenance.cookie_refresh_enabled to false on mobile platforms (Android/iOS) to prevent 4G/cellular cross-IP session invalidation on PC-minted cookies.
 //! - 1.0.6 (2026-12-15): Register debug.mode_enabled boolean key (default false) so Debug Lab state persists cleanly across reloads and restarts on all 5 OSes.
 //! - 1.0.5 (2026-12-14): Register background continuous cookie refresh defaults (6h interval, 20-day threshold, enabled by default).
@@ -11,6 +12,7 @@
 //! - 1.0.1 (2026-12-13): Normalize documentation comments for public release.
 //! - 1.0.0 (2026-12-13): Extract default_descriptors static table from descriptor.rs.
 
+use crate::config::network_and_region_defaults::network_and_region_descriptors;
 use crate::config::{ConfigDescriptor, ConfigValue};
 use crate::{APP_ABBREVIATION, APP_NAME};
 
@@ -55,7 +57,7 @@ fn bool_desc(key: &'static str, description: &'static str, default: bool) -> Con
 
 /// Returns the complete canonical descriptor list for `SAM`.
 pub fn default_descriptors() -> Vec<ConfigDescriptor> {
-    vec![
+    let mut list = vec![
         ConfigDescriptor {
             key: "brand.app_name",
             description: "Immutable official product display name.",
@@ -72,35 +74,9 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             max_i64: None,
             immutable: true,
         },
-        str_desc(
-            "region.geo_ip_primary_url",
-            "Primary cookie-free Geo-IP JSON endpoint for VietnamLoginGuard.",
-            "https://ipwho.is/",
-        ),
-        str_desc(
-            "region.geo_ip_fallback_url",
-            "Fallback cookie-free Geo-IP JSON endpoint when the primary provider fails.",
-            "https://api.country.is/",
-        ),
-        int_desc(
-            "region.geo_ip_timeout_ms",
-            "Hard per-provider timeout in milliseconds for Geo-IP exit checks.",
-            2_500,
-            500,
-            15_000,
-        ),
-        int_desc(
-            "region.geo_ip_cache_ttl_secs",
-            "Cache TTL in seconds per transport fingerprint for Geo-IP results.",
-            300,
-            10,
-            86_400,
-        ),
-        bool_desc(
-            "region.vietnam_guard_enabled",
-            "Enforces the Vietnam IP English warning gate before every login flow.",
-            true,
-        ),
+    ];
+    list.extend(network_and_region_descriptors());
+    list.extend([
         bool_desc(
             "vault.compress_zstd",
             "Enables zstd compression inside encrypted vault.samv payloads.",
@@ -289,5 +265,6 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             "Persists opt-in SAM Debug Lab Mode activation across reloads and restarts.",
             false,
         ),
-    ]
+    ]);
+    list
 }

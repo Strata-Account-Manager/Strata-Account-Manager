@@ -4,15 +4,16 @@
 //! alive across the full `403 challenge -> send code -> verify -> /challenge/v1/continue -> replay`
 //! lifecycle until verification completes or the user closes the verification modal.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Record challenged (method, url) on LiveChallengeSession and match staged replay headers by target endpoint so preliminary GET checks never consume one-shot 2FA headers.
 //! - 1.0.1 (2026-12-15): Add PipelineSessionStore managing per-account cookie jars, staged replay headers, and pinned live challenge sessions.
 //! - 1.0.0 (2026-12-15): Initial LiveChallengeSession, SessionCookieJar, and Roblox API error extractor.
 
 use crate::roblox_api::pipeline::{ChallengeReplayHeaders, InteractiveChallengeSignal};
+pub use crate::roblox_api::pipeline::pipeline_dispatch::extract_roblox_error_detail;
 use chrono::{DateTime, Utc};
 use reqwest::header::{HeaderMap, SET_COOKIE};
-use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use uuid::Uuid;
@@ -124,6 +125,10 @@ pub struct LiveChallengeSession {
     pub transport_label: String,
     /// Optional proxy ID associated with this live session.
     pub resolved_proxy_id: Option<String>,
+    /// Optional HTTP method of the request that originally triggered the 403 challenge.
+    pub target_method: Option<String>,
+    /// Optional URL of the request that originally triggered the 403 challenge.
+    pub target_url: Option<String>,
     /// UTC timestamp when the live challenge connection was established.
     pub established_at_utc: DateTime<Utc>,
 }
@@ -135,6 +140,17 @@ impl LiveChallengeSession {
         cookie_jar: Arc<SessionCookieJar>,
         resolved_proxy_id: Option<String>,
     ) -> Self {
+        Self::with_target(client, cookie_jar, resolved_proxy_id, None, None)
+    }
+
+    /// Creates a new live challenge session pinned to the exact challenged `(method, url)` target.
+    pub fn with_target(
+        client: reqwest::Client,
+        cookie_jar: Arc<SessionCookieJar>,
+        resolved_proxy_id: Option<String>,
+        target_method: Option<String>,
+        target_url: Option<String>,
+    ) -> Self {
         let transport_label = match &resolved_proxy_id {
             Some(pid) => format!("Proxy ({pid})"),
             None => "Direct".to_owned(),
@@ -144,60 +160,26 @@ impl LiveChallengeSession {
             cookie_jar,
             transport_label,
             resolved_proxy_id,
+            target_method,
+            target_url,
             established_at_utc: Utc::now(),
+        }
+    }
+
+    /// Returns true if this session's target matches `(method, url)` (or if untargeted).
+    pub fn matches_target(&self, method: &str, url: &str) -> bool {
+        match (&self.target_method, &self.target_url) {
+            (Some(m), Some(u)) => m.eq_ignore_ascii_case(method) && u == url,
+            _ => true,
         }
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct GenericRobloxErrorEnvelope {
-    #[serde(default)]
-    errors: Vec<GenericRobloxErrorItem>,
-    #[serde(default)]
-    message: String,
-    #[serde(default)]
-    error: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct GenericRobloxErrorItem {
-    #[serde(default)]
-    code: Option<i32>,
-    #[serde(default)]
-    message: String,
-    #[serde(rename = "userFacingMessage", default)]
-    user_facing_message: String,
-}
-
-/// Extracts a concise human-readable error detail (`code` + message) from any Roblox JSON error body.
-pub fn extract_roblox_error_detail(body: &str) -> Option<String> {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed = serde_json::from_str::<GenericRobloxErrorEnvelope>(trimmed).ok()?;
-    if let Some(first) = parsed.errors.into_iter().next() {
-        let msg = if !first.user_facing_message.trim().is_empty() {
-            first.user_facing_message.trim().to_owned()
-        } else if !first.message.trim().is_empty() {
-            first.message.trim().to_owned()
-        } else {
-            String::new()
-        };
-        return match (first.code, msg.is_empty()) {
-            (Some(code), false) => Some(format!("code {code}: {msg}")),
-            (Some(code), true) => Some(format!("code {code}")),
-            (None, false) => Some(msg),
-            (None, true) => None,
-        };
-    }
-    if !parsed.message.trim().is_empty() {
-        return Some(parsed.message.trim().to_owned());
-    }
-    if !parsed.error.trim().is_empty() {
-        return Some(parsed.error.trim().to_owned());
-    }
-    None
+#[derive(Debug, Clone)]
+struct StagedReplayEntry {
+    target_method: Option<String>,
+    target_url: Option<String>,
+    headers: ChallengeReplayHeaders,
 }
 
 /// Thread-safe registry of per-account cookie jars, staged replay headers, and live 2FA sessions.
@@ -205,14 +187,29 @@ pub fn extract_roblox_error_detail(body: &str) -> Option<String> {
 pub(crate) struct PipelineSessionStore {
     last_signals: RwLock<HashMap<Uuid, InteractiveChallengeSignal>>,
     last_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
-    staged_replays: RwLock<HashMap<Uuid, ChallengeReplayHeaders>>,
+    staged_replays: RwLock<HashMap<Uuid, StagedReplayEntry>>,
     staged_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
     cookie_jars: RwLock<HashMap<Uuid, Arc<SessionCookieJar>>>,
 }
 
 impl PipelineSessionStore {
-    pub(crate) fn stage_replay(&self, account_id: Uuid, headers: ChallengeReplayHeaders) {
-        if let Ok(mut map) = self.staged_replays.write() { map.insert(account_id, headers); }
+    pub(crate) fn stage_replay(
+        &self,
+        account_id: Uuid,
+        headers: ChallengeReplayHeaders,
+        target_method: Option<String>,
+        target_url: Option<String>,
+    ) {
+        if let Ok(mut map) = self.staged_replays.write() {
+            map.insert(
+                account_id,
+                StagedReplayEntry {
+                    target_method,
+                    target_url,
+                    headers,
+                },
+            );
+        }
     }
 
     pub(crate) fn stage_session(&self, account_id: Uuid, session: Arc<LiveChallengeSession>) {
@@ -229,14 +226,35 @@ impl PipelineSessionStore {
         self.last_sessions.write().ok().and_then(|mut map| map.remove(&key))
     }
 
-    pub(crate) fn take_staged_replay(&self, account_id: Option<Uuid>) -> Option<ChallengeReplayHeaders> {
+    pub(crate) fn take_staged_replay_for(
+        &self,
+        account_id: Option<Uuid>,
+        method: &str,
+        url: &str,
+    ) -> Option<ChallengeReplayHeaders> {
         let key = account_id?;
-        self.staged_replays.write().ok().and_then(|mut map| map.remove(&key))
+        let mut map = self.staged_replays.write().ok()?;
+        let matches = map.get(&key).is_some_and(|e| match (&e.target_method, &e.target_url) {
+            (Some(m), Some(u)) => m.eq_ignore_ascii_case(method) && u == url,
+            _ => true,
+        });
+        if matches { map.remove(&key).map(|e| e.headers) } else { None }
     }
 
-    pub(crate) fn take_staged_session(&self, account_id: Option<Uuid>) -> Option<Arc<LiveChallengeSession>> {
+    pub(crate) fn take_staged_session_for(
+        &self,
+        account_id: Option<Uuid>,
+        method: &str,
+        url: &str,
+    ) -> Option<Arc<LiveChallengeSession>> {
         let key = account_id?;
-        self.staged_sessions.write().ok().and_then(|mut map| map.remove(&key))
+        let mut map = self.staged_sessions.write().ok()?;
+        let matched = map.get(&key)?.matches_target(method, url);
+        if matched {
+            map.remove(&key)
+        } else {
+            map.get(&key).cloned()
+        }
     }
 
     pub(crate) fn cookie_jar_for(&self, account_id: Option<Uuid>) -> Arc<SessionCookieJar> {

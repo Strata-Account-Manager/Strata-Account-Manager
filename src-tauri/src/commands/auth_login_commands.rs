@@ -1,7 +1,8 @@
 //! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Deduplicate both credential and cookie logins via shared dedup_and_merge_account so login_source always reflects the actual authentication method used.
 //! - 1.0.7 (2026-12-15): Use shared sanitize_roblosecurity_cookie, deduplicate existing vault accounts on cookie/password login, stamp cookie_updated_utc + last_used_utc + session_ip_country, pass apis_url for HBA SAI login, and register accounts in pipeline session hooks.
 //! - 1.0.6 (2026-12-15): Compact config URL lookup and login challenge queue handoff to stay cleanly under 300 lines.
 //! - 1.0.5 (2026-12-15): Queue real 2SV challenges from direct credential login with their pinned live session and clear non-2SV signals cleanly so UI offers 1-click Open Browser recovery.
@@ -12,6 +13,7 @@
 //! - 1.0.0 (2026-12-13): Initial auth_login_commands wiring SessionAuthenticator, ExternalChromiumLauncher, and CrxExtensionUnpacker.
 
 use crate::browser::{CrxExtensionUnpacker, ExternalBrowserLaunchOptions, ExternalChromiumLauncher};
+use crate::commands::account_upsert_dedup::dedup_and_merge_account;
 use crate::commands::challenge_commands::capture_pending_challenge_if_any;
 use crate::commands::debug_sim_commands::{apply_and_persist_debug_mode, detect_debug_credential_command};
 use crate::commands::sync_runtime::trigger_sync_signal;
@@ -98,6 +100,10 @@ pub async fn auth_login_credentials(
     if rec.status == AccountHealthStatus::Valid {
         rec.session_ip_country = state.vietnam_guard.current_country_code(&ProbeTransport::Direct).await;
     }
+    rec = match dedup_and_merge_account(&store, rec, false).await {
+        Ok(merged) => merged,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
     state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);
@@ -172,25 +178,10 @@ pub async fn auth_login_cookie(
         Ok(r) => r,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    if let Ok(all) = store.list().await
-        && let Some(mut matched) = all.into_iter().find(|a| {
-            (rec.user_id.is_some() && a.user_id == rec.user_id)
-                || (!rec.username.is_empty() && a.username.eq_ignore_ascii_case(&rec.username))
-        })
-    {
-        matched.security_token = rec.security_token.clone();
-        matched.hba_private_key_pkcs8 = None; // Freshly pasted external cookie is unbound until re-bound.
-        matched.session_ip_country = rec.session_ip_country.clone().or(matched.session_ip_country);
-        matched.cookie_updated_utc = rec.cookie_updated_utc;
-        matched.last_used_utc = rec.last_used_utc;
-        matched.last_checked_utc = rec.last_checked_utc;
-        matched.status = rec.status;
-        matched.status_detail = rec.status_detail.clone();
-        matched.user_id = rec.user_id.or(matched.user_id);
-        if !rec.username.is_empty() { matched.username = rec.username.clone(); }
-        if rec.display_name.is_some() { matched.display_name = rec.display_name.clone(); }
-        rec = matched;
-    }
+    rec = match dedup_and_merge_account(&store, rec, true).await {
+        Ok(merged) => merged,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
     state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);

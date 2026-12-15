@@ -1,5 +1,6 @@
-// @version 1.0.4
+// @version 1.0.5
 // Changelog:
+// - 1.0.5 (2026-12-15): Commit .ROBLOSECURITY + companion cookies into WKWebsiteDataStore.nonPersistent() before instantiating WKWebView for reliable live-session browse mode, skip prefill on live sessions, observe detectedLoginSource, and add native iOS UIDocumentPickerViewController saveFile command.
 // - 1.0.4 (2026-12-15): Inject document_start HBA P-256 seed script via WKUserScript, seed existing companion cookies, and return captured companion cookies alongside .ROBLOSECURITY.
 // - 1.0.3 (2026-12-15): Avoid reporting unchanged existingCookie as freshly captured when closing a live session manually.
 // - 1.0.2 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
@@ -17,6 +18,7 @@ private struct OpenBrowserArgs: Decodable {
     let existingCookie: String?
     let companionCookies: [String]?
     let hbaSeedScript: String?
+    let observerScript: String?
     let prefillUsername: String?
     let prefillPassword: String?
     let captureAndClose: Bool
@@ -26,17 +28,32 @@ private struct MobileBrowserResult: Encodable {
     let captured: Bool
     let cookie: String?
     let companionCookies: [String]
+    let detectedLoginSource: String?
     let closed: Bool
+}
+
+private struct SaveFileArgs: Decodable {
+    let tempPath: String
+    let defaultName: String
+    let mimeType: String
+}
+
+private struct SaveFileResult: Encodable {
+    let saved: Bool
+    let cancelled: Bool
+    let displayPath: String?
+    let fileName: String?
 }
 
 private final class SamLoginWebViewController: UIViewController, WKNavigationDelegate, WKHTTPCookieStoreObserver {
     private let args: OpenBrowserArgs
-    private let onComplete: (Bool, String?, [String]) -> Void
+    private let onComplete: (Bool, String?, [String], String?) -> Void
     private var webView: WKWebView?
     private var dataStore: WKWebsiteDataStore?
     private var finished = false
+    private var detectedMethod: String?
 
-    init(args: OpenBrowserArgs, onComplete: @escaping (Bool, String?, [String]) -> Void) {
+    init(args: OpenBrowserArgs, onComplete: @escaping (Bool, String?, [String], String?) -> Void) {
         self.args = args
         self.onComplete = onComplete
         super.init(nibName: nil, bundle: nil)
@@ -66,33 +83,38 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
             let hbaUserScript = WKUserScript(source: hbaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             config.userContentController.addUserScript(hbaUserScript)
         }
+        if let obsScript = args.observerScript, !obsScript.isEmpty {
+            let obsUserScript = WKUserScript(source: obsScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            config.userContentController.addUserScript(obsUserScript)
+        }
 
-        if let script = buildPrefillScript() {
+        let isLiveBrowse = !(args.existingCookie?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if !isLiveBrowse, let script = buildPrefillScript() {
             let userScript = WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             config.userContentController.addUserScript(userScript)
         }
 
-        let wv = WKWebView(frame: .zero, configuration: config)
-        wv.translatesAutoresizingMaskIntoConstraints = false
-        wv.navigationDelegate = self
-        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-        view.addSubview(wv)
-        NSLayoutConstraint.activate([
-            wv.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            wv.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        self.webView = wv
-
-        store.httpCookieStore.add(self)
-
-        let loadTarget = { [weak self] in
-            guard let self = self, let targetUrl = URL(string: self.args.url) else { return }
-            self.webView?.load(URLRequest(url: targetUrl))
+        let mountAndLoad = { [weak self] in
+            guard let self = self, !self.finished else { return }
+            let wv = WKWebView(frame: .zero, configuration: config)
+            wv.translatesAutoresizingMaskIntoConstraints = false
+            wv.navigationDelegate = self
+            wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+            self.view.addSubview(wv)
+            NSLayoutConstraint.activate([
+                wv.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+                wv.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+                wv.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+            ])
+            self.webView = wv
+            store.httpCookieStore.add(self)
+            if let targetUrl = URL(string: self.args.url) {
+                wv.load(URLRequest(url: targetUrl))
+            }
         }
 
-        if let existing = args.existingCookie, !existing.isEmpty,
+        if let existing = args.existingCookie?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty,
            let cookie = HTTPCookie(properties: [
                .domain: ".roblox.com",
                .path: "/",
@@ -119,9 +141,9 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
                     store.httpCookieStore.setCookie(c) { group.leave() }
                 }
             }
-            group.notify(queue: .main) { loadTarget() }
+            group.notify(queue: .main) { mountAndLoad() }
         } else {
-            loadTarget()
+            mountAndLoad()
         }
     }
 
@@ -165,16 +187,33 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let store = dataStore?.httpCookieStore {
-            inspectCookies(in: store, forceComplete: false)
+        readDetectedMethod {
+            if let store = self.dataStore?.httpCookieStore {
+                self.inspectCookies(in: store, forceComplete: false)
+            }
         }
     }
 
     @objc private func handleManualClose() {
-        if let store = dataStore?.httpCookieStore {
-            inspectCookies(in: store, forceComplete: true)
-        } else {
-            finishAndRelease(captured: false, cookie: nil, companions: [])
+        readDetectedMethod {
+            if let store = self.dataStore?.httpCookieStore {
+                self.inspectCookies(in: store, forceComplete: true)
+            } else {
+                self.finishAndRelease(captured: false, cookie: nil, companions: [])
+            }
+        }
+    }
+
+    private func readDetectedMethod(then: @escaping () -> Void) {
+        guard let wv = webView, !finished else {
+            then()
+            return
+        }
+        wv.evaluateJavaScript("window.__samDetectedLoginSource || ''") { [weak self] val, _ in
+            if let s = val as? String, !s.isEmpty {
+                self?.detectedMethod = s
+            }
+            then()
         }
     }
 
@@ -193,7 +232,9 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
             let isFresh = token != nil && (self.args.existingCookie == nil || token != self.args.existingCookie)
             if self.args.captureAndClose && isFresh {
                 DispatchQueue.main.async {
-                    self.finishAndRelease(captured: true, cookie: token, companions: companions)
+                    self.readDetectedMethod {
+                        self.finishAndRelease(captured: true, cookie: token, companions: companions)
+                    }
                 }
             } else if forceComplete {
                 DispatchQueue.main.async {
@@ -206,6 +247,7 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
     private func finishAndRelease(captured: Bool, cookie: String?, companions: [String]) {
         guard !finished else { return }
         finished = true
+        let method = detectedMethod
         if let store = dataStore {
             store.httpCookieStore.remove(self)
             let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -217,12 +259,43 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
         webView = nil
         dataStore = nil
         dismiss(animated: true) { [onComplete] in
-            onComplete(captured, cookie, companions)
+            onComplete(captured, cookie, companions, method)
         }
     }
 }
 
+private final class SamExportPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let tempUrl: URL
+    private let defaultName: String
+    private let onDone: (SaveFileResult) -> Void
+
+    init(tempUrl: URL, defaultName: String, onDone: @escaping (SaveFileResult) -> Void) {
+        self.tempUrl = tempUrl
+        self.defaultName = defaultName
+        self.onDone = onDone
+        super.init()
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        try? FileManager.default.removeItem(at: tempUrl)
+        let picked = urls.first
+        onDone(SaveFileResult(
+            saved: true,
+            cancelled: false,
+            displayPath: picked?.lastPathComponent ?? defaultName,
+            fileName: picked?.lastPathComponent ?? defaultName
+        ))
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        try? FileManager.default.removeItem(at: tempUrl)
+        onDone(SaveFileResult(saved: false, cancelled: true, displayPath: nil, fileName: nil))
+    }
+}
+
 class SamMobileBrowserPlugin: Plugin {
+    private var activeExportDelegate: SamExportPickerDelegate?
+
     @objc public func openBrowser(_ invoke: Invoke) {
         do {
             let args = try invoke.parseArgs(OpenBrowserArgs.self)
@@ -231,8 +304,14 @@ class SamMobileBrowserPlugin: Plugin {
                     invoke.reject("No active iOS view controller available")
                     return
                 }
-                let browserVc = SamLoginWebViewController(args: args) { captured, cookie, companions in
-                    invoke.resolve(MobileBrowserResult(captured: captured, cookie: cookie, companionCookies: companions, closed: true))
+                let browserVc = SamLoginWebViewController(args: args) { captured, cookie, companions, method in
+                    invoke.resolve(MobileBrowserResult(
+                        captured: captured,
+                        cookie: cookie,
+                        companionCookies: companions,
+                        detectedLoginSource: method,
+                        closed: true
+                    ))
                 }
                 let nav = UINavigationController(rootViewController: browserVc)
                 nav.modalPresentationStyle = .fullScreen
@@ -241,6 +320,35 @@ class SamMobileBrowserPlugin: Plugin {
             }
         } catch {
             invoke.reject("Invalid mobile browser arguments: \(error.localizedDescription)")
+        }
+    }
+
+    @objc public func saveFile(_ invoke: Invoke) {
+        do {
+            let args = try invoke.parseArgs(SaveFileArgs.self)
+            let tempUrl = URL(fileURLWithPath: args.tempPath)
+            guard FileManager.default.fileExists(atPath: tempUrl.path) else {
+                invoke.reject("Staged export file does not exist")
+                return
+            }
+            DispatchQueue.main.async {
+                guard let rootVc = self.topViewController() else {
+                    try? FileManager.default.removeItem(at: tempUrl)
+                    invoke.reject("No active iOS view controller available for file picker")
+                    return
+                }
+                let delegate = SamExportPickerDelegate(tempUrl: tempUrl, defaultName: args.defaultName) { [weak self] result in
+                    self?.activeExportDelegate = nil
+                    invoke.resolve(result)
+                }
+                self.activeExportDelegate = delegate
+                let picker = UIDocumentPickerViewController(forExporting: [tempUrl], asCopy: true)
+                picker.delegate = delegate
+                picker.shouldShowFileExtensions = true
+                rootVc.present(picker, animated: true)
+            }
+        } catch {
+            invoke.reject("Invalid iOS saveFile arguments: \(error.localizedDescription)")
         }
     }
 

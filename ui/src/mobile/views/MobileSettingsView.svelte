@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Add Auto Cookie Refresh (>20d), Use System VPN / Proxy toggle, and RAMTheme.ini import for full 5-OS feature parity on iOS & Android.
   - 1.0.2 (2026-12-15): Show Debug Lab exit button in Mobile Settings only when Debug Mode is active (entered via !debugmode activemode).
   - 1.0.1 (2026-12-15): Hydrate saved Theme Preset on mount, require confirmation before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle for iOS & Android.
   - 1.0.0 (2026-12-14): Initial MobileSettingsView removing Windows/desktop-only settings and adding Android Multi-Instance package slot management.
@@ -12,20 +13,43 @@
   import { EN } from '../../lib/i18n/en';
   import { samApi, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
-  import { THEME_PRESETS, applyThemePreset, loadSavedThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import {
+    THEME_PRESETS,
+    applyThemePreset,
+    importLegacyThemeIni,
+    loadSavedThemePreset,
+    type ThemePresetId,
+  } from '../../lib/theme/theme-engine';
   import AccountTransferCard from '../../views/settings/AccountTransferCard.svelte';
   import { deviceProfile } from '../device-profile.svelte';
 
   let activeTheme = $state<ThemePresetId>(loadSavedThemePreset());
+  let legacyIni = $state('');
+  let autoCookieRefresh = $state(true);
+  let respectSystemProxy = $state(true);
   let androidSlots = $state<AndroidPackageSlotDto[]>([]);
   let newSlotLabel = $state('');
   let newSlotPkg = $state('');
   let newSlotNotes = $state('');
 
   onMount(async () => {
+    await appStore.refreshConfig();
+    const refCfg = appStore.configEntries.find((c) => c.key === 'maintenance.cookie_refresh_enabled');
+    const sysPrx = appStore.configEntries.find((c) => c.key === 'network.respect_system_proxy');
+    if (typeof refCfg?.value === 'boolean') autoCookieRefresh = refCfg.value;
+    if (typeof sysPrx?.value === 'boolean') respectSystemProxy = sysPrx.value;
     const res = await samApi.mobileListAndroidSlots();
     if (res.ok && res.data) androidSlots = res.data;
   });
+
+  async function saveBoolConfig(key: string, value: boolean, label: string) {
+    const res = await samApi.systemSetConfigValue(key, value);
+    if (res.ok) {
+      appStore.pushToast('success', `${label}: ${value ? 'Enabled' : 'Disabled'}.`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? `Failed saving ${key}.`);
+    }
+  }
 
   async function addAndroidSlot() {
     if (!newSlotLabel.trim() || !newSlotPkg.trim()) {
@@ -116,6 +140,29 @@
   {/if}
 
   <article class="card">
+    <h2>Network &amp; Session Maintenance</h2>
+    <label class="toggle-row">
+      <input
+        type="checkbox"
+        bind:checked={autoCookieRefresh}
+        onchange={() => void saveBoolConfig('maintenance.cookie_refresh_enabled', autoCookieRefresh, 'Auto Cookie Refresh (>20d)')}
+      />
+      <span>Auto Cookie Refresh (&gt;20d idle, 7d cooldown, VPN-Jump Safe)</span>
+    </label>
+    <label class="toggle-row">
+      <input
+        type="checkbox"
+        bind:checked={respectSystemProxy}
+        onchange={async () => {
+          await saveBoolConfig('network.respect_system_proxy', respectSystemProxy, 'Use System VPN / Proxy');
+          void appStore.refreshRegionStatus(true);
+        }}
+      />
+      <span>Use System VPN / Proxy on Direct connections</span>
+    </label>
+  </article>
+
+  <article class="card">
     <h2>Quick Actions &amp; Sync</h2>
     <div class="btn-col">
       <button type="button" class="btn ghost" onclick={() => (appStore.activeTab = 'remote')}>
@@ -149,6 +196,22 @@
         </button>
       {/each}
     </div>
+    <textarea
+      class="area"
+      rows="3"
+      bind:value={legacyIni}
+      placeholder="Optional: paste RAMTheme.ini contents to import custom colors…"
+    ></textarea>
+    <button
+      type="button"
+      class="btn ghost"
+      onclick={() => {
+        const count = importLegacyThemeIni(legacyIni);
+        appStore.pushToast('info', `Applied ${count} color variable(s) from INI.`);
+      }}
+    >
+      Import Legacy Theme INI
+    </button>
   </article>
 
   <article class="card">
@@ -201,15 +264,19 @@
   .slot-info strong { font-size: 13px; }
   .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(48, 209, 88, 0.14); color: var(--sam-green); }
 
-  .in {
+  .in, .area {
     width: 100%;
-    height: 42px;
-    padding: 0 12px;
+    box-sizing: border-box;
+    padding: 10px 12px;
     border-radius: 11px;
     border: 1px solid var(--sam-border-strong);
     background: var(--sam-bg);
     color: var(--sam-ink);
+    font-size: 13px;
   }
+  .in { height: 42px; }
+  .toggle-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sam-ink); line-height: 1.4; }
+  .toggle-row input { width: 20px; height: 20px; flex-shrink: 0; }
 
   .presets { display: flex; flex-wrap: wrap; gap: 8px; }
   .preset {

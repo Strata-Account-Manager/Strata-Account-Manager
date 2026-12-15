@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Display Geo-IP provider attribution and enforce max-height scrollable viewport clamp on all resolutions.
   - 1.0.3 (2026-12-15): Add Cancel button and Escape key dismissal to VietnamWarningModal.
   - 1.0.2 (2026-12-14): Forward bounded batch count (`vietnamPendingUses`) to authIssueVnContinueOnce and reset after consumption.
   - 1.0.1 (2026-12-14): Stack metadata grid and buttons cleanly on mobile viewports below 820px with touch-scrollable overlay.
@@ -82,6 +83,12 @@
           <span class="label">Exit IP</span>
           <strong>{appStore.vietnamAdvisory.masked_exit_ip}</strong>
         </div>
+        {#if appStore.vietnamAdvisory.provider}
+          <div class="provider-row">
+            <span class="label">Geo-IP Source</span>
+            <strong>{appStore.vietnamAdvisory.provider}</strong>
+          </div>
+        {/if}
       </div>
 
       <div class="actions">
@@ -117,12 +124,17 @@
   .modal-card {
     width: 100%;
     max-width: 520px;
+    max-height: min(90dvh, calc(100dvh - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--sam-surface-elevated);
     border: 1px solid rgba(255, 159, 10, 0.45);
     border-radius: var(--sam-radius-lg);
     padding: 26px 28px;
     box-shadow: 0 28px 72px rgba(0, 0, 0, 0.6);
   }
+  .provider-row { grid-column: 1 / -1; }
 
   .warn-chip {
     display: inline-block;

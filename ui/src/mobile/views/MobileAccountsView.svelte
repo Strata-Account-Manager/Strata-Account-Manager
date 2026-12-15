@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
   inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-15): Format all 6 Roblox login methods cleanly, separate HBA/Standard/Raw Cookie badges, rename unauthenticated browser button to Verify Account, add 2FA & Saved Place ID parity, add Open Multi-Browser (2+) button, and wire mobile Bottom Action Sheet AccountContextMenu.
   - 1.0.5 (2026-12-15): Display HBA Bound vs Raw Cookie badges, add 1-tap Re-bind HBA button, and add Exclude from Auto Refresh toggle in mobile Edit Account drawer.
   - 1.0.4 (2026-12-15): Add optional Update Password and Update TOTP Secret inputs in the mobile Edit Account drawer.
   - 1.0.3 (2026-12-15): Unlock per-card Copy Pass & User:Pass on expired UserPass accounts, require confirmation before Delete Selected, and add content-visibility: auto on account cards for smooth mobile scrolling.
@@ -12,9 +13,11 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AccountContextMenu from '../../lib/components/AccountContextMenu.svelte';
   import { samApi, type AccountViewDto, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { isAccountOperational } from '../../lib/utils/clipboard';
+  import { formatLoginSource, sessionBindingBadge } from '../../lib/utils/login-source-labels';
   import { deviceProfile } from '../device-profile.svelte';
 
   let placeIdInput = $state('');
@@ -25,9 +28,12 @@
   let editAlias = $state('');
   let editGroup = $state('');
   let editDesc = $state('');
+  let editSavedPlace = $state('');
   let editNoRefresh = $state(false);
   let editPassword = $state('');
   let editTotpSecret = $state('');
+  let sheetOpen = $state(false);
+  let sheetAccount = $state<AccountViewDto | null>(null);
 
   const operationalSelectedIds = $derived(
     appStore.selectedAccountIds.filter((id) => {
@@ -51,6 +57,7 @@
     editAlias = acc.alias;
     editGroup = acc.group;
     editDesc = acc.description;
+    editSavedPlace = acc.saved_place_id ? String(acc.saved_place_id) : '';
     editNoRefresh = acc.no_cookie_refresh;
     editPassword = '';
     editTotpSecret = '';
@@ -63,6 +70,7 @@
       alias: editAlias,
       group: editGroup,
       description: editDesc,
+      saved_place_id: Number(editSavedPlace.trim()) || 0,
       no_cookie_refresh: editNoRefresh,
       password: editPassword ? editPassword : undefined,
       totp_secret: editTotpSecret.trim() ? editTotpSecret.trim() : undefined,
@@ -78,24 +86,27 @@
     }
   }
 
-  async function deleteSelected() {
-    if (appStore.selectedAccountIds.length === 0) return;
-    const count = appStore.selectedAccountIds.length;
+  async function deleteAccountIds(ids: string[]) {
+    if (ids.length === 0) return;
     const ok = await appStore.requestConfirm({
-      title: `Delete ${count} Selected Account(s)?`,
+      title: `Delete ${ids.length} Selected Account(s)?`,
       message: 'Selected accounts will be permanently removed from your encrypted vault.',
       confirmLabel: 'Delete Accounts',
       tone: 'danger',
     });
     if (!ok) return;
-    const res = await samApi.vaultDeleteAccounts(appStore.selectedAccountIds);
+    const res = await samApi.vaultDeleteAccounts(ids);
     if (res.ok) {
-      appStore.selectedAccountIds = [];
+      appStore.selectedAccountIds = appStore.selectedAccountIds.filter((id) => !ids.includes(id));
       await appStore.refreshAccounts();
       appStore.pushToast('info', `Deleted ${res.data ?? 0} account(s).`);
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Delete failed.');
     }
+  }
+
+  async function deleteSelected() {
+    await deleteAccountIds([...appStore.selectedAccountIds]);
   }
 
   function runTool(toolId: string) {
@@ -197,6 +208,11 @@
       Check R$
     </button>
     {#if appStore.selectedAccountIds.length > 0}
+      {#if operationalSelectedIds.length >= 2}
+        <button type="button" class="act span-2" onclick={() => void appStore.openMultiBrowser(operationalSelectedIds)}>
+          Open Multi-Browser ({operationalSelectedIds.length})
+        </button>
+      {/if}
       <button type="button" class="act" onclick={() => appStore.copyBatchWithGuard('copy_credentials', appStore.selectedAccountIds)}>
         Copy User:Pass ({appStore.selectedAccountIds.length})
       </button>
@@ -217,6 +233,7 @@
       </div>
       <input class="field-in" type="text" bind:value={editAlias} placeholder="Alias (optional)" />
       <input class="field-in" type="text" bind:value={editGroup} placeholder="Group" />
+      <input class="field-in" type="text" inputmode="numeric" bind:value={editSavedPlace} placeholder="Saved Place ID (optional)" />
       <input class="field-in" type="text" bind:value={editDesc} placeholder="Note" />
       <input
         class="field-in"
@@ -253,6 +270,7 @@
     <div class="cards">
       {#each appStore.filteredAccounts as acc (acc.account_id)}
         {@const live = isAccountOperational(acc)}
+        {@const secBadge = live ? sessionBindingBadge(acc) : null}
         <article
           class="acc-card"
           class:selected={appStore.selectedAccountIds.includes(acc.account_id)}
@@ -273,15 +291,17 @@
 
           <div class="tags">
             <span>{acc.display_group}</span>
-            <span>{acc.login_source}</span>
+            <span>{formatLoginSource(acc.login_source)}</span>
             <span>R$ {acc.robux_balance ?? '—'}</span>
-            {#if live && acc.has_hba_key}
-              <span class="hba-tag">HBA Bound</span>
-            {:else if live}
-              <span class="raw-tag">Raw Cookie{acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}</span>
+            {#if acc.has_totp}<span class="totp-tag">2FA</span>{/if}
+            {#if secBadge}
+              <span class:hba-tag={secBadge.tone === 'ok'} class:raw-tag={secBadge.tone === 'warn'}>
+                {secBadge.label}{secBadge.tone === 'warn' && acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}
+              </span>
             {/if}
+            {#if acc.saved_place_id}<span>Place {acc.saved_place_id}</span>{/if}
             {#if !live}
-              <span class="lock-tag">Locked (No Live Cookie)</span>
+              <span class="lock-tag">Needs Verification</span>
             {/if}
           </div>
 
@@ -296,7 +316,7 @@
               class:browser-rescue={!live}
               onclick={() => appStore.openAccountBrowser(acc.account_id, acc.username || acc.account_id.slice(0, 8))}
             >
-              Open Browser
+              {live ? 'Open Browser' : 'Verify Account'}
             </button>
             {#if live && !acc.has_hba_key}
               <button
@@ -314,6 +334,17 @@
               User:Pass
             </button>
             <button type="button" class="mini" onclick={() => startEdit(acc)}>Edit</button>
+            <button
+              type="button"
+              class="mini"
+              aria-label={`More actions for ${acc.username}`}
+              onclick={() => {
+                sheetAccount = acc;
+                sheetOpen = true;
+              }}
+            >
+              ⋯
+            </button>
           </div>
         </article>
       {/each}
@@ -346,6 +377,18 @@
     </button>
   </div>
 </section>
+
+<AccountContextMenu
+  open={sheetOpen}
+  x={0}
+  y={0}
+  isMobileSheet={true}
+  targetAccount={sheetAccount}
+  selectedIds={appStore.selectedAccountIds}
+  onClose={() => (sheetOpen = false)}
+  onEdit={(acc) => startEdit(acc)}
+  onDelete={(ids) => void deleteAccountIds(ids)}
+/>
 
 <style>
   .mob-accounts {
@@ -456,6 +499,7 @@
   .tags span { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.05); color: var(--sam-muted); }
   .tags .hba-tag { background: rgba(48, 209, 88, 0.16); color: var(--sam-green); font-weight: 600; }
   .tags .raw-tag { background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); font-weight: 600; }
+  .tags .totp-tag { background: rgba(199, 184, 255, 0.16); color: var(--sam-purple); font-weight: 600; }
   .tags .lock-tag { background: rgba(255, 69, 58, 0.15); color: var(--sam-red); font-weight: 600; }
   .no-ref-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sam-muted); padding: 2px 0; }
 

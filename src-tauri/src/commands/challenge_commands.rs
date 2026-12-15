@@ -1,7 +1,8 @@
 //! Typed Tauri commands for the global interactive 2FA / Challenge Queue & Live Session Replay.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Enforce 30s hard timeouts on challenge send/verify/refresh/replay to eliminate infinite modal hangs, and scope staged 2FA replay headers to the challenged (method, url).
 //! - 1.0.3 (2026-12-15): Extract DTO structs into challenge_dto.rs to stay cleanly under 300 lines.
 //! - 1.0.2 (2026-12-15): Pin LiveChallengeSession inside PendingChallengeEntry across send_code, verify_and_continue, and tool replay; keep session open on code retry; queue chained 2nd challenges; expose challenge_refresh and live connection metadata.
 //! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
@@ -19,8 +20,11 @@ use sam_core::storage::VaultRepository;
 use sam_core::tools::ToolOutcome;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
+
+const CHALLENGE_OP_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn lookup_pending(state: &SamAppState, pending_id: Uuid) -> Result<PendingChallengeEntry, SamError> {
     let queue = state.pending_challenges.read().await;
@@ -59,9 +63,23 @@ pub async fn challenge_send_code(
     };
     let ep = { let cfg = state.config.read().await; ToolEndpoints::from_config(&cfg) };
     let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
-    let res = svc
-        .send_challenge_code_on_session(&state.pipeline, entry.live_session.as_deref(), &rec, &entry.signal, media_type)
-        .await;
+    let res = match tokio::time::timeout(
+        CHALLENGE_OP_TIMEOUT,
+        svc.send_challenge_code_on_session(
+            &state.pipeline,
+            entry.live_session.as_deref(),
+            &rec,
+            &entry.signal,
+            media_type,
+        ),
+    )
+    .await
+    {
+        Ok(inner) => inner,
+        Err(_) => Err(SamError::network(
+            "Timed out waiting for Roblox to send the verification code (30s). Check VPN/proxy and retry.",
+        )),
+    };
     Ok(SamCommandResponse::from_result(res))
 }
 
@@ -88,9 +106,19 @@ pub async fn challenge_refresh(
         state.pipeline.stage_challenge_session(rec.account_id, Arc::clone(live));
     }
     let ov = extract_override_token(&entry.tool_params);
-    let _ = execute_tool_for_account(
-        &entry.tool_id, &state.pipeline, &store, Some(state.audit_logger.as_ref()), &ep, &mut rec, &entry.tool_params, ov,
-    ).await;
+    if tokio::time::timeout(
+        CHALLENGE_OP_TIMEOUT,
+        execute_tool_for_account(
+            &entry.tool_id, &state.pipeline, &store, Some(state.audit_logger.as_ref()), &ep, &mut rec, &entry.tool_params, ov,
+        ),
+    )
+    .await
+    .is_err()
+    {
+        return Ok(SamCommandResponse::failure(SamError::network(
+            "Timed out refreshing the Roblox 2FA challenge (30s). Check your VPN/proxy and try again.",
+        )));
+    }
 
     let Some(fresh_signal) = state.pipeline.take_last_interactive_challenge(Some(rec.account_id)) else {
         return Ok(SamCommandResponse::failure(SamError::roblox_api(
@@ -145,23 +173,49 @@ pub async fn challenge_submit_and_replay(
     };
     let ep = { let cfg = state.config.read().await; ToolEndpoints::from_config(&cfg) };
     let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
-    let replay_headers = match svc
-        .verify_and_continue_on_session(&state.pipeline, entry.live_session.as_deref(), &rec, &entry.signal, media_type, &code)
-        .await
+    let replay_headers = match tokio::time::timeout(
+        CHALLENGE_OP_TIMEOUT,
+        svc.verify_and_continue_on_session(
+            &state.pipeline,
+            entry.live_session.as_deref(),
+            &rec,
+            &entry.signal,
+            media_type,
+            &code,
+        ),
+    )
+    .await
     {
-        Ok(h) => h,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
+        Ok(Ok(h)) => h,
+        Ok(Err(err)) => return Ok(SamCommandResponse::failure(err)),
+        Err(_) => {
+            return Ok(SamCommandResponse::failure(SamError::network(
+                "Timed out verifying 2FA code with Roblox (30s). Click Refresh Challenge or try again.",
+            )));
+        }
     };
 
-    state.pipeline.stage_replay_headers(rec.account_id, replay_headers);
+    let target_method = entry.live_session.as_ref().and_then(|s| s.target_method.clone());
+    let target_url = entry.live_session.as_ref().and_then(|s| s.target_url.clone());
+    state.pipeline.stage_replay_headers_for(rec.account_id, replay_headers, target_method, target_url);
     if let Some(live) = &entry.live_session {
         state.pipeline.stage_challenge_session(rec.account_id, Arc::clone(live));
     }
 
     let ov = extract_override_token(&entry.tool_params);
-    let raw_outcome = execute_tool_for_account(
-        &entry.tool_id, &state.pipeline, &store, Some(state.audit_logger.as_ref()), &ep, &mut rec, &entry.tool_params, ov,
-    ).await;
+    let raw_outcome = match tokio::time::timeout(
+        CHALLENGE_OP_TIMEOUT,
+        execute_tool_for_account(
+            &entry.tool_id, &state.pipeline, &store, Some(state.audit_logger.as_ref()), &ep, &mut rec, &entry.tool_params, ov,
+        ),
+    )
+    .await
+    {
+        Ok(out) => out,
+        Err(_) => ToolOutcome::Failed {
+            reason: "2FA code verified, but replaying the Roblox action timed out after 30s. Check your connection and verify whether the change applied.".to_owned(),
+        },
+    };
 
     {
         let mut queue = state.pending_challenges.write().await;

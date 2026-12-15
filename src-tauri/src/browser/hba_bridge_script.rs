@@ -5,11 +5,42 @@
 //! - Fresh sign-ins bind the newly issued `.ROBLOSECURITY` cookie directly to SAM's vault keypair.
 //! - Existing HBA-bound live sessions open already signed in and emit matching `x-bound-auth-token` signatures.
 //!
-//! @version 1.0.0
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Add prepare_account_hba_assets helper shared by single and multi-browser launch commands.
+//! - 1.0.1 (2026-12-15): Restrict HBA bootstrap execution strictly to roblox.com origins so about:blank cookie seeding never initializes an invalid IndexedDB origin.
 //! - 1.0.0 (2026-12-15): Initial HbaBridgeScript builder supporting FreshLogin (wipe stale hbaDB + hook generateKey) and ExistingSession (seed hbaDB + hook generateKey).
 
-use sam_core::security::{HbaJwkExport, HbaKeyPair};
+use sam_core::account::AccountRecord;
+use sam_core::security::{HbaJwkExport, HbaKeyPair, SecretString};
+
+/// Prepares `(hba_private_key_pkcs8, document_start_seed_script)` for either browsing a live
+/// account (`is_live = true`) or signing in / re-binding a fresh HBA keypair (`is_live = false`).
+pub fn prepare_account_hba_assets(
+    rec: Option<&AccountRecord>,
+    is_live: bool,
+) -> (Option<SecretString>, Option<String>) {
+    if is_live {
+        match rec
+            .and_then(|r| r.hba_private_key_pkcs8.as_ref())
+            .and_then(|k| HbaKeyPair::from_pkcs8_base64(k).ok())
+        {
+            Some(kp) => (
+                Some(kp.to_pkcs8_base64()),
+                build_hba_seed_script(&kp, HbaSeedMode::ExistingSession),
+            ),
+            None => (None, None),
+        }
+    } else {
+        match HbaKeyPair::generate() {
+            Ok(kp) => (
+                Some(kp.to_pkcs8_base64()),
+                build_hba_seed_script(&kp, HbaSeedMode::FreshLogin),
+            ),
+            Err(_) => (None, None),
+        }
+    }
+}
 
 /// Controls how [`build_hba_seed_script`] prepares `IndexedDB` (`hbaDB`) before Roblox scripts run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +63,8 @@ pub fn build_hba_seed_script(keypair: &HbaKeyPair, mode: HbaSeedMode) -> Option<
 
     Some(format!(
         r#"(function(){{
+  var host = (window.location && window.location.hostname ? window.location.hostname : "").toLowerCase();
+  if (host !== "roblox.com" && !host.endsWith(".roblox.com")) return;
   if (window.__samHbaHooked) return;
   window.__samHbaHooked = true;
   if (!window.crypto || !window.crypto.subtle) return;

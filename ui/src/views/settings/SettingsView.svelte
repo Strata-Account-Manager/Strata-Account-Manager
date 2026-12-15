@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-15): Add Use System VPN / Proxy toggle (network.respect_system_proxy) with immediate exit-region re-check.
   - 1.0.9 (2026-12-15): Add RAM-style >20d Auto Cookie Refresh toggle with VPN-Jump Guard and external-session sign-out notice.
   - 1.0.8 (2026-12-15): Keep normal Settings clean by showing Debug Lab exit button only while Debug Mode is active (activated via !debugmode activemode or --debug-mode).
   - 1.0.7 (2026-12-15): Hydrate saved Theme Preset on mount, add confirmation modal before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle.
@@ -40,15 +41,18 @@
   let closeBetaHomeMenu = $state(true);
   let exitIfNoConnection = $state(true);
   let autoCookieRefresh = $state(true);
+  let respectSystemProxy = $state(true);
 
   onMount(async () => {
     await appStore.refreshConfig();
     const beta = appStore.configEntries.find((c) => c.key === 'launch.close_beta_home_menu');
     const disc = appStore.configEntries.find((c) => c.key === 'launch.exit_if_no_connection');
     const refCfg = appStore.configEntries.find((c) => c.key === 'maintenance.cookie_refresh_enabled');
+    const sysPrx = appStore.configEntries.find((c) => c.key === 'network.respect_system_proxy');
     if (typeof beta?.value === 'boolean') closeBetaHomeMenu = beta.value;
     if (typeof disc?.value === 'boolean') exitIfNoConnection = disc.value;
     if (typeof refCfg?.value === 'boolean') autoCookieRefresh = refCfg.value;
+    if (typeof sysPrx?.value === 'boolean') respectSystemProxy = sysPrx.value;
   });
 
   async function saveBoolConfig(key: string, value: boolean, label: string) {
@@ -186,6 +190,17 @@
           onchange={() => saveBoolConfig('maintenance.cookie_refresh_enabled', autoCookieRefresh, 'Auto Cookie Refresh (>20d)')}
         />
         <span>Auto Cookie Refresh (&gt;20d idle, 7d cooldown, VPN-Jump Safe)</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={respectSystemProxy}
+          onchange={async () => {
+            await saveBoolConfig('network.respect_system_proxy', respectSystemProxy, 'Use System VPN / Proxy');
+            void appStore.refreshRegionStatus(true);
+          }}
+        />
+        <span>Use System VPN / Proxy on Direct connections (read-only — never edits OS proxy)</span>
       </label>
       <p class="muted">
         Fresh &lt;20d sessions receive zero background pings. Note: rotating an aging cookie signs out other external browser/app sessions (use per-account "Exclude from Auto Refresh" in Edit to keep an account signed in externally).

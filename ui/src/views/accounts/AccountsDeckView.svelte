@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.11
+  @version 1.0.12
   Changelog:
+  - 1.0.12 (2026-12-15): Format all 6 Roblox login methods cleanly, separate HBA/Standard/Raw Cookie badges, rename unauthenticated browser button to Verify Account, add Open Multi-Browser (2+) toolbar action, and wire grouped right-click AccountContextMenu.
   - 1.0.11 (2026-12-15): Display HBA Bound vs Raw Cookie badges and add 1-click Re-bind HBA action button on account cards.
   - 1.0.10 (2026-12-15): Add optional Update Password and Update TOTP Secret fields to the inline Account Editor drawer.
   - 1.0.9 (2026-12-15): Surface launcher and delete error toasts cleanly and replace hardcoded dark launch-dock background with theme-aware surface variable.
@@ -17,10 +18,12 @@
   - 1.0.0 (2026-12-13): Initial AccountsDeckView built fresh for Strata Account Manager (SAM).
 -->
 <script lang="ts">
+  import AccountContextMenu from '../../lib/components/AccountContextMenu.svelte';
   import { EN } from '../../lib/i18n/en';
   import { samApi, type AccountViewDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { accountDotClass, accountDotTooltip, isAccountOperational } from '../../lib/utils/clipboard';
+  import { formatLoginSource, sessionBindingBadge } from '../../lib/utils/login-source-labels';
 
   let selectedOperationalIds = $derived.by(() =>
     appStore.selectedAccountIds.filter((id) => {
@@ -39,6 +42,37 @@
   let editNoRefresh = $state(false);
   let editPassword = $state('');
   let editTotpSecret = $state('');
+  let ctxOpen = $state(false);
+  let ctxX = $state(0);
+  let ctxY = $state(0);
+  let ctxAccount = $state<AccountViewDto | null>(null);
+
+  function openContextMenu(e: MouseEvent, acc: AccountViewDto) {
+    e.preventDefault();
+    ctxAccount = acc;
+    ctxX = e.clientX;
+    ctxY = e.clientY;
+    ctxOpen = true;
+  }
+
+  async function deleteAccountIds(ids: string[]) {
+    if (ids.length === 0) return;
+    const ok = await appStore.requestConfirm({
+      title: `Delete ${ids.length} Selected Account(s)?`,
+      message: 'Selected accounts will be permanently removed from your encrypted vault.',
+      confirmLabel: 'Delete Accounts',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    const res = await samApi.vaultDeleteAccounts(ids);
+    if (res.ok) {
+      appStore.selectedAccountIds = appStore.selectedAccountIds.filter((id) => !ids.includes(id));
+      await appStore.refreshAccounts();
+      appStore.pushToast('info', `Removed ${res.data ?? 0} account(s).`);
+    } else {
+      appStore.pushToast('error', res.error?.message ?? 'Failed deleting selected accounts.');
+    }
+  }
 
   function openEditor(acc: AccountViewDto) {
     editingAccount = acc;
@@ -147,23 +181,7 @@
   }
 
   async function deleteSelected() {
-    if (appStore.selectedAccountIds.length === 0) return;
-    const count = appStore.selectedAccountIds.length;
-    const ok = await appStore.requestConfirm({
-      title: `Delete ${count} Selected Account(s)?`,
-      message: 'Selected accounts will be permanently removed from your encrypted vault.',
-      confirmLabel: 'Delete Accounts',
-      tone: 'danger',
-    });
-    if (!ok) return;
-    const res = await samApi.vaultDeleteAccounts(appStore.selectedAccountIds);
-    if (res.ok) {
-      appStore.selectedAccountIds = [];
-      await appStore.refreshAccounts();
-      appStore.pushToast('info', `Removed ${res.data ?? 0} account(s).`);
-    } else {
-      appStore.pushToast('error', res.error?.message ?? 'Failed deleting selected accounts.');
-    }
+    await deleteAccountIds([...appStore.selectedAccountIds]);
   }
 
   async function runQuickBatch(kind: 'live' | 'robux') {
@@ -239,8 +257,20 @@
         + {EN.accounts.addOrImport}
       </button>
       <button type="button" class="btn ghost" onclick={() => appStore.selectAllFiltered()}>
-        Select All
+        {appStore.selectedAccountIds.length === appStore.filteredAccounts.length && appStore.filteredAccounts.length > 0
+          ? 'Clear Selection'
+          : 'Select All'}
       </button>
+      {#if selectedOperationalIds.length >= 2}
+        <button
+          type="button"
+          class="btn ghost"
+          onclick={() => void appStore.openMultiBrowser(selectedOperationalIds)}
+          title="Open isolated pre-authenticated browser windows for all selected live accounts"
+        >
+          Multi-Browser ({selectedOperationalIds.length})
+        </button>
+      {/if}
       <button type="button" class="btn ghost" onclick={() => runQuickBatch('live')}>
         {EN.accounts.checkLive}
       </button>
@@ -316,7 +346,13 @@
         {#each appStore.filteredAccounts as acc (acc.account_id)}
           {@const selected = appStore.selectedAccountIds.includes(acc.account_id)}
           {@const ready = isAccountOperational(acc)}
-          <article class="acc-card" class:selected class:locked-card={!ready}>
+          {@const secBadge = ready ? sessionBindingBadge(acc) : null}
+          <article
+            class="acc-card"
+            class:selected
+            class:locked-card={!ready}
+            oncontextmenu={(e) => openContextMenu(e, acc)}
+          >
             <div class="acc-head">
               <label class="acc-select">
                 <input
@@ -332,16 +368,25 @@
 
             <div class="acc-meta">
               <span class="meta-tag">{acc.display_group || 'Default'}</span>
-              <span class="meta-tag">{acc.login_source}</span>
+              <span class="meta-tag">{formatLoginSource(acc.login_source)}</span>
               <span class="meta-tag">R$ {acc.robux_balance ?? '—'}</span>
               {#if acc.has_totp}<span class="meta-tag accent">2FA</span>{/if}
-              {#if ready && acc.has_hba_key}
-                <span class="meta-tag hba-bound" title="ECDSA P-256 Hardware-Backed session — survives VPN switches and PC/Mobile 4G sync">HBA Bound</span>
-              {:else if ready}
-                <span class="meta-tag raw-cookie" title="Imported raw cookie (origin: {acc.session_ip_country ?? 'unknown'}). Protected by >20d RAM longevity & VPN-Jump Guard; click Re-bind HBA for full VPN immunity">Raw Cookie{acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}</span>
+              {#if secBadge}
+                <span
+                  class="meta-tag"
+                  class:hba-bound={secBadge.tone === 'ok'}
+                  class:raw-cookie={secBadge.tone === 'warn'}
+                  title={secBadge.tone === 'ok'
+                    ? 'ECDSA P-256 Hardware-Backed session — survives VPN switches and PC/Mobile 4G sync'
+                    : secBadge.tone === 'warn'
+                      ? `Imported raw cookie (origin: ${acc.session_ip_country ?? 'unknown'}). Click Re-bind HBA for full VPN immunity`
+                      : 'Authenticated Roblox session without local HBA keypair. Click Re-bind HBA to bind a P-256 key'}
+                >
+                  {secBadge.label}{secBadge.tone === 'warn' && acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}
+                </span>
               {/if}
               {#if acc.saved_place_id}<span class="meta-tag">Place {acc.saved_place_id}</span>{/if}
-              {#if !ready}<span class="meta-tag locked-tag">Locked (No Live Cookie)</span>{/if}
+              {#if !ready}<span class="meta-tag locked-tag">Locked (Needs Verification)</span>{/if}
             </div>
 
             {#if acc.alias || acc.description}
@@ -353,10 +398,10 @@
                 type="button"
                 class="mini-btn"
                 class:browser-rescue={!ready}
-                title={ready ? 'Open isolated native browser' : 'Open isolated browser to sign in or solve CAPTCHA and auto-capture cookie'}
+                title={ready ? 'Open isolated browser already signed into this account' : 'Open sign-in browser to verify account and capture fresh session'}
                 onclick={() => openIsolatedBrowser(acc, false)}
               >
-                {EN.accounts.openBrowser}
+                {ready ? EN.accounts.openBrowser : EN.accounts.verifyAccount}
               </button>
               {#if ready && !acc.has_hba_key}
                 <button
@@ -387,6 +432,14 @@
               <button type="button" class="mini-btn" onclick={() => openEditor(acc)}>
                 Edit
               </button>
+              <button
+                type="button"
+                class="mini-btn"
+                title="More tools & actions (or right-click card)"
+                onclick={(e) => openContextMenu(e, acc)}
+              >
+                ⋯
+              </button>
             </div>
           </article>
         {/each}
@@ -412,6 +465,17 @@
     </button>
   </footer>
 </div>
+
+<AccountContextMenu
+  open={ctxOpen}
+  x={ctxX}
+  y={ctxY}
+  targetAccount={ctxAccount}
+  selectedIds={appStore.selectedAccountIds}
+  onClose={() => (ctxOpen = false)}
+  onEdit={(acc) => openEditor(acc)}
+  onDelete={(ids) => void deleteAccountIds(ids)}
+/>
 
 <style>
   .deck {

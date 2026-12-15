@@ -1,7 +1,8 @@
 //! Two-phase session authenticator supporting HBA-bound login, cookie verification, and optional re-login.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Auto-detect Username, Email, or PhoneNumber credential ctype during password login.
 //! - 1.0.4 (2026-12-15): Generate/reuse ECDSA P-256 HBA keypair and best-effort attach secureAuthenticationIntent during /v2/login, and persist fresh cookie + HBA key + companion cookies atomically.
 //! - 1.0.3 (2026-12-15): Add Origin header on password login and initialize/stamp last_used_utc on fresh authentication.
 //! - 1.0.2 (2026-12-14): Keep read-only cookie health checks unblocked by VietnamLoginGuard, reserve PasswordLogin guard for actual re-login, and always apply initial expired status to account before re-login errors.
@@ -118,7 +119,7 @@ impl SessionAuthenticator {
         req.extra_headers
             .push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
         let mut body = json!({
-            "ctype": "Username",
+            "ctype": detect_credential_ctype(&account.username),
             "cvalue": account.username,
             "password": password.expose_secret(),
         });
@@ -249,6 +250,27 @@ impl SessionAuthenticator {
 
         Ok(initial)
     }
+}
+
+/// Detects the appropriate Roblox `/v2/login` `ctype` (`Email`, `PhoneNumber`, or `Username`).
+pub fn detect_credential_ctype(identifier: &str) -> &'static str {
+    let trimmed = identifier.trim();
+    if let Some((_, domain)) = trimmed.split_once('@')
+        && !trimmed.starts_with('@')
+        && domain.contains('.')
+        && !domain.contains(' ')
+    {
+        return "Email";
+    }
+    let has_alpha = trimmed.chars().any(|c| c.is_ascii_alphabetic());
+    let digits = trimmed.chars().filter(|c| c.is_ascii_digit()).count();
+    let phone_chars_only = trimmed
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | ' ' | '(' | ')'));
+    if !has_alpha && phone_chars_only && (7..=16).contains(&digits) && (trimmed.starts_with('+') || digits >= 9) {
+        return "PhoneNumber";
+    }
+    "Username"
 }
 
 fn apply_health_report(account: &mut AccountRecord, report: &AccountHealthReport) {

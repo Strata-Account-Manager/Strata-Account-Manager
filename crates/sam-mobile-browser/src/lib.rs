@@ -1,13 +1,16 @@
 //! Tauri v2 mobile plugin entry point exposing `SamMobileBrowserExt` for iOS and Android.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add save_file bridge invoking native iOS UIDocumentPickerViewController and Android SAF ACTION_CREATE_DOCUMENT.
 //! - 1.0.0 (2026-12-14): Initial Rust bridge registering iOS Swift and Android Kotlin mobile browser plugins.
 
-/// Typed IPC request/response payloads for the mobile browser sheet.
+/// Typed IPC request/response payloads for the mobile browser sheet and native Save File picker.
 pub mod models;
 
-use crate::models::{MobileBrowserOutcome, OpenMobileBrowserRequest};
+use crate::models::{
+    MobileBrowserOutcome, OpenMobileBrowserRequest, SaveMobileFileOutcome, SaveMobileFileRequest,
+};
 use serde::de::DeserializeOwned;
 use tauri::plugin::{Builder, PluginApi, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
@@ -27,6 +30,16 @@ impl<R: Runtime> SamMobileBrowser<R> {
         self.0
             .run_mobile_plugin("openBrowser", payload)
             .map_err(|err| format!("Native mobile browser failed: {err}"))
+    }
+
+    /// Presents the native iOS/Android Save File destination picker and moves the staged file.
+    pub fn save_file(
+        &self,
+        payload: SaveMobileFileRequest,
+    ) -> Result<SaveMobileFileOutcome, String> {
+        self.0
+            .run_mobile_plugin("saveFile", payload)
+            .map_err(|err| format!("Native mobile file export failed: {err}"))
     }
 }
 
