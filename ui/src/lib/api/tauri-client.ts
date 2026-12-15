@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.18
+ * @version 1.0.19
  * Changelog:
+ * - 1.0.19 (2026-12-15): Add typed IPC bindings for silent account avatars, Top 20 playing experiences, 4-tier 1-field Join Link resolver, 5-OS deep-link dispatch, GitHub update notice, and safe external URL opening.
  * - 1.0.18 (2026-12-15): Add email_one_time_code & passkey login sources, VietnamLoginAdvisory.provider, Email OTP / Multi-Browser / 5-OS Export / ExperiencePicker / Birthdate IPC bindings.
  * - 1.0.17 (2026-12-15): Expose has_hba_key and session_ip_country on AccountViewDto and add optional rebindHba flag on authOpenIsolatedWebview.
  * - 1.0.16 (2026-12-15): Add live_session_connected, live_transport_label, challenge_kind to PendingChallengeDto, add challengeRefresh IPC binding, and allow optional password/totp_secret in vaultUpdateAccountMeta.
@@ -514,6 +515,61 @@ export interface AndroidPackageSlotDto {
   builtin: boolean;
 }
 
+export type JoinLinkKind = 'vip_private_server' | 'experience_invite' | 'experience_details';
+
+export interface ResolvedJoinLinkDto {
+  kind: JoinLinkKind;
+  place_id: number | null;
+  instance_id: string | null;
+  private_server_link_code: string | null;
+  access_code: string | null;
+  share_code: string | null;
+  share_type: string | null;
+  share_deep_link_fallback: string | null;
+}
+
+export interface TopPlayingExperienceDto {
+  rank: number;
+  universe_id: number;
+  root_place_id: number;
+  name: string;
+  player_count: number;
+  genre: string;
+  icon_data_uri: string | null;
+}
+
+export interface TopPlayingResponseDto {
+  fetched_at_utc: string | null;
+  from_cache: boolean;
+  items: TopPlayingExperienceDto[];
+}
+
+export interface LaunchOutcomeDto {
+  account_id: string;
+  username: string;
+  pid: number;
+  channel_label: string;
+  redacted_uri_preview: string;
+  dispatch_uri?: string | null;
+  fallback_uri?: string | null;
+}
+
+export interface MobileDeepLinkDispatchDto {
+  target_os: string;
+  primary_uri: string;
+  fallback_uri: string;
+  android_package: string | null;
+}
+
+export interface UpdateNoticeDto {
+  update_available: boolean;
+  current_version: string;
+  latest_version: string;
+  release_url: string;
+  summary: string;
+  etag: string | null;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -737,6 +793,22 @@ export const samApi = {
       private_server_link_code: string | null;
       access_code: string | null;
     }>('servers_resolve_vip_link', { rawUrl }),
+  serversResolveJoinLink: (rawUrl: string, accountId?: string) =>
+    callCommand<ResolvedJoinLinkDto>('servers_resolve_join_link', {
+      rawUrl,
+      accountId: accountId ?? null,
+    }),
+  serversGetTopPlayingExperiences: (forceRefresh = false) =>
+    callCommand<TopPlayingResponseDto>('servers_get_top_playing_experiences', {
+      forceRefresh,
+    }),
+  mediaGetAccountAvatars: (userIds: number[], forceRefresh = false) =>
+    callCommand<Record<string, string>>('media_get_account_avatars', {
+      userIds,
+      forceRefresh,
+    }),
+  mediaPruneUnusedAvatars: (activeUserIds: number[]) =>
+    callCommand<number>('media_prune_unused_avatars', { activeUserIds }),
   serversPlayerFinderScan: (placeId: number, targetQuery: string) =>
     callCommand<{
       job_id: string;
@@ -822,11 +894,13 @@ export const samApi = {
     accountId: string,
     target: Record<string, unknown>,
     preferredExecutable?: string,
+    androidPackage?: string,
   ) =>
-    callCommand<unknown>('launcher_launch_account', {
+    callCommand<LaunchOutcomeDto>('launcher_launch_account', {
       accountId,
       target,
       preferredExecutable: preferredExecutable ?? null,
+      androidPackage: androidPackage ?? null,
     }),
 
   // 26 Account Tools, Batch Copy & Interactive 2FA Challenge Queue
@@ -928,6 +1002,13 @@ export const samApi = {
   systemLoadExplorerState: () => callCommand<ExplorerStateDto>('system_load_explorer_state'),
   systemSaveExplorerState: (payload: ExplorerStateDto) =>
     callCommand<boolean>('system_save_explorer_state', { payload }),
+  systemCheckUpdateNotice: (previousEtag?: string | null, force = false) =>
+    callCommand<UpdateNoticeDto | null>('system_check_update_notice', {
+      previousEtag: previousEtag ?? null,
+      force,
+    }),
+  systemOpenExternalUrl: (url: string) =>
+    callCommand<boolean>('system_open_external_url', { url }),
 
   // Multi-Device E2E Sync
   syncGetState: () => callCommand<DeviceSyncStateDto>('sync_get_state'),
@@ -1007,5 +1088,10 @@ export const samApi = {
       placeId,
       jobId: jobId ?? null,
       packageName: packageName ?? null,
+    }),
+  mobileDispatchLaunchTarget: (target: Record<string, unknown>, androidPackage?: string) =>
+    callCommand<MobileDeepLinkDispatchDto>('mobile_dispatch_launch_target', {
+      target,
+      androidPackage: androidPackage ?? null,
     }),
 };

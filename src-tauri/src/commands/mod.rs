@@ -1,7 +1,8 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.13
+//! @version 1.0.14
 //! Changelog:
+//! - 1.0.14 (2026-12-15): Register media_commands and update_and_links_commands for silent avatars/Top 20 charts, GitHub update notices, and 5-OS external URL opening.
 //! - 1.0.13 (2026-12-15): Register account_upsert_dedup, email_otp_commands, experience_picker_commands, file_export_dialog, multi_browser_commands, and tool_executor_creator.
 //! - 1.0.12 (2026-12-15): Register challenge_dto module for interactive 2FA challenge DTOs.
 //! - 1.0.11 (2026-12-15): Wire debug_commands module for opt-in Debug Lab mode.
@@ -29,6 +30,7 @@ pub mod experience_picker_commands;
 pub mod file_export_dialog;
 pub mod launcher_commands;
 pub mod maintenance_runtime;
+pub mod media_commands;
 pub mod mobile_launch_commands;
 pub mod multi_browser_commands;
 pub mod outfit_commands;
@@ -45,5 +47,6 @@ pub mod tools_batch_commands;
 pub mod tools_commands;
 pub mod tools_dispatch_commands;
 pub mod transfer_commands;
+pub mod update_and_links_commands;
 pub mod vault_commands;
 pub mod vault_dto;

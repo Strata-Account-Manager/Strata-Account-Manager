@@ -1,7 +1,8 @@
 <!--
   Centered 3-Tier Scrollable Tool Configuration, Live Batch Progress, and Result Modal for all 26 SAM tools.
-  @version 1.0.10
+  @version 1.0.11
   Changelog:
+  - 1.0.11 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the 3-tier tool dialog.
   - 1.0.10 (2026-12-15): Convert to strict 3-tier layout (pinned header, scrollable body, pinned footer) fixing vertical clipping across all resolutions; add Open Multi-Browser (2+), 5-OS native Save File Export, ExperiencePicker for Publish/Gamepass/Places, custom gamepass icon & honest Private-experience 404 warnings, Change Birthday pre-fetch + password + Month/Day/Year selectors, sequential Change Password 2FA readiness summary, and remove deprecated Account PIN from 2FA manager.
   - 1.0.9 (2026-12-15): Always allow optional Current Password override on Change Password (even for UserPass accounts with outdated saved passwords) and Add Or Change Mail.
   - 1.0.8 (2026-12-15): Include copy_username, copy_password, copy_credentials, and formatted_text_export as status-agnostic tools, guard double-clicks in executeTool, and mark sensitive password/PIN inputs data-no-persist.
@@ -716,7 +717,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={closeModal}>
-    <div class="dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+    <div class="dialog glass-modal" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
       <header class="head">
         <div class="head-copy">
           <h2>{modal.tool.name}</h2>

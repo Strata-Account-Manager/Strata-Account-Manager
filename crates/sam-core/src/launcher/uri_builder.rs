@@ -1,7 +1,8 @@
 //! Constructs RFC-encoded `roblox-player:` launch URIs for all supported join modes.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Handle LaunchTarget::ShareLinkFallback cleanly alongside UniversalDeepLinkBuilder.
 //! - 1.0.0 (2026-12-13): Initial RobloxLaunchUriBuilder supporting Place, Job, PrivateServer, FollowUser, and AppHome modes.
 
 use crate::error::{SamError, SamResult};
@@ -54,7 +55,7 @@ impl RobloxLaunchUriBuilder {
         };
 
         let (launch_mode, place_launcher_url) = match &request.target {
-            LaunchTarget::AppHome => ("app", None),
+            LaunchTarget::AppHome | LaunchTarget::ShareLinkFallback { .. } => ("app", None),
             target => ("play", Some(Self::build_place_launcher_url(target, tracker)?)),
         };
 
@@ -160,9 +161,9 @@ impl RobloxLaunchUriBuilder {
                     .append_pair("browserTrackerId", tracker_id)
                     .append_pair("userId", &target_user_id.to_string());
             }
-            LaunchTarget::AppHome => {
+            LaunchTarget::AppHome | LaunchTarget::ShareLinkFallback { .. } => {
                 return Err(SamError::invalid_input(
-                    "AppHome mode does not use PlaceLauncher.ashx",
+                    "AppHome and ShareLinkFallback modes do not use PlaceLauncher.ashx",
                 ));
             }
         }

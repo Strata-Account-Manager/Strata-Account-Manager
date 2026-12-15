@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.4 (2026-12-15): Display Geo-IP provider attribution and enforce max-height scrollable viewport clamp on all resolutions.
   - 1.0.3 (2026-12-15): Add Cancel button and Escape key dismissal to VietnamWarningModal.
   - 1.0.2 (2026-12-14): Forward bounded batch count (`vietnamPendingUses`) to authIssueVnContinueOnce and reset after consumption.
@@ -65,7 +66,7 @@
 
 {#if appStore.vietnamAdvisory}
   <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="vn-modal-title">
-    <div class="modal-card">
+    <div class="modal-card glass-modal">
       <span class="warn-chip">Region Advisory • Vietnam (VN)</span>
       <h2 id="vn-modal-title">{appStore.vietnamAdvisory.title || EN.modals.vnTitle}</h2>
       <p class="body">{appStore.vietnamAdvisory.body || EN.modals.vnDefaultBody}</p>

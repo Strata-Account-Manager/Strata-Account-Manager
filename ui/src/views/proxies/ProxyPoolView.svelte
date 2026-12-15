@@ -1,7 +1,8 @@
 <!--
   Per-Account Proxy Pool & Routing view with multi-format import, parallel health probing, and Non-VN filters.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Upgrade to Strata Liquid Glass surfaces and add native touch-friendly card list layout on mobile viewports (<= 820px) replacing horizontal table scroll.
   - 1.0.3 (2026-12-15): Wrap filter pills, preserve minimum table width inside touch-scrollable container, and avoid narrow-viewport action button clipping.
   - 1.0.2 (2026-12-15): Mark proxy import textarea data-no-persist to prevent credential leakage to localStorage and show toast feedback on proxy deletion.
   - 1.0.1 (2026-12-14): Make ProxyPoolView responsive below 820px with stacked import controls and touch-scrollable proxy table.
@@ -96,7 +97,7 @@
     </button>
   </div>
 
-  <div class="table-wrap">
+  <div class="table-wrap glass-surface desktop-table">
     <table>
       <thead>
         <tr>
@@ -138,6 +139,37 @@
         {/each}
       </tbody>
     </table>
+  </div>
+
+  <div class="mobile-proxy-cards">
+    {#each visibleProxies as p (p.id)}
+      <article class="proxy-card glass-card">
+        <div class="pc-head">
+          <strong>{p.name}</strong>
+          <span class="state {p.health_state}">{p.health_state}</span>
+        </div>
+        <div class="mono pc-ep">{p.display_endpoint}</div>
+        <div class="pc-meta">
+          <span>{p.has_auth ? 'Auth' : 'Open'}</span>
+          <span>Country: {p.country_code ?? '—'}</span>
+          <span>RTT: {p.latency_ms !== null ? `${p.latency_ms} ms` : '—'}</span>
+        </div>
+        <div class="pc-actions">
+          <button type="button" class="mini" onclick={() => assignDedicated(p.id)}>Assign Selected</button>
+          <button
+            type="button"
+            class="mini del"
+            onclick={async () => {
+              await samApi.proxyDelete(p.id);
+              await appStore.refreshProxies();
+              appStore.pushToast('info', `Removed proxy "${p.name}".`);
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      </article>
+    {/each}
   </div>
 </section>
 
@@ -251,11 +283,20 @@
   }
   .mini.del { color: var(--sam-red); }
 
+  .mobile-proxy-cards { display: none; }
+  .proxy-card { padding: 13px; display: flex; flex-direction: column; gap: 7px; }
+  .pc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .pc-ep { font-size: 12px; color: var(--ink-2); word-break: break-all; }
+  .pc-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11.5px; color: var(--ink-3); }
+  .pc-actions { display: flex; gap: 8px; margin-top: 2px; }
+  .pc-actions .mini { flex: 1; height: 36px; margin-right: 0; }
+
   @media (max-width: 820px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .head { flex-direction: column; }
     .head .btn, .import-box .btn { width: 100%; }
     .import-box { flex-direction: column; }
-    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .desktop-table { display: none; }
+    .mobile-proxy-cards { display: flex; flex-direction: column; gap: 10px; }
   }
 </style>

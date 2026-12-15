@@ -1,83 +1,86 @@
 /**
- * Theme engine supporting Dark Minimalist, Midnight Violet, Clean Light, and legacy RAMTheme.ini import.
+ * Strata Liquid Glass Theme Engine supporting Strata Obsidian, Frosted Dusk, Alabaster Light,
+ * automatic migration from legacy theme IDs, and legacy RAMTheme.ini color import.
  *
- * @version 1.0.1
+ * @version 1.0.2
  * Changelog:
+ * - 1.0.2 (2026-12-15): Upgrade to the 3 Strata Liquid Glass themes (`strata-obsidian`, `frosted-dusk`, `alabaster-light`) driven via `data-theme` attribute with seamless migration from legacy localStorage keys.
  * - 1.0.1 (2026-12-15): Persist selected theme preset to localStorage and expose loadSavedThemePreset for cross-OS startup hydration.
  * - 1.0.0 (2026-12-13): Initial ThemeEngine with presets and INI color variable parser.
  */
 
-export type ThemePresetId = 'dark-minimalist' | 'midnight-violet' | 'slate-light';
+export type ThemePresetId = 'strata-obsidian' | 'frosted-dusk' | 'alabaster-light';
 
 export interface ThemePalette {
   id: ThemePresetId;
   label: string;
-  tokens: Record<string, string>;
+  shortLabel: string;
+  subtitle: string;
+  swatch: string;
+  isLight: boolean;
 }
 
 export const THEME_PRESETS: ThemePalette[] = [
   {
-    id: 'dark-minimalist',
-    label: 'Dark Minimalist (Default)',
-    tokens: {
-      '--sam-bg': '#050608',
-      '--sam-surface': '#101116',
-      '--sam-surface-elevated': '#16171d',
-      '--sam-surface-hover': '#1c1e26',
-      '--sam-ink': '#f5f5f7',
-      '--sam-blue': '#7fb2ff',
-      '--sam-purple': '#c7b8ff',
-    },
+    id: 'strata-obsidian',
+    label: 'Strata Obsidian (Default)',
+    shortLabel: 'Obsidian',
+    subtitle: 'Deep obsidian frosted glass',
+    swatch: 'linear-gradient(135deg, #0c1220, #38bdf8)',
+    isLight: false,
   },
   {
-    id: 'midnight-violet',
-    label: 'Midnight Violet',
-    tokens: {
-      '--sam-bg': '#07060d',
-      '--sam-surface': '#12101d',
-      '--sam-surface-elevated': '#1a1729',
-      '--sam-surface-hover': '#242038',
-      '--sam-ink': '#f5f4ff',
-      '--sam-blue': '#96b4ff',
-      '--sam-purple': '#d4b5ff',
-    },
+    id: 'frosted-dusk',
+    label: 'Frosted Dusk',
+    shortLabel: 'Dusk',
+    subtitle: 'Sapphire translucent dusk',
+    swatch: 'linear-gradient(135deg, #172554, #818cf8)',
+    isLight: false,
   },
   {
-    id: 'slate-light',
-    label: 'Clean Light',
-    tokens: {
-      '--sam-bg': '#f4f6fa',
-      '--sam-surface': '#ffffff',
-      '--sam-surface-elevated': '#eef1f7',
-      '--sam-surface-hover': '#e5eaf4',
-      '--sam-ink': '#11131a',
-      '--sam-blue': '#2563eb',
-      '--sam-purple': '#7c3aed',
-    },
+    id: 'alabaster-light',
+    label: 'Alabaster Light',
+    shortLabel: 'Alabaster',
+    subtitle: 'Crisp porcelain daylight glass',
+    swatch: 'linear-gradient(135deg, #f8fafc, #7dd3fc)',
+    isLight: true,
   },
 ];
 
 const THEME_STORAGE_KEY = 'sam.ui.v1:themePreset';
 
+const LEGACY_MIGRATION: Record<string, ThemePresetId> = {
+  'dark-minimalist': 'strata-obsidian',
+  'midnight-violet': 'frosted-dusk',
+  'slate-light': 'alabaster-light',
+  obsidian: 'strata-obsidian',
+  dusk: 'frosted-dusk',
+  alabaster: 'alabaster-light',
+};
+
 export function loadSavedThemePreset(): ThemePresetId {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(THEME_STORAGE_KEY) : null;
-    if (raw && THEME_PRESETS.some((p) => p.id === raw)) {
-      return raw as ThemePresetId;
-    }
+    if (!raw) return 'strata-obsidian';
+    if (THEME_PRESETS.some((p) => p.id === raw)) return raw as ThemePresetId;
+    if (raw in LEGACY_MIGRATION) return LEGACY_MIGRATION[raw];
   } catch {
     // Ignore storage restriction.
   }
-  return 'dark-minimalist';
+  return 'strata-obsidian';
 }
 
 export function applyThemePreset(id: ThemePresetId): void {
   const preset = THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[0];
-  const root = document.documentElement;
-  for (const [key, value] of Object.entries(preset.tokens)) {
-    root.style.setProperty(key, value);
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    // Clear any inline overrides left over from legacy RAMTheme.ini so preset CSS tokens apply cleanly.
+    for (const key of ['--bg-base', '--surface', '--ink-1', '--accent', '--sam-bg', '--sam-surface', '--sam-ink', '--sam-blue']) {
+      root.style.removeProperty(key);
+    }
+    root.dataset.theme = preset.id;
+    root.style.colorScheme = preset.isLight ? 'light' : 'dark';
   }
-  root.style.colorScheme = id === 'slate-light' ? 'light' : 'dark';
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(THEME_STORAGE_KEY, preset.id);
@@ -92,11 +95,11 @@ export function applyThemePreset(id: ThemePresetId): void {
  */
 export function importLegacyThemeIni(iniContent: string): number {
   const root = document.documentElement;
-  const mapping: Record<string, string> = {
-    backgroundcolor: '--sam-bg',
-    controlcolor: '--sam-surface',
-    textcolor: '--sam-ink',
-    accentcolor: '--sam-blue',
+  const mapping: Record<string, string[]> = {
+    backgroundcolor: ['--bg-base', '--sam-bg'],
+    controlcolor: ['--surface', '--sam-surface'],
+    textcolor: ['--ink-1', '--sam-ink'],
+    accentcolor: ['--accent', '--sam-blue'],
   };
 
   let applied = 0;
@@ -107,14 +110,17 @@ export function importLegacyThemeIni(iniContent: string): number {
     if (eq <= 0) continue;
     const key = line.slice(0, eq).trim().toLowerCase();
     const rawVal = line.slice(eq + 1).trim();
-    const cssVar = mapping[key];
-    if (!cssVar) continue;
+    const cssVars = mapping[key];
+    if (!cssVars) continue;
 
+    let normalized: string | null = null;
     if (/^#[0-9a-fA-F]{6}$/.test(rawVal)) {
-      root.style.setProperty(cssVar, rawVal);
-      applied += 1;
+      normalized = rawVal;
     } else if (/^\d+\s*,\s*\d+\s*,\s*\d+$/.test(rawVal)) {
-      root.style.setProperty(cssVar, `rgb(${rawVal})`);
+      normalized = `rgb(${rawVal})`;
+    }
+    if (normalized) {
+      for (const cssVar of cssVars) root.style.setProperty(cssVar, normalized);
       applied += 1;
     }
   }

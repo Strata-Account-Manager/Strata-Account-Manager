@@ -1,8 +1,9 @@
 <!--
   English warning popup modal shown when a password-dependent tool (such as Copy Password or Change Password)
   is invoked on an account signed in via Cookie, Quick Login, or Browser Interactive session.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.4 (2026-12-15): Format actual_login_source cleanly across all 6 Roblox login methods and enforce viewport max-height scrollability.
   - 1.0.3 (2026-12-15): Add Escape key dismissal to ToolWarningModal.
   - 1.0.2 (2026-12-14): Stack detail grid cleanly on narrow mobile viewports below 820px.
@@ -19,7 +20,7 @@
 
 {#if appStore.toolWarning}
   <div class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="tool-warn-title">
-    <div class="modal-card">
+    <div class="modal-card glass-modal">
       <span class="warn-chip">WARN • Password-Only Tool</span>
       <h2 id="tool-warn-title">{appStore.toolWarning.title || EN.modals.toolWarnDefaultTitle}</h2>
       <p class="body">{appStore.toolWarning.message}</p>

@@ -1,7 +1,8 @@
 //! Cross-platform client runtime contract and launch data models.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add LaunchTarget::ShareLinkFallback for resilient VIP/Invite share-link launching across all 5 OSes.
 //! - 1.0.0 (2026-12-13): Initial PlatformClientRuntime trait and launch/session/window structs.
 
 use crate::error::SamResult;
@@ -44,6 +45,13 @@ pub enum LaunchTarget {
     FollowUser {
         /// Target Roblox user identifier to follow.
         target_user_id: u64,
+    },
+    /// Open a Roblox share/invite link directly via native `roblox://navigation/share_links`.
+    ShareLinkFallback {
+        /// Share link `code` (`linkId`) extracted from `/share?code=...`.
+        share_code: String,
+        /// Share link `type` (`Server`, `ExperienceInvite`, or `ExperienceDetails`).
+        share_type: String,
     },
     /// Open the Roblox desktop app home without joining a place immediately.
     AppHome,

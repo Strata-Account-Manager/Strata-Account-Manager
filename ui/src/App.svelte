@@ -1,7 +1,8 @@
 <!--
   Root responsive application shell for Strata Account Manager (SAM).
-  @version 1.0.11
+  @version 1.0.12
   Changelog:
+  - 1.0.12 (2026-12-15): Adopt full-width Strata Liquid Glass desktop shell with TopBar Hotbar (removing legacy sidebar), mount SponsorModal and UpdateAvailableModal globally.
   - 1.0.11 (2026-12-15): Render cross-OS fullscreen reload overlay during Debug Lab mode transitions and remove duplicated mobile media CSS block.
   - 1.0.10 (2026-12-15): Mount ConfirmActionModal, hydrate persisted theme preset on startup, add amber Debug Lab top ribbon, and route opt-in DebugLabView workspace.
   - 1.0.9 (2026-12-14): Attach cross-OS automatic form draft persistence (`attachGlobalFormDraftPersistence`) so user inputs persist across sessions on Windows, macOS, Linux, Android, and iOS.
@@ -17,7 +18,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import TopBar from './lib/components/TopBar.svelte';
-  import SidebarNav from './lib/components/SidebarNav.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import ToastStack from './lib/components/ToastStack.svelte';
   import VietnamWarningModal from './lib/modals/VietnamWarningModal.svelte';
@@ -25,6 +25,8 @@
   import ToolExecutionModal from './lib/modals/ToolExecutionModal.svelte';
   import InteractiveChallengeModal from './lib/modals/InteractiveChallengeModal.svelte';
   import ConfirmActionModal from './lib/modals/ConfirmActionModal.svelte';
+  import SponsorModal from './lib/modals/SponsorModal.svelte';
+  import UpdateAvailableModal from './lib/modals/UpdateAvailableModal.svelte';
   import VaultUnlockView from './views/accounts/VaultUnlockView.svelte';
   import AccountsDeckView from './views/accounts/AccountsDeckView.svelte';
   import SignInHubView from './views/auth/SignInHubView.svelte';
@@ -47,6 +49,7 @@
       appStore.commandPaletteOpen = !appStore.commandPaletteOpen;
     } else if (event.key === 'Escape') {
       appStore.commandPaletteOpen = false;
+      appStore.sponsorModalOpen = false;
     }
   }
 
@@ -80,7 +83,6 @@
     <TopBar />
 
     <div class="workspace-body">
-      <SidebarNav />
       <main class="stage">
         {#if !appStore.vaultStatus.unlocked && appStore.activeTab === 'accounts'}
           <VaultUnlockView />
@@ -114,6 +116,8 @@
 <ToolWarningModal />
 <InteractiveChallengeModal />
 <ConfirmActionModal />
+<SponsorModal />
+<UpdateAvailableModal />
 <ToastStack />
 
 {#if appStore.reloadingMessage}
@@ -136,6 +140,9 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    background: var(--shell-bg);
+    backdrop-filter: var(--blur-shell);
+    -webkit-backdrop-filter: var(--blur-shell);
   }
 
   .app-frame.debug-frame {

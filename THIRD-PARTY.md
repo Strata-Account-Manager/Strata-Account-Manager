@@ -1,7 +1,8 @@
 # Third-Party Components & License Ledger
 
-> **Document Version:** `1.0.10`
+> **Document Version:** `1.0.11`
 > **Changelog:**
+> - `1.0.11` (2026-12-15) — Add explicit third-party runtime media attribution notice covering experience names, icons/thumbnails, and user avatar headshots.
 > - `1.0.10` (2026-12-15) — Register direct `ring` dependency (Apache-2.0 AND ISC) for ECDSA P-256 Hardware-Backed Authentication keypairs and `x-bound-auth-token` signing.
 > - `1.0.9` (2026-12-14) — Document `iroh` `tls-ring` TLS 1.3 feature configuration.
 > - `1.0.8` (2026-12-14) — Register `iroh` (MIT OR Apache-2.0) for Tailscale-style P2P QUIC hole-punching and DERP relay multi-device sync.
@@ -58,3 +59,7 @@ All dependencies included in **Strata Account Manager (`SAM`)** are compatible w
 | `ring` | Rust / Cargo | Apache-2.0 AND ISC | Native ECDSA P-256 (`secp256r1`) keypair generation and IEEE P1363 signing for Roblox Hardware-Backed Authentication (`x-bound-auth-token` & `secureAuthenticationIntent`) |
 | `tempfile` *(dev)* | Rust / Cargo | MIT OR Apache-2.0 | Isolated temporary directories for automated unit tests |
 | `wiremock` *(dev)* | Rust / Cargo | MIT OR Apache-2.0 | Local HTTP server mocking for Geo-IP and `VietnamLoginGuard` tests |
+
+## Third-Party Runtime Media Notice (Not Bundled)
+
+Strata Account Manager (`SAM`) does **not** bundle, store in source control, host, or redistribute any third-party experience names, game icons, thumbnails, or user avatar images. When enabled on the end user's device, those names and images are fetched live client-side from public Roblox endpoints into a temporary auto-evicting local cache exclusively for personal account identification and quick experience launching. All rights in such names and imagery belong exclusively to Roblox Corporation and the respective experience creators.

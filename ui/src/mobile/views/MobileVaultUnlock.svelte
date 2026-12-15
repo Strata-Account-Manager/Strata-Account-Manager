@@ -1,7 +1,8 @@
 <!--
   Purpose-built Mobile Vault Unlock screen adapting cleanly to iPhone SE (375px), Pro Max (430px), Android, and Tablets.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the mobile vault unlock card.
   - 1.0.1 (2026-12-15): Mark master password input data-no-persist and use theme-aware surface/input backgrounds for Clean Light compatibility.
   - 1.0.0 (2026-12-14): Initial MobileVaultUnlock with OS-accurate iOS Keychain / Android Keystore labeling and thumb-friendly controls.
 -->
@@ -39,7 +40,7 @@
 </script>
 
 <section class="mob-unlock" class:compact={deviceProfile.sizeClass === 'compact'}>
-  <form class="card" onsubmit={handleUnlock}>
+  <form class="card glass-modal" onsubmit={handleUnlock}>
     <div class="emblem" aria-hidden="true">
       <span class="b b1"></span>
       <span class="b b2"></span>

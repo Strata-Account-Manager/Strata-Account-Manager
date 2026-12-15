@@ -2,8 +2,9 @@
   Purpose-built Mobile Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC)
   with 1-tap Clipboard Paste + automatic 6-digit PIN extraction, P2P QUIC/DERP status,
   Two-Way / directional One-Way sync selector, and instant Unpair controls.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Update appStore.deviceName live when Device Name is saved or cleared so the mobile greeting updates immediately.
   - 1.0.3 (2026-12-15): Fix iOS Device Name & Interval row CSS specificity bug that clipped Save off-screen, and silence yellow sync failure toasts (log quietly to Live Console & browser console).
   - 1.0.2 (2026-12-15): Add native bottom-sheet confirmation for Unpair, Unpair All, and Confirm Peer Disconnect, display DisconnectedByPeer alert cards & Recent Disconnects history, and add Mobile sync interval setting.
   - 1.0.1 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh, zero-typing automatic PIN extraction from pasted JSON, symmetric two-sided direction propagation + Flip button, and offline sync error alerts.
@@ -102,13 +103,15 @@
 
   async function saveSettings(nextAuto?: boolean) {
     const res = await samApi.syncUpdateSettings({
-      deviceName: deviceName.trim() || undefined,
+      deviceName: deviceName.trim(),
       autoSyncEnabled: nextAuto ?? autoSyncEnabled,
       syncIntervalSecs: Number(syncIntervalSecs) || 30,
     });
     if (res.ok && res.data) {
       syncState = res.data;
+      deviceName = res.data.device_name;
       autoSyncEnabled = res.data.auto_sync_enabled;
+      appStore.setDeviceNameLocal(res.data.device_name);
       appStore.pushToast('success', 'Sync settings saved.');
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed saving sync settings.');
@@ -287,8 +290,8 @@
 
     <div class="sync-fields">
       <label class="field-lbl">
-        <span>Device Name</span>
-        <input class="in" type="text" bind:value={deviceName} placeholder="Device Name (e.g. SAM-Mobile)" />
+        <span>Device Name (updates greeting live)</span>
+        <input class="in" type="text" bind:value={deviceName} placeholder="Device Name (blank = time-only greeting)" />
       </label>
       <div class="interval-row">
         <label class="field-lbl int-field">

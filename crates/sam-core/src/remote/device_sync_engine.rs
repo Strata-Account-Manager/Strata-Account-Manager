@@ -1,7 +1,9 @@
 //! Multi-device LAN pairing manager and persistent peer registry (`SAMData/device_sync.json`).
 //!
-//! @version 1.0.11
+//! @version 1.0.13
 //! Changelog:
+//! - 1.0.13 (2026-12-15): Compact constructor and helper formatting to stay comfortably below the 300-line ceiling.
+//! - 1.0.12 (2026-12-15): Add load_or_create_with_device_name for OS-adapter default naming and allow explicitly clearing device_name for a generic greeting.
 //! - 1.0.11 (2026-12-15): Initialize PeerConnectionStatus::Active on new pairings and clear stale revocation tombstones when re-pairing the same device.
 //! - 1.0.10 (2026-12-14): Stamp `policy_updated_utc` on mode changes and add `record_peer_sync_error` for live offline sync error tracking.
 //! - 1.0.9 (2026-12-14): Compact `accept_p2p_lan_pairing` and `persist_config` to stay cleanly under 290 lines.
@@ -47,12 +49,14 @@ pub struct DeviceSyncEngine {
 
 impl DeviceSyncEngine {
     /// Loads `SAMData/device_sync.json` or initializes a fresh host device identity.
-    pub fn load_or_create(data_dir: PathBuf) -> Self {
+    pub fn load_or_create(data_dir: PathBuf) -> Self { Self::load_or_create_with_device_name(data_dir, None) }
+
+    /// Loads `SAMData/device_sync.json` or initializes with `detected_device_name` when none is saved yet.
+    pub fn load_or_create_with_device_name(data_dir: PathBuf, detected_device_name: Option<String>) -> Self {
         let config_path = data_dir.join("device_sync.json");
-        let cfg = std::fs::read_to_string(&config_path)
-            .ok()
+        let cfg = std::fs::read_to_string(&config_path).ok()
             .and_then(|raw| serde_json::from_str::<DeviceSyncConfig>(&raw).ok())
-            .unwrap_or_default();
+            .unwrap_or_else(|| DeviceSyncConfig::default_with_device_name(detected_device_name));
         Self { config_path, config: RwLock::new(cfg), pending_offers: RwLock::new(HashMap::new()), local_iroh_id: RwLock::new(None) }
     }
 
@@ -95,7 +99,9 @@ impl DeviceSyncEngine {
         sync_interval_secs: Option<u64>, default_relay_url: Option<String>,
     ) -> SamResult<DeviceSyncConfig> {
         self.mutate_and_persist(|cfg| {
-            if let Some(name) = device_name.filter(|s| !s.trim().is_empty()) { cfg.identity.device_name = name.trim().chars().take(48).collect(); }
+            if let Some(name) = device_name {
+                cfg.identity.device_name = name.trim().chars().take(48).collect();
+            }
             if let Some(en) = auto_sync_enabled { cfg.auto_sync_enabled = en; }
             if let Some(sec) = sync_interval_secs { cfg.sync_interval_secs = sec.clamp(10, 3600); }
             if let Some(url) = default_relay_url {
@@ -232,13 +238,10 @@ impl DeviceSyncEngine {
     /// Persists or clears the most recent offline/transport sync error for one peer.
     pub fn record_peer_sync_error(&self, session_id: Uuid, error: Option<String>) {
         let _ = self.mutate_and_persist(|cfg| {
-            if let Some(p) = cfg.peers.iter_mut().find(|x| x.session_id == session_id) {
-                p.last_sync_error = error;
-            }
+            if let Some(p) = cfg.peers.iter_mut().find(|x| x.session_id == session_id) { p.last_sync_error = error; }
             Ok(())
         });
     }
-
     /// Unpairs and revokes a single device immediately, returning its `iroh_node_id` if present.
     pub fn unpair_peer(&self, session_id: Uuid) -> SamResult<(bool, Option<String>)> {
         self.mutate_and_persist(|cfg| {
@@ -248,12 +251,10 @@ impl DeviceSyncEngine {
             Ok((cfg.peers.len() < before, iroh_id))
         })
     }
-
     /// Unpairs and revokes all paired devices immediately.
     pub fn unpair_all(&self) -> SamResult<usize> {
         self.mutate_and_persist(|cfg| { let count = cfg.peers.len(); cfg.peers.clear(); Ok(count) })
     }
-
     /// Records deleted account tombstones so 2-way sync propagates deletions cleanly.
     pub fn record_tombstones(&self, account_ids: &[Uuid]) -> SamResult<()> {
         if account_ids.is_empty() { return Ok(()); }
@@ -266,7 +267,6 @@ impl DeviceSyncEngine {
             Ok(())
         })
     }
-
     fn persist_config(&self, cfg: &DeviceSyncConfig) -> SamResult<()> {
         if let Some(parent) = self.config_path.parent() { std::fs::create_dir_all(parent)?; }
         let encoded = serde_json::to_string_pretty(cfg)

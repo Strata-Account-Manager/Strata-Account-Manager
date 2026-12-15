@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.12
+ * @version 1.0.13
  * Changelog:
+ * - 1.0.13 (2026-12-15): Add reactive themePreset, live deviceName for dynamic greetings, silent 150x150 accountAvatars cache, SponsorModal, one-time-per-version GitHub UpdateAvailableModal state, and 5-OS universal launchGameUniversal dispatcher.
  * - 1.0.12 (2026-12-15): Silence yellow toasts on sync offline errors (console + Live Console only), add focus/online debounced VPN region refresh, add openMultiBrowser + expectedLoginSource forwarding, and hold RAM-only pendingPasswordTargets for Security Key handoff.
  * - 1.0.11 (2026-12-15): Forward optional rebindHba parameter through openAccountBrowser and VietnamLoginGuard retry callbacks.
  * - 1.0.10 (2026-12-15): Add forceRecheck option to refreshRegionStatus() so tapping the region chip busts the Geo-IP cache and reports live exit country.
@@ -34,9 +35,11 @@ import {
   type RuntimeSummaryDto,
   type ToolMetadata,
   type ToolWarningPopup,
+  type UpdateNoticeDto,
   type VaultStatusDto,
   type VietnamLoginAdvisory,
 } from '../api/tauri-client';
+import { applyThemePreset, loadSavedThemePreset, type ThemePresetId } from '../theme/theme-engine';
 import { copyTextToClipboard } from '../utils/clipboard';
 
 export type WorkspaceTab =
@@ -150,6 +153,16 @@ class SamAppStore {
   regionExitIp = $state<string>('');
   regionProvider = $state<string>('');
 
+  // Strata Liquid Glass theme, live host device name (for dynamic greeting), avatars & update notice
+  themePreset = $state<ThemePresetId>(loadSavedThemePreset());
+  deviceName = $state<string>(readUiPref('deviceName', ''));
+  accountAvatars = $state<Record<string, string>>({});
+  androidSelectedPackage = $state<string>(readUiPref('androidPackage', 'com.roblox.client'));
+  sponsorModalOpen = $state(false);
+  updateNotice = $state<UpdateNoticeDto | null>(null);
+  updatePopupVisible = $state(false);
+  updateChecking = $state(false);
+
   // Active overlays and modals
   commandPaletteOpen = $state(false);
   activeToolModal = $state<{ tool: ToolMetadata; autoRun: boolean } | null>(null);
@@ -227,6 +240,120 @@ class SamAppStore {
     setTimeout(() => {
       this.toasts = this.toasts.filter((t) => t.id !== id);
     }, 4500);
+  }
+
+  setThemePreset(id: ThemePresetId): void {
+    this.themePreset = id;
+    applyThemePreset(id);
+  }
+
+  setDeviceNameLocal(name: string): void {
+    const cleaned = name.trim();
+    this.deviceName = cleaned;
+    writeUiPref('deviceName', cleaned);
+  }
+
+  setAndroidSelectedPackage(pkg: string): void {
+    const cleaned = pkg.trim() || 'com.roblox.client';
+    this.androidSelectedPackage = cleaned;
+    writeUiPref('androidPackage', cleaned);
+  }
+
+  async hydrateAccountAvatars(forceRefresh = false): Promise<void> {
+    const ids = this.accounts
+      .map((a) => a.user_id)
+      .filter((id): id is number => typeof id === 'number' && id > 0);
+    if (ids.length === 0) return;
+    const res = await samApi.mediaGetAccountAvatars(ids, forceRefresh);
+    if (res.ok && res.data) {
+      this.accountAvatars = { ...this.accountAvatars, ...res.data };
+    }
+  }
+
+  async checkForUpdatesSilently(force = false): Promise<UpdateNoticeDto | null> {
+    if (this.updateChecking) return this.updateNotice;
+    this.updateChecking = true;
+    try {
+      const prevEtag = force ? null : readUiPref('updateEtag', '') || null;
+      const res = await samApi.systemCheckUpdateNotice(prevEtag, force);
+      if (!res.ok || !res.data) return this.updateNotice;
+      const notice = res.data;
+      if (notice.etag) writeUiPref('updateEtag', notice.etag);
+      this.updateNotice = notice;
+      if (notice.update_available) {
+        const dismissed = readUiPref('dismissedUpdateVersion', '');
+        if (force || dismissed !== notice.latest_version) {
+          this.updatePopupVisible = true;
+        }
+      }
+      return notice;
+    } finally {
+      this.updateChecking = false;
+    }
+  }
+
+  dismissUpdatePopup(): void {
+    if (this.updateNotice?.latest_version) {
+      writeUiPref('dismissedUpdateVersion', this.updateNotice.latest_version);
+    }
+    this.updatePopupVisible = false;
+  }
+
+  async openUpdateRelease(): Promise<void> {
+    const url =
+      this.updateNotice?.release_url ||
+      'https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases/latest';
+    this.updatePopupVisible = false;
+    const res = await samApi.systemOpenExternalUrl(url);
+    if (!res.ok || res.data === false) {
+      if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  async launchGameUniversal(
+    target: Record<string, unknown>,
+    accountId?: string | null,
+  ): Promise<boolean> {
+    const os = (this.runtimeSummary?.os_platform ?? '').toLowerCase();
+    const isMobile = os === 'android' || os === 'ios';
+    const pkg = os === 'android' ? this.androidSelectedPackage : undefined;
+
+    if (accountId) {
+      const res = await samApi.launcherLaunchAccount(accountId, target, undefined, pkg);
+      if (!res.ok || !res.data) {
+        this.pushToast('error', res.error?.message ?? 'Failed launching game.');
+        return false;
+      }
+      if (res.data.dispatch_uri && typeof window !== 'undefined') {
+        window.location.href = res.data.dispatch_uri;
+      }
+      this.pushToast(
+        'success',
+        isMobile
+          ? `Dispatched Roblox deep link for @${res.data.username} (${res.data.channel_label}).`
+          : `Launched @${res.data.username} via ${res.data.channel_label}.`,
+      );
+      return true;
+    }
+
+    // Account-less universal deep link (e.g. clicking Join on Top 20 or Link before selecting an account)
+    const built = await samApi.mobileDispatchLaunchTarget(target, pkg);
+    if (!built.ok || !built.data) {
+      this.pushToast('error', built.error?.message ?? 'Failed building launch link.');
+      return false;
+    }
+    if (isMobile) {
+      if (typeof window !== 'undefined') window.location.href = built.data.primary_uri;
+      this.pushToast('success', `Opened Roblox deep link (${built.data.android_package ?? built.data.target_os}).`);
+      return true;
+    }
+    const opened = await samApi.systemOpenExternalUrl(built.data.primary_uri);
+    if (!opened.ok) {
+      this.pushToast('error', opened.error?.message ?? 'Failed opening Roblox protocol link.');
+      return false;
+    }
+    this.pushToast('success', 'Dispatched native Roblox deep link.');
+    return true;
   }
 
   toggleAccountSelection(accountId: string): void {
@@ -320,6 +447,7 @@ class SamAppStore {
     const res = await samApi.syncGetState();
     if (res.ok && res.data) {
       this.disconnectedPeerCount = res.data.peers.filter((p) => p.peer_status === 'disconnected_by_peer').length;
+      this.setDeviceNameLocal(res.data.device_name);
     }
   }
 
@@ -357,6 +485,7 @@ class SamAppStore {
     }
     if (syncRes.ok && syncRes.data) {
       this.disconnectedPeerCount = syncRes.data.peers.filter((p) => p.peer_status === 'disconnected_by_peer').length;
+      this.setDeviceNameLocal(syncRes.data.device_name);
     }
     if (cfgRes.ok && cfgRes.data) {
       this.configEntries = cfgRes.data;
@@ -385,8 +514,9 @@ class SamAppStore {
     if (this.vaultStatus.unlocked) {
       await this.refreshAccounts();
     }
-    // Non-blocking background Geo-IP check so cold startup on Mobile & Desktop never stalls.
+    // Non-blocking background Geo-IP and one-time-per-version GitHub release check.
     void this.refreshRegionStatus();
+    void this.checkForUpdatesSilently(false);
   }
 
   async attachSyncEvents(): Promise<void> {
@@ -470,6 +600,7 @@ class SamAppStore {
     if (res.ok && res.data) {
       this.accounts = res.data;
       this.vaultStatus = { ...this.vaultStatus, unlocked: true, account_count: res.data.length };
+      void this.hydrateAccountAvatars(false);
     }
   }
 

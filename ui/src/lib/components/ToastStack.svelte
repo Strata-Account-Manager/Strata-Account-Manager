@@ -1,7 +1,9 @@
 <!--
-  Floating glass toast notification stack.
-  @version 1.0.1
+  Flex-centered Strata Liquid Glass toast notification stack.
+  Never drifts off-center on desktop and stays cleanly elevated above MobileTabBar on iOS/Android.
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Upgrade to flex-centered Strata Liquid Glass toast pills elevated above iOS floating capsule and Android Material 3 tab bars.
   - 1.0.1 (2026-12-15): Lift toast stack cleanly above MobileTabBar on mobile viewports (<820px) and use theme-aware surface variable.
   - 1.0.0 (2026-12-13): Initial ToastStack component.
 -->
@@ -9,51 +11,70 @@
   import { appStore } from '../stores/app-state.svelte';
 </script>
 
-<div class="toast-stack" aria-live="polite">
-  {#each appStore.toasts as toast (toast.id)}
-    <div class="toast {toast.tone}">
-      {toast.message}
-    </div>
-  {/each}
+<div class="toast-anchor" aria-live="polite">
+  <div class="toast-stack">
+    {#each appStore.toasts as toast (toast.id)}
+      <div class="toast glass-dock {toast.tone}">
+        <span class="dot" aria-hidden="true"></span>
+        <span>{toast.message}</span>
+      </div>
+    {/each}
+  </div>
 </div>
 
 <style>
-  .toast-stack {
+  .toast-anchor {
     position: fixed;
-    right: 18px;
-    bottom: 18px;
+    left: 0;
+    right: 0;
+    bottom: 84px;
+    display: flex;
+    justify-content: center;
+    padding: 0 16px;
+    z-index: 130;
+    pointer-events: none;
+  }
+
+  .toast-stack {
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 8px;
-    z-index: 90;
-    pointer-events: none;
+    max-width: min(440px, 100%);
   }
 
   .toast {
     pointer-events: auto;
-    max-width: 380px;
-    padding: 11px 15px;
-    border-radius: var(--sam-radius-sm);
-    background: var(--sam-surface-elevated);
-    border: 1px solid var(--sam-border-strong);
-    backdrop-filter: blur(18px);
-    color: var(--sam-ink);
+    padding: 10px 16px;
+    border-radius: 14px;
+    color: var(--ink-1);
     font-size: 13px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    animation: sam-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
-  .toast.success { border-color: rgba(48, 209, 88, 0.5); color: var(--sam-green); }
-  .toast.warn { border-color: rgba(255, 159, 10, 0.55); color: var(--sam-amber); }
-  .toast.error { border-color: rgba(255, 69, 58, 0.55); color: var(--sam-red); }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
 
-  @media (max-width: 820px) {
-    .toast-stack {
-      left: 12px;
-      right: 12px;
-      bottom: calc(82px + env(safe-area-inset-bottom, 0px));
-    }
-    .toast {
-      max-width: 100%;
+  .toast.success { border-color: var(--live-rim); }
+  .toast.success .dot { background: var(--live); }
+  .toast.warn { border-color: var(--amber-rim-mid); }
+  .toast.warn .dot { background: var(--amber); }
+  .toast.error { border-color: var(--crimson-rim-mid); }
+  .toast.error .dot { background: var(--crimson); }
+
+  @media (max-width: 860px) {
+    .toast-anchor {
+      bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     }
   }
 </style>

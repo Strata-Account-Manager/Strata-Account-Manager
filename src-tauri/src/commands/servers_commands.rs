@@ -1,7 +1,9 @@
 //! Typed Tauri commands for Public/VIP Server Explorer, Region Ping, Player Finder, and Universe Sub-Places.
 //!
-//! @version 1.0.5
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Compact helper lookup in servers_resolve_join_link to stay comfortably below the 300-line ceiling.
+//! - 1.0.6 (2026-12-15): Wire 4-tier ShareLinkResolver (`POST /sharelinks/v1/resolve-link`) for both VIP Server links and Experience Invite links via servers_resolve_join_link and upgraded servers_resolve_vip_link.
 //! - 1.0.5 (2026-12-14): Enforce require_authenticated_live before probing game server region & ping.
 //! - 1.0.4 (2026-12-14): Allow Player Finder to accept either a Roblox username or numeric user ID via UsernameResolver.
 //! - 1.0.3 (2026-12-14): Split outfit lookup and 4-step equip commands into outfit_commands.rs.
@@ -13,9 +15,9 @@ use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::error::SamError;
 use sam_core::roblox_api::auth::UsernameResolver;
 use sam_core::roblox_api::games::{
-    PlayerFinderMatch, PlayerFinderScanner, ResolvedVipServer, ServerListClient, ServerListPage,
-    ServerListingKind, ServerRegionPingProbe, ServerRegionProbeResult, ServerSortOrder,
-    VipServerLinkResolver,
+    PlayerFinderMatch, PlayerFinderScanner, ResolvedJoinLink, ResolvedVipServer, ServerListClient,
+    ServerListPage, ServerListingKind, ServerRegionPingProbe, ServerRegionProbeResult,
+    ServerSortOrder, ShareLinkResolver,
 };
 use sam_core::storage::VaultRepository;
 use sam_core::tools::{UniversePlacesTool, UniverseSubPlace};
@@ -128,13 +130,44 @@ pub async fn servers_probe_region_ping(
     Ok(SamCommandResponse::from_result(res))
 }
 
-/// Parses a VIP / Private Server URL into `place_id`, `private_server_link_code`, and `access_code`.
+/// Resolves any single-field VIP / Private Server link or Experience Invite link without requiring Place ID.
+#[tauri::command]
+pub async fn servers_resolve_join_link(
+    state: State<'_, SamAppState>,
+    raw_url: String,
+    account_id: Option<Uuid>,
+) -> Result<SamCommandResponse<ResolvedJoinLink>, ()> {
+    let apis_url = state.config.read().await.get_str("roblox.apis_base_url").unwrap_or("https://apis.roblox.com").to_owned();
+    let (resolved_aid, cookie) = match state.require_vault().await {
+        Ok(store) if account_id.is_some() => {
+            let ck = store.get(account_id.unwrap_or_default()).await.ok().flatten().and_then(|a| a.security_token);
+            (account_id, ck)
+        }
+        Ok(store) => match store.list().await.unwrap_or_default().into_iter().find(|a| a.security_token.is_some()) {
+            Some(acc) => (Some(acc.account_id), acc.security_token),
+            None => (None, None),
+        },
+        Err(_) => (account_id, None),
+    };
+    let res = ShareLinkResolver::new(apis_url).resolve(&state.pipeline, &raw_url, resolved_aid, cookie).await;
+    Ok(SamCommandResponse::from_result(res))
+}
+
+/// Parses and resolves a VIP / Private Server URL into `place_id`, `private_server_link_code`, and `access_code`.
 #[tauri::command]
 pub async fn servers_resolve_vip_link(
+    state: State<'_, SamAppState>,
     raw_url: String,
 ) -> Result<SamCommandResponse<ResolvedVipServer>, ()> {
-    let res = VipServerLinkResolver::parse_direct_url(&raw_url);
-    Ok(SamCommandResponse::from_result(res))
+    let apis_url = state.config.read().await.get_str("roblox.apis_base_url").unwrap_or("https://apis.roblox.com").to_owned();
+    match ShareLinkResolver::new(apis_url).resolve(&state.pipeline, &raw_url, None, None).await {
+        Ok(link) => Ok(SamCommandResponse::success(ResolvedVipServer {
+            place_id: link.place_id,
+            private_server_link_code: link.private_server_link_code,
+            access_code: link.access_code,
+        })),
+        Err(err) => Ok(SamCommandResponse::failure(err)),
+    }
 }
 
 /// Scans public servers of `place_id` to locate `target_query` (username or numeric user ID) by matching 48x48 headshot tokens.

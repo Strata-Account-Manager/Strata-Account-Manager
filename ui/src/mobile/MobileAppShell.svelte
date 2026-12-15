@@ -1,8 +1,9 @@
 <!--
   Dedicated Native Mobile Application Shell for iOS (iPhone SE to Pro Max, iPad) and Android (Compact to Tablet).
   Uses a single guaranteed touch-scrollable `<main class="mob-scroll">` container so iOS WKWebView never locks scrolling.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Adopt translucent Strata Liquid Glass backdrop and reserve bottom scroll clearance for the detached iOS floating capsule tab bar.
   - 1.0.3 (2026-12-15): Reload cleanly to standard mode from Mobile Debug Lab top ribbon Exit button.
   - 1.0.2 (2026-12-15): Route opt-in DebugLabView and render distinct amber Debug Lab ribbon on mobile when Debug Mode is active.
   - 1.0.1 (2026-12-14): Auto-hide bottom tab bar when Android soft keyboard opens and add Android Material 3 edge-to-edge padding & 48dp touch target polish (keeping iOS untouched).
@@ -79,7 +80,9 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: var(--sam-bg);
+    background: var(--shell-bg);
+    backdrop-filter: var(--blur-shell);
+    -webkit-backdrop-filter: var(--blur-shell);
   }
 
   .mob-shell.debug-shell {
@@ -128,6 +131,11 @@
     min-height: 100%;
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mob-shell[data-os='android'] .mob-content {
+    padding-bottom: 18px;
   }
 
   .mob-content.tablet-constrain {

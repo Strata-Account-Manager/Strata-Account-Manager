@@ -1,7 +1,9 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.10
+  @version 1.0.12
   Changelog:
+  - 1.0.12 (2026-12-15): Remove unused `.disclaimer` CSS selector after consolidating legal copy into the About card.
+  - 1.0.11 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates section (startup notice toggle + manual Check), and add About · Legal & Third-Party Media Copyright Notice card.
   - 1.0.10 (2026-12-15): Add Use System VPN / Proxy toggle (network.respect_system_proxy) with immediate exit-region re-check.
   - 1.0.9 (2026-12-15): Add RAM-style >20d Auto Cookie Refresh toggle with VPN-Jump Guard and external-session sign-out notice.
   - 1.0.8 (2026-12-15): Keep normal Settings clean by showing Debug Lab exit button only while Debug Mode is active (activated via !debugmode activemode or --debug-mode).
@@ -19,7 +21,7 @@
   import { EN } from '../../lib/i18n/en';
   import { samApi } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
-  import { THEME_PRESETS, applyThemePreset, importLegacyThemeIni, loadSavedThemePreset, type ThemePresetId } from '../../lib/theme/theme-engine';
+  import { THEME_PRESETS, importLegacyThemeIni } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
   import DeviceSyncPanel from './DeviceSyncPanel.svelte';
   import { deviceProfile } from '../../mobile/device-profile.svelte';
@@ -33,7 +35,6 @@
         : 'Windows Startup & Log Watcher',
   );
 
-  let activeTheme = $state<ThemePresetId>(loadSavedThemePreset());
   let fpsCap = $state(240);
   let settingsDir = $state('');
   let legacyIni = $state('');
@@ -42,6 +43,7 @@
   let exitIfNoConnection = $state(true);
   let autoCookieRefresh = $state(true);
   let respectSystemProxy = $state(true);
+  let updateChecksEnabled = $state(true);
 
   onMount(async () => {
     await appStore.refreshConfig();
@@ -49,11 +51,22 @@
     const disc = appStore.configEntries.find((c) => c.key === 'launch.exit_if_no_connection');
     const refCfg = appStore.configEntries.find((c) => c.key === 'maintenance.cookie_refresh_enabled');
     const sysPrx = appStore.configEntries.find((c) => c.key === 'network.respect_system_proxy');
+    const updCfg = appStore.configEntries.find((c) => c.key === 'updates.check_enabled');
     if (typeof beta?.value === 'boolean') closeBetaHomeMenu = beta.value;
     if (typeof disc?.value === 'boolean') exitIfNoConnection = disc.value;
     if (typeof refCfg?.value === 'boolean') autoCookieRefresh = refCfg.value;
     if (typeof sysPrx?.value === 'boolean') respectSystemProxy = sysPrx.value;
+    if (typeof updCfg?.value === 'boolean') updateChecksEnabled = updCfg.value;
   });
+
+  async function checkUpdatesManual() {
+    const notice = await appStore.checkForUpdatesSilently(true);
+    if (!notice) {
+      appStore.pushToast('warn', 'Could not reach GitHub Releases right now.');
+    } else if (!notice.update_available) {
+      appStore.pushToast('success', `You are running the latest version (v${notice.current_version}).`);
+    }
+  }
 
   async function saveBoolConfig(key: string, value: boolean, label: string) {
     const res = await samApi.systemSetConfigValue(key, value);
@@ -254,15 +267,12 @@
     <article class="card">
       <h2>{EN.settings.themeHeading}</h2>
       <div class="preset-row">
-        {#each THEME_PRESETS as preset}
+        {#each THEME_PRESETS as preset (preset.id)}
           <button
             type="button"
             class="preset-btn"
-            class:active={activeTheme === preset.id}
-            onclick={() => {
-              activeTheme = preset.id;
-              applyThemePreset(preset.id);
-            }}
+            class:active={appStore.themePreset === preset.id}
+            onclick={() => appStore.setThemePreset(preset.id)}
           >
             {preset.label}
           </button>
@@ -285,9 +295,40 @@
         Import Legacy Theme INI
       </button>
     </article>
-  </div>
 
-  <p class="disclaimer">{EN.brand.disclaimer}</p>
+    <article class="card">
+      <h2>Software Updates (GitHub Releases)</h2>
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={updateChecksEnabled}
+          onchange={() => saveBoolConfig('updates.check_enabled', updateChecksEnabled, 'Startup Update Notice')}
+        />
+        <span>Notify once per new GitHub Release (never modifies binaries automatically)</span>
+      </label>
+      <p class="muted">
+        Installed version: <code>v{appStore.runtimeSummary?.version ?? '0.1.0'}</code>.
+        {#if appStore.updateNotice?.update_available}
+          Latest release: <code>v{appStore.updateNotice.latest_version}</code>.
+        {/if}
+      </p>
+      <div class="preset-row">
+        <button type="button" class="btn primary" disabled={appStore.updateChecking} onclick={checkUpdatesManual}>
+          {appStore.updateChecking ? 'Checking…' : 'Check for Updates'}
+        </button>
+        <button type="button" class="btn ghost" onclick={() => (appStore.sponsorModalOpen = true)}>
+          ♡ Sponsor SAM
+        </button>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2>About, Legal &amp; Third-Party Media Notice</h2>
+      <p class="muted">{EN.brand.disclaimer}</p>
+      <p class="muted">{EN.brand.mediaCopyrightNotice}</p>
+      <p class="muted">License: <code>GNU GPLv3</code> · Open-source portable runtime.</p>
+    </article>
+  </div>
 </section>
 
 <style>
@@ -313,7 +354,6 @@
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
-  .disclaimer { margin: 4px 0 0; color: var(--sam-dim); font-size: 11.5px; }
 
   @media (max-width: 820px) {
     .view { padding: 14px 12px 24px; gap: 12px; }

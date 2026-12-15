@@ -1,7 +1,10 @@
 //! Multi-device E2E sync domain models and persistent configuration schema.
 //!
-//! @version 1.0.5
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Compact DeviceKind and SyncMode helper methods to stay strictly under 300 lines.
+//! - 1.0.7 (2026-12-15): Compact Default and VaultSyncSnapshot attribute lines to stay comfortably below the 300-line ceiling.
+//! - 1.0.6 (2026-12-15): Add DeviceIdentity::default_with_detected_name and DeviceSyncConfig::default_with_device_name to keep OS hostname detection strictly inside platform adapters.
 //! - 1.0.5 (2026-12-15): Add PeerConnectionStatus (Active / DisconnectedByPeer), RevokedPeerNotice tombstones, PeerUnpairedNoticePayload (HTTP/QUIC 410), and disconnected_at_utc for fast 2-way disconnect confirmation.
 //! - 1.0.4 (2026-12-14): Add `SyncMode::mirror_for_remote`, `policy_updated_utc`, `last_sync_error`, and `unpair_requested` for symmetric two-sided direction & unpair propagation and live offline error reporting.
 //! - 1.0.3 (2026-12-14): Add optional `iroh_node_id` to `PairedPeerRecord` and `PairedPeerView` for P2P QUIC hole-punching + DERP sync.
@@ -69,11 +72,7 @@ pub enum DeviceKind {
 impl DeviceKind {
     /// Returns the compile-time device kind for this binary.
     pub const fn current_host() -> Self {
-        if cfg!(any(target_os = "android", target_os = "ios")) {
-            Self::Mobile
-        } else {
-            Self::Desktop
-        }
+        if cfg!(any(target_os = "android", target_os = "ios")) { Self::Mobile } else { Self::Desktop }
     }
 }
 
@@ -82,8 +81,7 @@ impl DeviceKind {
 #[serde(rename_all = "snake_case")]
 pub enum SyncMode {
     /// Automatically merge vault changes bidirectionally between both devices.
-    #[default]
-    TwoWay,
+    #[default] TwoWay,
     /// One-way push only: send local device changes to peer; ignore peer changes locally.
     OneWayLocalToPeer,
     /// One-way pull only: apply peer changes to local device; never push local changes.
@@ -94,7 +92,6 @@ pub enum SyncMode {
 
 impl SyncMode {
     /// Translates a local sync direction into the exact mirrored perspective for the remote peer.
-    /// For example, `OneWayLocalToPeer` (A -> B) on A maps to `OneWayPeerToLocal` (A -> B) on B.
     pub const fn mirror_for_remote(self) -> Self {
         match self {
             Self::TwoWay => Self::TwoWay,
@@ -117,12 +114,10 @@ pub struct DeviceIdentity {
 }
 
 impl DeviceIdentity {
-    /// Creates a new identity initialized with the host machine's detected name.
-    pub fn default_for_host() -> Self {
-        let detected = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .ok()
-            .map(|s| s.trim().to_owned())
+    /// Creates a new identity initialized with a platform-adapter-detected host name.
+    pub fn default_with_detected_name(detected: Option<String>) -> Self {
+        let name = detected
+            .map(|s| s.trim().chars().take(48).collect::<String>())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| match DeviceKind::current_host() {
                 DeviceKind::Desktop => "SAM-Desktop".to_owned(),
@@ -130,9 +125,14 @@ impl DeviceIdentity {
             });
         Self {
             device_id: Uuid::new_v4(),
-            device_name: detected,
+            device_name: name,
             device_kind: DeviceKind::current_host(),
         }
+    }
+
+    /// Creates a new identity initialized with a platform-neutral default host name.
+    pub fn default_for_host() -> Self {
+        Self::default_with_detected_name(None)
     }
 }
 
@@ -261,14 +261,19 @@ fn default_true() -> bool { true }
 fn default_interval() -> u64 { 30 }
 fn default_port() -> u16 { 7964 }
 
-impl Default for DeviceSyncConfig {
-    fn default() -> Self {
+impl DeviceSyncConfig {
+    /// Creates default sync config initialized with an adapter-detected host device name.
+    pub fn default_with_device_name(detected_name: Option<String>) -> Self {
         Self {
-            identity: DeviceIdentity::default_for_host(), auto_sync_enabled: true, sync_interval_secs: 30,
-            default_relay_url: None, listen_port: 7964, peers: Vec::new(), deleted_tombstones: Vec::new(),
-            revoked_sessions: Vec::new(), recent_disconnects: Vec::new(),
+            identity: DeviceIdentity::default_with_detected_name(detected_name),
+            auto_sync_enabled: true, sync_interval_secs: 30, default_relay_url: None, listen_port: 7964,
+            peers: Vec::new(), deleted_tombstones: Vec::new(), revoked_sessions: Vec::new(), recent_disconnects: Vec::new(),
         }
     }
+}
+
+impl Default for DeviceSyncConfig {
+    fn default() -> Self { Self::default_with_device_name(None) }
 }
 
 /// Encrypted-in-transit vault state snapshot exchanged between two paired SAM devices.
@@ -280,20 +285,16 @@ pub struct VaultSyncSnapshot {
     pub sender_name: String,
     /// Sender sync mode toward this receiver.
     pub sender_mode: SyncMode,
-    /// Last-write-wins timestamp of the sender's sync direction policy (enables symmetric mode changes from either device).
-    #[serde(default)]
-    pub policy_updated_utc: Option<DateTime<Utc>>,
+    /// Last-write-wins timestamp of the sender's sync direction policy.
+    #[serde(default)] pub policy_updated_utc: Option<DateTime<Utc>>,
     /// When true, notifies the remote peer that this device has unpaired it so both sides stay consistent.
-    #[serde(default)]
-    pub unpair_requested: bool,
+    #[serde(default)] pub unpair_requested: bool,
     /// Optional exact UTC timestamp when an unpair was initiated.
-    #[serde(default)]
-    pub disconnected_at_utc: Option<DateTime<Utc>>,
+    #[serde(default)] pub disconnected_at_utc: Option<DateTime<Utc>>,
     /// Snapshot creation timestamp.
     pub generated_at_utc: DateTime<Utc>,
     /// Account records (empty when sender is in pull-only mode).
     pub accounts: Vec<AccountRecord>,
     /// Deleted account tombstones `(account_id, deleted_at_utc)`.
-    #[serde(default)]
-    pub tombstones: Vec<(Uuid, DateTime<Utc>)>,
+    #[serde(default)] pub tombstones: Vec<(Uuid, DateTime<Utc>)>,
 }

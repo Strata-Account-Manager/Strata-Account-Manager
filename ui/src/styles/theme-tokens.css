@@ -1,34 +1,199 @@
 /*
- * Strata Account Manager (SAM) — Dark Minimalist Design Tokens
- * @version 1.0.3
+ * Strata Account Manager (SAM) — Strata Liquid Glass 5-OS Design System
+ * 100% original frosted-glass aesthetic with 3 curated themes (Strata Obsidian, Frosted Dusk,
+ * Alabaster Light), directional luminous status rims (Amber & Crimson), and 5-OS surface tuning.
+ *
+ * @version 1.0.4
  * Changelog:
- * - 1.0.3 (2026-12-15): Theme-aware <select>/<option> surface token for Clean Light support, touch-action manipulation across all buttons, and smooth mobile active press feedback.
+ * - 1.0.4 (2026-12-15): Upgrade to Strata Liquid Glass 3-theme design system with atmospheric blooms, optical directional Amber/Crimson status rims, flex-centered Dock/Toast anchors, and 5-OS blur/touch tuning.
+ * - 1.0.3 (2026-12-15): Theme-aware <select>/<option> surface token for light theme support, touch-action manipulation across all buttons, and smooth mobile active press feedback.
  * - 1.0.2 (2026-12-14): Optimize Android Chromium WebView dark `<select>`/`<option>` rendering, Material touch targets, and macOS/Linux/Windows custom dark scrollbars and font stacks.
  * - 1.0.1 (2026-12-14): Add iOS WKWebView touch scrolling, safe-area variables, overflow-x clamping, and 16px mobile input font-size to prevent Safari auto-zoom.
- * - 1.0.0 (2026-12-13): Initial dark minimalist design token stylesheet.
+ * - 1.0.0 (2026-12-13): Initial design token stylesheet.
  */
 
-:root {
+:root,
+:root[data-theme='strata-obsidian'] {
   color-scheme: dark;
-  --sam-bg: #050608;
-  --sam-surface: #101116;
-  --sam-surface-elevated: #16171d;
-  --sam-surface-hover: #1c1e26;
-  --sam-border: rgba(255, 255, 255, 0.07);
-  --sam-border-strong: rgba(255, 255, 255, 0.14);
-  --sam-ink: #f5f5f7;
-  --sam-muted: rgba(245, 245, 247, 0.64);
-  --sam-dim: rgba(245, 245, 247, 0.42);
-  --sam-blue: #7fb2ff;
-  --sam-purple: #c7b8ff;
-  --sam-green: #30d158;
-  --sam-amber: #ff9f0a;
-  --sam-red: #ff453a;
-  --sam-radius-lg: 24px;
+
+  /* Strata Liquid Glass — Theme 1: Strata Obsidian (Default Signature) */
+  --bg-base: #090b10;
+  --bloom-1: rgba(56, 189, 248, 0.16);
+  --bloom-2: rgba(99, 102, 241, 0.12);
+  --bloom-3: rgba(45, 212, 191, 0.08);
+
+  --shell-bg: rgba(14, 17, 23, 0.80);
+  --surface: rgba(22, 26, 34, 0.76);
+  --surface-hover: rgba(31, 36, 48, 0.90);
+  --surface-solid: #141821;
+  --well: rgba(7, 9, 14, 0.58);
+  --dock-bg: rgba(18, 22, 30, 0.88);
+  --drawer-bg: rgba(15, 19, 27, 0.94);
+  --modal-bg: rgba(16, 20, 28, 0.95);
+
+  --rim: rgba(255, 255, 255, 0.085);
+  --rim-hover: rgba(255, 255, 255, 0.18);
+  --spec: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --spec-strong: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  --ink-1: #f4f6fb;
+  --ink-2: #9ba3b7;
+  --ink-3: #646d82;
+
+  --accent: #38bdf8;
+  --accent-grad: linear-gradient(135deg, #38bdf8 0%, #60a5fa 100%);
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-rim: rgba(56, 189, 248, 0.44);
+
+  --cta-bg: linear-gradient(180deg, #ffffff 0%, #e4ebf5 100%);
+  --cta-ink: #090c14;
+  --cta-shadow: 0 6px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 #ffffff;
+
+  --live: #34d399;
+  --live-soft: rgba(52, 211, 153, 0.13);
+  --live-rim: rgba(52, 211, 153, 0.36);
+
+  /* Optical Directional Luminous Rim — Amber */
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.12);
+  --amber-rim-top: rgba(251, 191, 36, 0.78);
+  --amber-rim-mid: rgba(245, 158, 11, 0.32);
+  --amber-rim-low: rgba(251, 191, 36, 0.06);
+  --amber-wash: radial-gradient(120% 85% at 18% 0%, rgba(251, 191, 36, 0.14) 0%, rgba(245, 158, 11, 0.04) 48%, transparent 82%);
+  --amber-glow: 0 12px 30px -14px rgba(245, 158, 11, 0.32), inset 0 1px 0 rgba(253, 224, 71, 0.28);
+
+  /* Optical Directional Luminous Rim — Crimson */
+  --crimson: #fb7185;
+  --crimson-soft: rgba(244, 63, 94, 0.13);
+  --crimson-rim-top: rgba(251, 113, 133, 0.82);
+  --crimson-rim-mid: rgba(244, 63, 94, 0.36);
+  --crimson-rim-low: rgba(244, 63, 94, 0.07);
+  --crimson-wash: radial-gradient(120% 85% at 18% 0%, rgba(244, 63, 94, 0.16) 0%, rgba(225, 29, 72, 0.05) 50%, transparent 84%);
+  --crimson-glow: 0 12px 32px -14px rgba(244, 63, 94, 0.36), inset 0 1px 0 rgba(253, 164, 175, 0.30);
+
+  --purple: #c4b5fd;
+  --purple-soft: rgba(196, 181, 253, 0.14);
+
+  --blur-shell: blur(32px) saturate(165%);
+  --blur-card: blur(22px) saturate(150%);
+  --blur-dock: blur(32px) saturate(180%);
+
+  /* Legacy --sam-* compatibility aliases synced seamlessly across all workspaces */
+  --sam-bg: var(--bg-base);
+  --sam-surface: var(--surface);
+  --sam-surface-elevated: var(--surface-solid);
+  --sam-surface-hover: var(--surface-hover);
+  --sam-border: var(--rim);
+  --sam-border-strong: var(--rim-hover);
+  --sam-ink: var(--ink-1);
+  --sam-muted: var(--ink-2);
+  --sam-dim: var(--ink-3);
+  --sam-blue: var(--accent);
+  --sam-purple: var(--purple);
+  --sam-green: var(--live);
+  --sam-amber: var(--amber);
+  --sam-red: var(--crimson);
+  --sam-radius-lg: 22px;
   --sam-radius-md: 16px;
   --sam-radius-sm: 12px;
   --sam-radius-pill: 999px;
-  --sam-font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --sam-font-sans: "SF Pro Text", "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "SF Pro Display", "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* Theme 2: Frosted Dusk (Translucent Sapphire-Graphite Liquid Glass) */
+:root[data-theme='frosted-dusk'] {
+  color-scheme: dark;
+  --bg-base: #080c18;
+  --bloom-1: rgba(96, 165, 250, 0.25);
+  --bloom-2: rgba(129, 140, 248, 0.20);
+  --bloom-3: rgba(56, 189, 248, 0.14);
+
+  --shell-bg: rgba(14, 19, 34, 0.66);
+  --surface: rgba(255, 255, 255, 0.058);
+  --surface-hover: rgba(255, 255, 255, 0.105);
+  --surface-solid: #13192b;
+  --well: rgba(6, 10, 20, 0.48);
+  --dock-bg: rgba(16, 23, 42, 0.84);
+  --drawer-bg: rgba(14, 20, 38, 0.92);
+  --modal-bg: rgba(15, 22, 40, 0.94);
+
+  --rim: rgba(255, 255, 255, 0.12);
+  --rim-hover: rgba(255, 255, 255, 0.24);
+  --spec: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --spec-strong: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+
+  --ink-1: #f5f7ff;
+  --ink-2: #a5b0cc;
+  --ink-3: #6c7897;
+
+  --accent: #7dd3fc;
+  --accent-grad: linear-gradient(135deg, #60a5fa 0%, #818cf8 100%);
+  --accent-soft: rgba(125, 211, 252, 0.17);
+  --accent-rim: rgba(125, 211, 252, 0.48);
+
+  --amber-wash: radial-gradient(120% 85% at 18% 0%, rgba(251, 191, 36, 0.16) 0%, rgba(245, 158, 11, 0.05) 50%, transparent 84%);
+  --crimson-wash: radial-gradient(120% 85% at 18% 0%, rgba(244, 63, 94, 0.19) 0%, rgba(225, 29, 72, 0.06) 52%, transparent 84%);
+}
+
+/* Theme 3: Alabaster Light (Crisp Frosted Porcelain Glass) */
+:root[data-theme='alabaster-light'] {
+  color-scheme: light;
+  --bg-base: #e9eff7;
+  --bloom-1: rgba(125, 211, 252, 0.48);
+  --bloom-2: rgba(165, 180, 252, 0.36);
+  --bloom-3: rgba(153, 246, 228, 0.30);
+
+  --shell-bg: rgba(255, 255, 255, 0.72);
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-hover: rgba(255, 255, 255, 0.96);
+  --surface-solid: #ffffff;
+  --well: rgba(15, 23, 42, 0.055);
+  --dock-bg: rgba(255, 255, 255, 0.90);
+  --drawer-bg: rgba(252, 253, 255, 0.96);
+  --modal-bg: rgba(255, 255, 255, 0.97);
+
+  --rim: rgba(15, 23, 42, 0.10);
+  --rim-hover: rgba(15, 23, 42, 0.20);
+  --spec: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --spec-strong: inset 0 1px 0 #ffffff;
+
+  --ink-1: #0f1420;
+  --ink-2: #4e5970;
+  --ink-3: #7c879e;
+
+  --accent: #0284c7;
+  --accent-grad: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+  --accent-soft: rgba(2, 132, 199, 0.11);
+  --accent-rim: rgba(2, 132, 199, 0.38);
+
+  --cta-bg: linear-gradient(180deg, #1b2230 0%, #0e121b 100%);
+  --cta-ink: #ffffff;
+  --cta-shadow: 0 6px 18px rgba(15, 23, 42, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
+  --live: #059669;
+  --live-soft: rgba(5, 150, 105, 0.11);
+  --live-rim: rgba(5, 150, 105, 0.34);
+
+  --amber: #b45309;
+  --amber-soft: rgba(217, 119, 6, 0.11);
+  --amber-rim-top: rgba(217, 119, 6, 0.72);
+  --amber-rim-mid: rgba(217, 119, 6, 0.28);
+  --amber-rim-low: rgba(217, 119, 6, 0.06);
+  --amber-wash: radial-gradient(120% 85% at 18% 0%, rgba(245, 158, 11, 0.13) 0%, rgba(217, 119, 6, 0.035) 52%, transparent 84%);
+  --amber-glow: 0 10px 26px -12px rgba(217, 119, 6, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --crimson: #e11d48;
+  --crimson-soft: rgba(225, 29, 72, 0.10);
+  --crimson-rim-top: rgba(225, 29, 72, 0.74);
+  --crimson-rim-mid: rgba(225, 29, 72, 0.30);
+  --crimson-rim-low: rgba(225, 29, 72, 0.06);
+  --crimson-wash: radial-gradient(120% 85% at 18% 0%, rgba(244, 63, 94, 0.13) 0%, rgba(225, 29, 72, 0.04) 52%, transparent 84%);
+  --crimson-glow: 0 10px 26px -12px rgba(225, 29, 72, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --purple: #6d28d9;
+  --purple-soft: rgba(109, 40, 217, 0.10);
 }
 
 *, *::before, *::after {
@@ -38,8 +203,8 @@
 html, body, #app {
   margin: 0;
   padding: 0;
-  background-color: var(--sam-bg);
-  color: var(--sam-ink);
+  background-color: var(--bg-base);
+  color: var(--ink-1);
   font-family: var(--sam-font-sans);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
@@ -49,14 +214,180 @@ html, body, #app {
   height: 100%;
 }
 
-body::before {
+/* Atmospheric Strata Liquid Glass backdrop blooms (non-blocking pointer-events: none) */
+body::before,
+body::after {
   content: "";
   position: fixed;
-  inset: 0 0 auto 0;
-  height: 480px;
-  background: radial-gradient(60% 55% at 50% -10%, rgba(91, 108, 255, 0.20) 0%, rgba(168, 85, 247, 0.05) 52%, transparent 100%);
+  border-radius: 999px;
+  filter: blur(92px);
   pointer-events: none;
   z-index: 0;
+}
+body::before {
+  width: 560px;
+  height: 400px;
+  top: -170px;
+  left: 8%;
+  background: var(--bloom-1);
+}
+body::after {
+  width: 480px;
+  height: 460px;
+  bottom: -210px;
+  right: 4%;
+  background: var(--bloom-2);
+}
+
+/* Shared Strata Liquid Glass surface primitives */
+.glass-surface {
+  background: var(--surface);
+  border: 1px solid var(--rim);
+  box-shadow: var(--spec);
+  backdrop-filter: var(--blur-card);
+  -webkit-backdrop-filter: var(--blur-card);
+  border-radius: 16px;
+}
+
+.glass-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--rim);
+  box-shadow: var(--spec);
+  backdrop-filter: var(--blur-card);
+  -webkit-backdrop-filter: var(--blur-card);
+  border-radius: 16px;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease, border-color 160ms ease, box-shadow 180ms ease;
+}
+.glass-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--rim-hover);
+  box-shadow: var(--spec-strong), 0 14px 30px rgba(0, 0, 0, 0.18);
+  transform: translateY(-2px);
+}
+
+/* Optical Directional Luminous Rim — AMBER */
+.glass-card.rim-amber {
+  border-color: transparent;
+  background-image: var(--amber-wash);
+  box-shadow: var(--amber-glow);
+}
+.glass-card.rim-amber::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(155deg, var(--amber-rim-top) 0%, var(--amber-rim-mid) 38%, var(--amber-rim-low) 74%, var(--rim) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+.glass-card.rim-amber:hover {
+  box-shadow: 0 16px 36px -12px rgba(245, 158, 11, 0.42), inset 0 1px 0 rgba(253, 224, 71, 0.42);
+}
+
+/* Optical Directional Luminous Rim — CRIMSON */
+.glass-card.rim-crimson {
+  border-color: transparent;
+  background-image: var(--crimson-wash);
+  box-shadow: var(--crimson-glow);
+}
+.glass-card.rim-crimson::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(155deg, var(--crimson-rim-top) 0%, var(--crimson-rim-mid) 38%, var(--crimson-rim-low) 74%, var(--rim) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+.glass-card.rim-crimson:hover {
+  box-shadow: 0 16px 38px -12px rgba(244, 63, 94, 0.46), inset 0 1px 0 rgba(253, 164, 175, 0.42);
+}
+
+.glass-card.is-selected {
+  box-shadow: var(--spec-strong), 0 0 0 1.5px var(--accent-rim), 0 12px 28px -10px rgba(56, 189, 248, 0.25);
+}
+
+.glass-dock {
+  background: var(--dock-bg);
+  border: 1px solid var(--rim-hover);
+  box-shadow: var(--spec-strong), 0 20px 48px rgba(0, 0, 0, 0.42);
+  backdrop-filter: var(--blur-dock);
+  -webkit-backdrop-filter: var(--blur-dock);
+}
+
+.glass-drawer {
+  background: var(--drawer-bg);
+  border-left: 1px solid var(--rim-hover);
+  box-shadow: -20px 0 60px rgba(0, 0, 0, 0.42);
+  backdrop-filter: var(--blur-dock);
+  -webkit-backdrop-filter: var(--blur-dock);
+}
+
+.glass-modal {
+  background: var(--modal-bg);
+  border: 1px solid var(--rim-hover);
+  box-shadow: var(--spec-strong), 0 32px 84px rgba(0, 0, 0, 0.56);
+  backdrop-filter: var(--blur-dock);
+  -webkit-backdrop-filter: var(--blur-dock);
+}
+
+/* High-craft primary CTA button */
+.btn-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 11px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  box-shadow: var(--cta-shadow);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+.btn-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+.btn-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Flex-centered Floating Dock & Toast Anchor (never relies on translateX(-50%) on animated element) */
+.dock-anchor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 18px;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+  z-index: 40;
+}
+.dock-anchor > * {
+  pointer-events: auto;
+  animation: sam-fade-up 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sam-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (max-width: 820px) {
@@ -77,16 +408,16 @@ body::before {
   }
 }
 
-/* Native theme-aware <select>/<option> rendering across Android WebView, Windows WebView2, macOS, and Linux WebKitGTK. */
+/* Native theme-aware <select>/<option> rendering across all 5 OS WebViews */
 select, option {
-  background-color: var(--sam-surface-elevated);
-  color: var(--sam-ink);
+  background-color: var(--surface-solid);
+  color: var(--ink-1);
 }
 
-/* Crisp dark scrollbars across Windows, macOS, and Linux desktop shells. */
+/* Crisp themed scrollbars across Windows, macOS, and Linux */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
 }
 *::-webkit-scrollbar {
   width: 7px;
@@ -96,20 +427,28 @@ select, option {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(148, 163, 184, 0.45);
 }
 
-/* Platform-specific font polish while preserving iOS untouched. */
+/* 5-OS Native Surface, Blur & Typography Tuning */
 [data-os='android'] {
   --sam-font-sans: "Roboto", "Inter", system-ui, sans-serif;
 }
+[data-os='ios'] {
+  --sam-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+}
 [data-desktop-os='macos'] {
-  --sam-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
+  --sam-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", sans-serif;
+  --blur-shell: blur(42px) saturate(185%);
+  --blur-dock: blur(40px) saturate(195%);
 }
 [data-desktop-os='linux'] {
   --sam-font-sans: "Inter", "Ubuntu", "Cantarell", system-ui, sans-serif;
+  --blur-shell: blur(18px) saturate(140%);
+  --blur-card: blur(12px) saturate(135%);
+  --blur-dock: blur(18px) saturate(150%);
 }

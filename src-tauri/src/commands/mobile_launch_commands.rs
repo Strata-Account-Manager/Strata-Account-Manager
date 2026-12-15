@@ -1,11 +1,13 @@
 //! Typed Tauri IPC commands for clean Android Multi-Instance package slots and mobile deep-links.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add mobile_dispatch_launch_target supporting all LaunchTarget modes (Place, Job, VIP PrivateServer, ExperienceInvite, ShareLinkFallback) across Android & iOS.
 //! - 1.0.0 (2026-12-14): Initial mobile_launch_commands managing `SAMData/android_slots.json` and building package-targeted Intent/roblox:// launch URIs.
 
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::error::{SamError, SamResult};
+use sam_core::launcher::{LaunchTarget, UniversalDeepLinkBuilder};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
@@ -181,4 +183,60 @@ pub async fn mobile_build_launch_uri(
     Ok(SamCommandResponse::success(format!(
         "roblox://experiences/start?{query}"
     )))
+}
+
+/// Complete mobile deep-link payload returned for any `LaunchTarget` (Place, Job, VIP, Invite, ShareLinkFallback).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileDeepLinkDispatchDto {
+    /// Target OS identifier (`android`, `ios`, or host OS).
+    pub target_os: String,
+    /// Primary deep-link URI (`intent://...` on Android when package specified, else `roblox://...`).
+    pub primary_uri: String,
+    /// Secondary fallback URI (`roblox://...` or HTTPS Universal Link).
+    pub fallback_uri: String,
+    /// Selected Android package identifier when targeting Android.
+    pub android_package: Option<String>,
+}
+
+/// Builds a complete deep-link dispatch payload for any `LaunchTarget` across Android & iOS.
+#[tauri::command]
+pub async fn mobile_dispatch_launch_target(
+    target: LaunchTarget,
+    android_package: Option<String>,
+) -> Result<SamCommandResponse<MobileDeepLinkDispatchDto>, ()> {
+    let bundle = match UniversalDeepLinkBuilder::build(&target) {
+        Ok(b) => b,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let is_ios = cfg!(target_os = "ios");
+    if is_ios {
+        return Ok(SamCommandResponse::success(MobileDeepLinkDispatchDto {
+            target_os: "ios".to_owned(),
+            primary_uri: bundle.universal_scheme_uri,
+            fallback_uri: bundle.universal_https_fallback,
+            android_package: None,
+        }));
+    }
+    if let Some(pkg_raw) = android_package.filter(|s| !s.trim().is_empty()) {
+        let pkg = match validate_pkg(&pkg_raw) {
+            Ok(p) => p,
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+        };
+        let intent = match UniversalDeepLinkBuilder::build_android_intent(&bundle, &pkg) {
+            Ok(uri) => uri,
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+        };
+        return Ok(SamCommandResponse::success(MobileDeepLinkDispatchDto {
+            target_os: "android".to_owned(),
+            primary_uri: intent,
+            fallback_uri: bundle.universal_scheme_uri,
+            android_package: Some(pkg),
+        }));
+    }
+    Ok(SamCommandResponse::success(MobileDeepLinkDispatchDto {
+        target_os: std::env::consts::OS.to_owned(),
+        primary_uri: bundle.universal_scheme_uri,
+        fallback_uri: bundle.universal_https_fallback,
+        android_package: None,
+    }))
 }

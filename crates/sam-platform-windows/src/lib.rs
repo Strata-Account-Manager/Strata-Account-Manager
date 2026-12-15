@@ -3,8 +3,9 @@
 //! Owns native Win32 multi-instance mutex/event handling, DPAPI key protection,
 //! client channel discovery, log watcher, and window grid management.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Export deep_link_launcher (`detect_windows_device_name`, `open_windows_protocol_uri`).
 //! - 1.0.5 (2026-12-13): Wire WindowsAutoStartManager for HKCU Start with Windows support.
 //! - 1.0.4 (2026-12-13): Wire nt_file_scanner and wininet_registry helper modules.
 //! - 1.0.2 (2026-12-13): Clean up module-level documentation wording for production clarity.
@@ -17,6 +18,8 @@ pub mod autostart;
 pub mod client_channels;
 /// Exclusive `RobloxCookies.dat` lock guard for error 773 mitigation.
 pub mod cookies_773_guard;
+/// Native Windows deep-link protocol launcher (`ShellExecuteW`) and host device name detector.
+pub mod deep_link_launcher;
 /// Windows DPAPI secret sealing (`CurrentUser` scope) and legacy entropy support.
 pub mod dpapi;
 /// Atomic JSON FastFlags patcher for `ClientAppSettings.json`.
@@ -43,6 +46,7 @@ pub mod wininet_registry;
 pub use autostart::{AUTOSTART_VALUE_NAME, WindowsAutoStartManager};
 pub use client_channels::WindowsClientChannelDetector;
 pub use cookies_773_guard::RobloxCookiesLockGuard;
+pub use deep_link_launcher::{detect_windows_device_name, open_windows_protocol_uri};
 pub use dpapi::{LEGACY_RAM_DPAPI_ENTROPY, WindowsDpapiProtector};
 pub use fast_flags_patcher::{FastFlagsPatcher, TARGET_FPS_FAST_FLAG};
 pub use log_watcher::{

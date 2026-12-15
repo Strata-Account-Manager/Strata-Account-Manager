@@ -1,5 +1,6 @@
-# @version 1.0.11
+# @version 1.0.12
 # Changelog:
+# - 1.0.12 (2026-12-15): Enable Win32_UI_Shell on windows-sys for native ShellExecuteW deep-link URI dispatch.
 # - 1.0.11 (2026-12-15): Expose ring 0.17 workspace dependency (already resolved via iroh/rustls) for native ECDSA P-256 Hardware-Backed Authentication signing.
 # - 1.0.10 (2026-12-14): Use `iroh` `tls-ring` feature instead of `tls-ring-ml-kem` to stay safely below the Windows 65,535 PE DLL export limit on `iroh-relay` cdylib while preserving full TLS 1.3 + ChaCha20-Poly1305 double E2E.
 # - 1.0.9 (2026-12-14): Add iroh 1.7 (portmapper, fast-apple-datapath) for Tailscale-style P2P QUIC hole-punching + DERP cross-network sync and bump MSRV to 1.91.
@@ -76,6 +77,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Registry",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 wiremock = "0.6"

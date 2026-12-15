@@ -83,9 +83,9 @@ ui/                      # Svelte 5 + TypeScript dark minimalist interface & res
 > **Use a Mac and want to help?** Apply to join as a dedicated **macOS Beta Tester** by opening a [GitHub Issue](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or messaging staff via `#open-ticket` on Discord!
 >
 > **First-launch tip (macOS / Linux / iOS):**
-> - **macOS Gatekeeper (unsigned open-source build):** `chmod +x strata-account-manager-macos-arm64 && xattr -d com.apple.quarantine strata-account-manager-macos-arm64`
-> - **Linux:** `chmod +x strata-account-manager-linux-x64 && ./strata-account-manager-linux-x64`
-> - **iOS (`.ipa`):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` via AltStore, SideStore, Sideloadly, or TrollStore.
+> - **macOS (`.dmg`):** See [macOS Installation Guide](docs/guides/INSTALL-MACOS.md) (`xattr -dr com.apple.quarantine "/Applications/Strata Account Manager.app"`).
+> - **Linux (`.AppImage` / `.deb` + Sober):** See [Linux Installation Guide](docs/guides/INSTALL-LINUX.md).
+> - **iOS (`.ipa`):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` with **iLoader** (recommended) — see [iOS Installation Guide](docs/guides/INSTALL-IOS.md).
 
 ---
 
@@ -116,6 +116,9 @@ Get-FileHash .\strata-account-manager-windows-x64.exe -Algorithm SHA256
 ## Documentation
 
 - [Getting Started](docs/guides/GETTING-STARTED.md)
+- [Install on iOS (iLoader)](docs/guides/INSTALL-IOS.md)
+- [Install on macOS (.dmg & Gatekeeper)](docs/guides/INSTALL-MACOS.md)
+- [Install on Linux (.AppImage, .deb & Sober)](docs/guides/INSTALL-LINUX.md)
 - [Migrating From Legacy Vaults](docs/guides/MIGRATING-FROM-RAM.md)
 - [Local Loopback API & Mobile Companion](docs/guides/LOCAL-API-AND-MOBILE.md)
 - [Security Policy](SECURITY.md)
@@ -170,3 +173,5 @@ Get-FileHash .\strata-account-manager-windows-x64.exe -Algorithm SHA256
 Licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)). Inspired by `ic3w0lf22/Roblox-Account-Manager` as an independent clean-room rewrite.
 
 > **Disclaimer:** Strata Account Manager (`SAM`) is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Roblox Corporation.
+>
+> **Third-Party Experience Names, Game Icons, Thumbnails & User Avatars:** `SAM` does not bundle, store in this repository, or redistribute any third-party experience names, game icons, thumbnails, or user avatar images. Any experience names and thumbnail/avatar images shown in the app are fetched directly client-side on the user's own device from public Roblox API/CDN endpoints into an ephemeral, auto-evicting local cache solely for personal account identification and quick experience access. All intellectual property rights in third-party experience names, icons, thumbnails, and avatars belong strictly to Roblox Corporation and the respective experience owners.

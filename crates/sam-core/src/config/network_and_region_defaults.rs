@@ -1,7 +1,8 @@
-//! Network transport and Geo-IP region guard default configuration descriptors.
+//! Network transport, Geo-IP region guard, ephemeral media cache, and update check default descriptors.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add ephemeral Top 20 charts / avatar cache TTL & quota defaults and GitHub release notice settings.
 //! - 1.0.0 (2026-12-15): Extract network and Geo-IP descriptors, add network.respect_system_proxy, region.geo_ip_prefer_ipv4, region.geo_ip_tertiary_url, and tighten default Geo-IP cache TTL to 30 seconds.
 
 use crate::config::{ConfigDescriptor, ConfigValue};
@@ -91,6 +92,37 @@ pub fn network_and_region_descriptors() -> Vec<ConfigDescriptor> {
             "region.vietnam_guard_enabled",
             "Enforces the Vietnam IP English warning gate before every login flow.",
             true,
+        ),
+        int_desc(
+            "cache.top_charts_ttl_secs",
+            "Silent background refresh interval in seconds for Top 20 playing experiences.",
+            3_600,
+            300,
+            86_400,
+        ),
+        int_desc(
+            "cache.avatar_ttl_secs",
+            "Silent refresh interval in seconds for cached 150x150 account avatar headshots.",
+            86_400,
+            3_600,
+            604_800,
+        ),
+        int_desc(
+            "cache.media_max_bytes",
+            "Maximum local disk quota in bytes per ephemeral media cache bucket.",
+            15_728_640,
+            2_097_152,
+            104_857_600,
+        ),
+        bool_desc(
+            "updates.check_enabled",
+            "Checks GitHub Releases once per session for a one-time update popup (Cancel / Update).",
+            true,
+        ),
+        str_desc(
+            "updates.github_releases_api_url",
+            "GitHub Releases latest endpoint used for one-time update notifications.",
+            "https://api.github.com/repos/Strata-Account-Manager/Strata-Account-Manager/releases/latest",
         ),
     ]
 }

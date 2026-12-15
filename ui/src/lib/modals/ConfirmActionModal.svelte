@@ -1,8 +1,9 @@
 <!--
   Reusable native SAM confirmation dialog (centered modal on Desktop, slide-up bottom sheet on Mobile)
   used for Unpair, Unpair All, Confirm Peer Disconnect, Delete Accounts, and destructive actions across all 5 OSes.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.2 (2026-12-15): Enforce max-height scrollable viewport clamping so confirmation dialogs never clip on short screens.
   - 1.0.1 (2026-12-15): Use theme-aware surface variable instead of hardcoded dark hex for Clean Light theme compatibility.
   - 1.0.0 (2026-12-15): Initial ConfirmActionModal with full keyboard Escape support and touch-friendly Mobile bottom-sheet presentation.
@@ -19,7 +20,7 @@
     onclick={() => appStore.resolveConfirm(false)}
   >
     <div
-      class="modal"
+      class="modal glass-modal"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="sam-confirm-title"

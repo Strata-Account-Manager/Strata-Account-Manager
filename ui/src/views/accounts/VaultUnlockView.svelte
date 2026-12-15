@@ -1,7 +1,8 @@
 <!--
   Redesigned sleek Dark Minimalist encrypted Vault unlock screen with Master Password (Argon2id) and Windows DPAPI modes.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the desktop vault unlock card.
   - 1.0.3 (2026-12-15): Use dynamic OS keyringLabel in empty-password error, mark master password data-no-persist, and replace hardcoded dark surfaces for Clean Light compatibility.
   - 1.0.2 (2026-12-14): Show OS-accurate keystore label (iOS Keychain / Android Keystore / macOS Keychain / Linux Secret Service / Windows DPAPI) and make lock screen touch-scrollable on compact mobile viewports.
   - 1.0.1 (2026-12-13): Full visual redesign with Strata emblem, explicit Argon2id vs Windows DPAPI mode switch, and refined glass aesthetics.
@@ -64,7 +65,7 @@
 </script>
 
 <section class="lock-stage">
-  <form class="lock-card" onsubmit={handleUnlock}>
+  <form class="lock-card glass-modal" onsubmit={handleUnlock}>
     <div class="emblem" aria-hidden="true">
       <span class="bar b1"></span>
       <span class="bar b2"></span>

@@ -1,7 +1,9 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.9
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-15): Reuse update_and_links_commands::detect_host_os_device_name to keep state.rs compact.
+//! - 1.0.10 (2026-12-15): Detect native host device name via 5-OS platform adapters and pass it into DeviceSyncEngine::load_or_create_with_device_name.
 //! - 1.0.9 (2026-12-15): Hydrate network.respect_system_proxy on ReqwestTransportFactory at startup and hold pending_email_otp session state.
 //! - 1.0.8 (2026-12-15): Hydrate persisted debug.mode_enabled flag from SAMData/config.toml alongside CLI/env triggers across all 5 OSes.
 //! - 1.0.7 (2026-12-15): Share reusable DeviceSyncClient across commands/runtime and hold opt-in debug_mode_enabled flag + debug_vault_snapshot for Debug Lab.
@@ -16,6 +18,7 @@
 use crate::browser::IsolatedWebviewManager;
 use crate::commands::challenge_commands::PendingChallengeEntry;
 use crate::commands::sync_runtime::DeviceSyncRuntimeHandles;
+use crate::commands::update_and_links_commands::detect_host_os_device_name;
 use sam_core::account::AccountRecord;
 use sam_core::config::ConfigRegistry;
 use sam_core::diagnostics::{AuditLogEntry, StructuredAuditLogger};
@@ -176,7 +179,10 @@ impl SamAppState {
             "Strata Desktop",
             "127.0.0.1:7964",
         ));
-        let device_sync = Arc::new(DeviceSyncEngine::load_or_create(data_dir.clone()));
+        let device_sync = Arc::new(DeviceSyncEngine::load_or_create_with_device_name(
+            data_dir.clone(),
+            Some(detect_host_os_device_name()),
+        ));
 
         #[cfg(target_os = "windows")]
         let platform_runtime = Arc::new(sam_platform_windows::WindowsPlatformRuntime::new(Vec::new())?);

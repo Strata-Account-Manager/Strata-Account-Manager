@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.19
+//! @version 1.0.20
 //! Changelog:
+//! - 1.0.20 (2026-12-15): Register media_commands (avatars + Top 20 playing), servers_resolve_join_link, mobile_dispatch_launch_target, system_check_update_notice, and system_open_external_url.
 //! - 1.0.19 (2026-12-15): Register Email OTP sign-in, Open Multi-Browser (2+), 5-OS Export Accounts picker, Creator Experience Picker, and current Birthdate commands.
 //! - 1.0.18 (2026-12-15): Register challenge_commands::challenge_refresh for live 2FA challenge renewal.
 //! - 1.0.17 (2026-12-15): Restrict portable exe-adjacent SAMData folder to Windows/unpacked Linux so macOS .app bundles and Mobile always use OS app_data_dir, and register vault_import_accounts_bytes.
@@ -32,10 +33,11 @@ pub mod state;
 use crate::commands::{
     auth_commands, auth_login_commands, challenge_commands, debug_commands, debug_sim_commands,
     desktop_integration_commands, email_otp_commands, experience_picker_commands,
-    file_export_dialog, launcher_commands, maintenance_runtime, mobile_launch_commands,
-    multi_browser_commands, outfit_commands, proxy_commands, quick_login_commands,
-    servers_commands, sync_commands, sync_runtime, system_commands, tools_batch_commands,
-    tools_commands, tools_dispatch_commands, transfer_commands, vault_commands,
+    file_export_dialog, launcher_commands, maintenance_runtime, media_commands,
+    mobile_launch_commands, multi_browser_commands, outfit_commands, proxy_commands,
+    quick_login_commands, servers_commands, sync_commands, sync_runtime, system_commands,
+    tools_batch_commands, tools_commands, tools_dispatch_commands, transfer_commands,
+    update_and_links_commands, vault_commands,
 };
 use crate::state::SamAppState;
 use std::path::PathBuf;
@@ -125,12 +127,16 @@ pub fn run() {
             auth_login_commands::auth_login_cookie,
             auth_login_commands::auth_launch_external_chromium,
             auth_login_commands::auth_sync_extensions_folder,
-            // Servers, VIP, Player Finder, Universe Sub-Places & Outfits
+            // Servers, VIP/Invite Links, Top 20 Playing, Player Finder, Universe Sub-Places & Outfits
             servers_commands::servers_fetch_list,
             servers_commands::servers_probe_region_ping,
             servers_commands::servers_resolve_vip_link,
+            servers_commands::servers_resolve_join_link,
             servers_commands::servers_player_finder_scan,
             servers_commands::servers_list_universe_places,
+            media_commands::media_get_account_avatars,
+            media_commands::media_prune_unused_avatars,
+            media_commands::servers_get_top_playing_experiences,
             outfit_commands::servers_fetch_user_outfits,
             outfit_commands::servers_inspect_users_batch,
             outfit_commands::servers_equip_outfit,
@@ -186,6 +192,8 @@ pub fn run() {
             desktop_integration_commands::system_discover_external_browsers,
             desktop_integration_commands::system_load_explorer_state,
             desktop_integration_commands::system_save_explorer_state,
+            update_and_links_commands::system_check_update_notice,
+            update_and_links_commands::system_open_external_url,
             // Multi-Device E2E Sync (LAN Pairing + Auto Two-Way / One-Way + Cross-Network Relay)
             sync_commands::sync_get_state,
             sync_commands::sync_update_settings,
@@ -212,6 +220,7 @@ pub fn run() {
             mobile_launch_commands::mobile_upsert_android_slot,
             mobile_launch_commands::mobile_delete_android_slot,
             mobile_launch_commands::mobile_build_launch_uri,
+            mobile_launch_commands::mobile_dispatch_launch_target,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

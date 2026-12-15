@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates toggle & manual check, and include Third-Party Media Copyright Notice in About card.
   - 1.0.3 (2026-12-15): Add Auto Cookie Refresh (>20d), Use System VPN / Proxy toggle, and RAMTheme.ini import for full 5-OS feature parity on iOS & Android.
   - 1.0.2 (2026-12-15): Show Debug Lab exit button in Mobile Settings only when Debug Mode is active (entered via !debugmode activemode).
   - 1.0.1 (2026-12-15): Hydrate saved Theme Preset on mount, require confirmation before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle for iOS & Android.
@@ -13,20 +14,14 @@
   import { EN } from '../../lib/i18n/en';
   import { samApi, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
-  import {
-    THEME_PRESETS,
-    applyThemePreset,
-    importLegacyThemeIni,
-    loadSavedThemePreset,
-    type ThemePresetId,
-  } from '../../lib/theme/theme-engine';
+  import { THEME_PRESETS, importLegacyThemeIni } from '../../lib/theme/theme-engine';
   import AccountTransferCard from '../../views/settings/AccountTransferCard.svelte';
   import { deviceProfile } from '../device-profile.svelte';
 
-  let activeTheme = $state<ThemePresetId>(loadSavedThemePreset());
   let legacyIni = $state('');
   let autoCookieRefresh = $state(true);
   let respectSystemProxy = $state(true);
+  let updateChecksEnabled = $state(true);
   let androidSlots = $state<AndroidPackageSlotDto[]>([]);
   let newSlotLabel = $state('');
   let newSlotPkg = $state('');
@@ -36,11 +31,22 @@
     await appStore.refreshConfig();
     const refCfg = appStore.configEntries.find((c) => c.key === 'maintenance.cookie_refresh_enabled');
     const sysPrx = appStore.configEntries.find((c) => c.key === 'network.respect_system_proxy');
+    const updCfg = appStore.configEntries.find((c) => c.key === 'updates.check_enabled');
     if (typeof refCfg?.value === 'boolean') autoCookieRefresh = refCfg.value;
     if (typeof sysPrx?.value === 'boolean') respectSystemProxy = sysPrx.value;
+    if (typeof updCfg?.value === 'boolean') updateChecksEnabled = updCfg.value;
     const res = await samApi.mobileListAndroidSlots();
     if (res.ok && res.data) androidSlots = res.data;
   });
+
+  async function checkUpdatesManual() {
+    const notice = await appStore.checkForUpdatesSilently(true);
+    if (!notice) {
+      appStore.pushToast('warn', 'Could not reach GitHub Releases right now.');
+    } else if (!notice.update_available) {
+      appStore.pushToast('success', `You are running the latest version (v${notice.current_version}).`);
+    }
+  }
 
   async function saveBoolConfig(key: string, value: boolean, label: string) {
     const res = await samApi.systemSetConfigValue(key, value);
@@ -180,17 +186,14 @@
   </article>
 
   <article class="card">
-    <h2>Theme Preset</h2>
+    <h2>Strata Liquid Glass Theme</h2>
     <div class="presets">
-      {#each THEME_PRESETS as preset}
+      {#each THEME_PRESETS as preset (preset.id)}
         <button
           type="button"
           class="preset"
-          class:active={activeTheme === preset.id}
-          onclick={() => {
-            activeTheme = preset.id;
-            applyThemePreset(preset.id);
-          }}
+          class:active={appStore.themePreset === preset.id}
+          onclick={() => appStore.setThemePreset(preset.id)}
         >
           {preset.label}
         </button>
@@ -215,14 +218,33 @@
   </article>
 
   <article class="card">
-    <h2>Device Profile</h2>
+    <h2>Software Updates</h2>
+    <label class="toggle-row">
+      <input
+        type="checkbox"
+        bind:checked={updateChecksEnabled}
+        onchange={() => void saveBoolConfig('updates.check_enabled', updateChecksEnabled, 'Startup Update Notice')}
+      />
+      <span>Notify once per new GitHub Release</span>
+    </label>
+    <button type="button" class="btn primary" disabled={appStore.updateChecking} onclick={checkUpdatesManual}>
+      {appStore.updateChecking ? 'Checking…' : 'Check for Updates'}
+    </button>
+    {#if deviceProfile.osPlatform === 'ios'}
+      <p class="disc">iOS tip: Sideload updated unsigned <code>.ipa</code> packages quickly with <strong>iLoader</strong>.</p>
+    {/if}
+  </article>
+
+  <article class="card">
+    <h2>About, Legal &amp; Third-Party Media Notice</h2>
     <p class="sub">
       OS: <strong>{deviceProfile.osPlatform.toUpperCase()}</strong> •
       Viewport: <strong>{Math.round(deviceProfile.width)}×{Math.round(deviceProfile.height)}</strong>
       (<code>{deviceProfile.sizeClass}</code> / {deviceProfile.orientation})
     </p>
-    <p class="sub">Version: <strong>SAM v{appStore.runtimeSummary?.version ?? '0.1.0'}</strong></p>
+    <p class="sub">Version: <strong>SAM v{appStore.runtimeSummary?.version ?? '0.1.0'}</strong> · GNU GPLv3</p>
     <p class="disc">{EN.brand.disclaimer}</p>
+    <p class="disc">{EN.brand.mediaCopyrightNotice}</p>
   </article>
 </section>
 

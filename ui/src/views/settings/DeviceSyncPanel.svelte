@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Update appStore.deviceName live when Device Name is saved or cleared, remove hardcoded personal name placeholder, and align copy with Hotbar navigation.
   - 1.0.7 (2026-12-15): Silence yellow sync failure toast popups and route peer unreachable errors cleanly to Live Console, browser console, and inline peer status cards.
   - 1.0.6 (2026-12-15): Use cross-platform copyTextToClipboard helper for pairing code JSON copy reliability across all desktop WebViews.
   - 1.0.5 (2026-12-15): Add native confirmation modal for Unpair, Unpair All, and Confirm Peer Disconnect, display dedicated DisconnectedByPeer alert cards with timestamps, and show Recent Disconnects history with Dismiss.
@@ -88,14 +89,16 @@
   async function saveSettings(overrideAuto?: boolean) {
     const nextAuto = overrideAuto ?? autoSyncEnabled;
     const res = await samApi.syncUpdateSettings({
-      deviceName: deviceName.trim() || undefined,
+      deviceName: deviceName.trim(),
       autoSyncEnabled: nextAuto,
       syncIntervalSecs: Number(syncIntervalSecs) || 30,
       defaultRelayUrl: relayUrl.trim(),
     });
     if (res.ok && res.data) {
       syncState = res.data;
+      deviceName = res.data.device_name;
       autoSyncEnabled = res.data.auto_sync_enabled;
+      appStore.setDeviceNameLocal(res.data.device_name);
       appStore.pushToast('success', 'Multi-Device Sync settings saved.');
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed saving sync settings.');
@@ -305,8 +308,8 @@
 
     <div class="inline-fields">
       <label class="field">
-        <span>This Device Name</span>
-        <input class="input" type="text" bind:value={deviceName} placeholder="e.g. Shiroz-PC" />
+        <span>This Device Name (updates greeting live)</span>
+        <input class="input" type="text" bind:value={deviceName} placeholder="e.g. Studio-Workstation (blank = time-only greeting)" />
       </label>
       <label class="field small-field">
         <span>Interval (sec)</span>
@@ -398,7 +401,7 @@
       <p class="sub">
         No paired devices yet.
         {#if compact}
-          Open <strong>Remote &amp; Mobile</strong> in the sidebar to pair devices on the same LAN.
+          Open <strong>Sync</strong> in the Hotbar to pair devices on the same LAN.
         {/if}
       </p>
     {:else}

@@ -1,8 +1,9 @@
 /**
  * Centralized 100% English UI dictionary for Strata Account Manager (SAM).
  *
- * @version 1.0.3
+ * @version 1.0.4
  * Changelog:
+ * - 1.0.4 (2026-12-15): Add Hotbar navigation labels, Quick Join Top 20, 1-field Link Join, Sponsor, Update Popup, and Third-Party Media Copyright notice copy.
  * - 1.0.3 (2026-12-15): Update built-in tool count to 26 and add Verify Account + Open Multi-Browser (2+) strings.
  * - 1.0.2 (2026-12-14): Update Tools Studio subtitle count to 25 built-in account tools.
  * - 1.0.1 (2026-12-13): Add Sign In & Import tab labels, Start with Windows, and DPAPI security copy.
@@ -13,19 +14,21 @@ export const EN = {
   brand: {
     name: 'Strata Account Manager',
     shortName: 'SAM',
-    tagline: 'Portable, ultra-lightweight multi-account and multi-instance desktop manager.',
+    tagline: 'Portable, ultra-lightweight 5-OS multi-account and multi-instance manager.',
     disclaimer:
       'Strata Account Manager (SAM) is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Roblox Corporation.',
+    mediaCopyrightNotice:
+      'SAM does not bundle, store in its repository, or redistribute any third-party experience names, game icons, thumbnails, or user avatar images. All titles and thumbnails are fetched live on the client device from official public Roblox APIs and stored only in an ephemeral, auto-evicted local cache solely to help you identify your own accounts and quickly access popular experiences. All intellectual property belongs to Roblox Corporation and the respective experience creators.',
   },
   nav: {
-    accounts: 'Accounts Deck',
-    signin: 'Sign In & Import',
-    servers: 'Servers & Universe',
-    tools: 'Tools Studio',
-    proxies: 'Proxy Pool',
-    remote: 'Remote & Mobile',
-    settings: 'Settings & Channels',
-    console: 'Live Console',
+    accounts: 'Vault',
+    signin: 'Sign In',
+    servers: 'Quick Join',
+    tools: 'Tools',
+    proxies: 'Proxies',
+    remote: 'Sync',
+    settings: 'Settings',
+    console: 'Console',
   },
   topbar: {
     searchPlaceholder: 'Search accounts, tools, or commands… (Ctrl+K)',
@@ -67,7 +70,9 @@ export const EN = {
     tileWindows: 'Tile Grid',
   },
   servers: {
-    title: 'Servers, Player Finder & Outfit Explorer',
+    title: 'Quick Join, Top 20 Playing & Server Explorer',
+    topPlayingTab: 'Top 20 Playing',
+    joinLinkTab: 'Join by Link',
     publicTab: 'Public Servers',
     vipTab: 'VIP Servers',
     playerFinderTab: 'Player Finder',
@@ -75,6 +80,7 @@ export const EN = {
     outfitTab: 'Outfit Viewer & Missing Assets',
     loadRegionPing: 'Load Region & Ping',
     joinSmallServer: 'Join Smallest Open Server',
+    linkInputPlaceholder: 'Paste any VIP Server or Experience Invite link (roblox.com/share?code=..., roblox.com/games/..., ro.blox.com/...)',
   },
   tools: {
     title: 'Account Tools & Batch Studio',

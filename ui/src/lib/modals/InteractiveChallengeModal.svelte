@@ -2,8 +2,9 @@
   Global Multi-Method Interactive 2FA / Challenge Verification Queue Modal (Desktop & Mobile).
   Displays the exact account identity (Display Name + @username), enforces bounded UI timeouts
   with always-clickable Cancel, and offers 1-click logged-in browser handoff for Hardware Security Keys / Passkeys.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the 3-tier 2FA Challenge Queue dialog.
   - 1.0.4 (2026-12-15): Convert to 3-tier pinned-header/scrollable-body/pinned-footer layout, wrap all IPC awaits in try/finally with live elapsed timer and always-enabled Cancel, and add Hardware Security Key logged-in browser + Copy New Password handoff.
   - 1.0.3 (2026-12-15): Display Live Roblox Session indicator, separate Browser Verification (ProofOfWork/CAPTCHA) from 2-Step Verification, add Refresh Challenge button on expiry/rejection, and auto-refresh queue for chained challenges.
   - 1.0.2 (2026-12-15): Clean up resend cooldown timer on destroy, snapshot pendingId before await to eliminate queue race, and mark 2FA code input data-no-persist.
@@ -264,7 +265,7 @@
 
 {#if current}
   <div class="overlay" role="dialog" aria-modal="true" aria-label="Account security verification">
-    <div class="modal-card">
+    <div class="modal-card glass-modal">
       <header class="top-bar">
         <div class="badges">
           <span class="chip" class:browser-chip={isBrowserOnlyChallenge}>

@@ -1,17 +1,20 @@
 //! macOS platform runtime adapter supporting `open -n -a Roblox.app` multi-instance launches.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Deliver launch URIs directly via Launch Services (`open [-n] [-a Roblox.app] <uri>`) without `--args`, and support `ShareLinkFallback` universal URIs.
 //! - 1.0.2 (2026-12-14): Populate window_rect: None on RunningSessionInfo items.
 //! - 1.0.1 (2026-12-14): Wire native macOS Keychain sealing and pgrep running session discovery.
 //! - 1.0.0 (2026-12-13): Initial MacOsPlatformRuntime with multi-instance `open -n` command builder and Keychain contract.
 
+use crate::deep_link_launcher::build_macos_launch_args;
 use crate::keychain_and_autostart::MacOsKeychainManager;
 
 use sam_core::error::{SamError, SamResult};
 use sam_core::launcher::{
-    ClientChannelInfo, LaunchRequest, LaunchedSessionHandle, MultiInstanceStatus,
-    PlatformClientRuntime, RobloxLaunchUriBuilder, RunningSessionInfo, WindowRect,
+    ClientChannelInfo, LaunchRequest, LaunchTarget, LaunchedSessionHandle, MultiInstanceStatus,
+    PlatformClientRuntime, RobloxLaunchUriBuilder, RunningSessionInfo, UniversalDeepLinkBuilder,
+    WindowRect,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -47,17 +50,11 @@ impl MacOsPlatformRuntime {
         }
     }
 
-    /// Builds the `open` command line for launching `uri` on macOS.
+    /// Builds the Launch Services `open` command line delivering `uri` as a native URL event.
     /// Uses `-n` when multi-instance mode is enabled so macOS opens a separate app instance.
     pub fn build_open_command(&self, uri: &str) -> MacOsLaunchCommand {
-        let mut args = Vec::new();
-        if self.multi_instance_enabled.load(Ordering::SeqCst) {
-            args.push("-n".to_owned());
-        }
-        args.push("-a".to_owned());
-        args.push(self.app_bundle_path.to_string_lossy().into_owned());
-        args.push("--args".to_owned());
-        args.push(uri.to_owned());
+        let multi = self.multi_instance_enabled.load(Ordering::SeqCst);
+        let args = build_macos_launch_args(&self.app_bundle_path, uri, multi);
         MacOsLaunchCommand {
             program: "open".to_owned(),
             args,
@@ -106,14 +103,30 @@ impl PlatformClientRuntime for MacOsPlatformRuntime {
     }
 
     async fn launch_session(&self, request: &LaunchRequest) -> SamResult<LaunchedSessionHandle> {
-        let built = RobloxLaunchUriBuilder::build_now(request)?;
+        let (launch_uri, preview, channel_label) =
+            if matches!(request.target, LaunchTarget::ShareLinkFallback { .. }) {
+                let bundle = UniversalDeepLinkBuilder::build(&request.target)?;
+                (
+                    bundle.universal_scheme_uri.clone(),
+                    bundle.universal_scheme_uri,
+                    "macos_launch_services".to_owned(),
+                )
+            } else {
+                let built = RobloxLaunchUriBuilder::build_now(request)?;
+                (
+                    built.uri.expose_secret().to_owned(),
+                    built.redacted_preview,
+                    "macos_roblox_app".to_owned(),
+                )
+            };
+
         if !cfg!(target_os = "macos") {
             return Err(SamError::platform_unsupported(
                 "MacOsPlatformRuntime::launch_session can only spawn processes on macOS",
             ));
         }
 
-        let cmd = self.build_open_command(built.uri.expose_secret());
+        let cmd = self.build_open_command(&launch_uri);
         let child = Command::new(&cmd.program)
             .args(&cmd.args)
             .spawn()
@@ -125,8 +138,8 @@ impl PlatformClientRuntime for MacOsPlatformRuntime {
             pid: child.id(),
             account_id: request.account_id,
             browser_tracker_id: request.browser_tracker_id.clone(),
-            channel_label: "macos_roblox_app".to_owned(),
-            redacted_uri_preview: built.redacted_preview,
+            channel_label,
+            redacted_uri_preview: preview,
         })
     }
 
@@ -183,9 +196,11 @@ mod tests {
         rt.set_multi_instance(true)?;
         let multi = rt.build_open_command("roblox-player:1+launchmode:play");
         assert_eq!(multi.args[0], "-n");
-        assert_eq!(multi.args[1], "-a");
-        assert_eq!(multi.args[2], "/Applications/Roblox.app");
-        assert_eq!(multi.args[3], "--args");
+        assert!(!multi.args.contains(&"--args".to_owned()));
+        assert_eq!(
+            multi.args.last().map(String::as_str),
+            Some("roblox-player:1+launchmode:play")
+        );
         Ok(())
     }
 }

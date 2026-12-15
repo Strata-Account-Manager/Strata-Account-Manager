@@ -1,7 +1,8 @@
 <!--
   Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Upgrade CommandPalette to Strata Liquid Glass and add quick commands for Theme Switching, Check for Updates, and Sponsor modal.
   - 1.0.4 (2026-12-15): Update tool count to 26, mention Email OTP & Passkey on Sign In & Import, and clamp palette height/margins for small screens.
   - 1.0.3 (2026-12-15): Surface SAM Debug Lab navigation & reload-exit entries in Command Palette exclusively when Debug Mode is active.
   - 1.0.2 (2026-12-14): Update Tools Studio description to reflect all 25 built-in account tools.
@@ -11,6 +12,7 @@
 <script lang="ts">
   import { EN } from '../i18n/en';
   import { appStore, type WorkspaceTab } from '../stores/app-state.svelte';
+  import { THEME_PRESETS } from '../theme/theme-engine';
 
   let query = $state('');
 
@@ -22,14 +24,45 @@
   }
 
   const baseEntries: PaletteEntry[] = [
-    { id: 'nav-accounts', label: EN.nav.accounts, detail: 'Switch workspace', run: () => go('accounts') },
+    { id: 'nav-accounts', label: EN.nav.accounts, detail: 'Vault, real avatars, status rims & Quick Launch Dock', run: () => go('accounts') },
     { id: 'nav-signin', label: EN.nav.signin, detail: 'Password, Email OTP, Passkey, Quick Login, Cookie, Browser, Migration', run: () => go('signin') },
-    { id: 'nav-servers', label: EN.nav.servers, detail: 'Public/VIP servers, Player Finder, Outfits', run: () => go('servers') },
+    { id: 'nav-servers', label: EN.nav.servers, detail: 'Top 20 Playing, 1-Field VIP/Invite Link Join, Servers & Outfits', run: () => go('servers') },
     { id: 'nav-tools', label: EN.nav.tools, detail: 'Open 26 Account Tools & Batch Runner', run: () => go('tools') },
     { id: 'nav-proxies', label: EN.nav.proxies, detail: 'Manage Proxy Pool & 6 routing algorithms', run: () => go('proxies') },
-    { id: 'nav-remote', label: EN.nav.remote, detail: 'Mobile QR Pairing & Local Loopback API', run: () => go('remote') },
-    { id: 'nav-settings', label: EN.nav.settings, detail: 'Client channels, FastFlags, Theme Studio', run: () => go('settings') },
+    { id: 'nav-remote', label: EN.nav.remote, detail: 'Multi-Device E2E Sync, Mobile QR Pairing & Loopback API', run: () => go('remote') },
+    { id: 'nav-settings', label: EN.nav.settings, detail: 'Channels, FastFlags, Themes, Updates & Legal Notice', run: () => go('settings') },
     { id: 'nav-console', label: EN.nav.console, detail: 'Inspect live redacted audit logs', run: () => go('console') },
+    {
+      id: 'act-check-updates',
+      label: 'Check for Updates',
+      detail: 'Query GitHub Releases for a newer SAM version',
+      run: () => {
+        close();
+        void appStore.checkForUpdatesSilently(true).then((notice) => {
+          if (notice && !notice.update_available) {
+            appStore.pushToast('success', `You are running the latest version (v${notice.current_version}).`);
+          }
+        });
+      },
+    },
+    {
+      id: 'act-sponsor',
+      label: '♡ Sponsor Strata Account Manager',
+      detail: 'Support open-source GPLv3 development',
+      run: () => {
+        close();
+        appStore.sponsorModalOpen = true;
+      },
+    },
+    ...THEME_PRESETS.map((p) => ({
+      id: `theme-${p.id}`,
+      label: `Theme: ${p.label}`,
+      detail: p.subtitle,
+      run: () => {
+        appStore.setThemePreset(p.id);
+        close();
+      },
+    })),
   ];
 
   let filtered = $derived.by(() => {
@@ -72,7 +105,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={close}>
-    <div class="palette" onclick={(e) => e.stopPropagation()}>
+    <div class="palette glass-modal" onclick={(e) => e.stopPropagation()}>
       <input
         class="palette-input"
         type="text"

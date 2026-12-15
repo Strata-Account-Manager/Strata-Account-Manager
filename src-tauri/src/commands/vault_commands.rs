@@ -1,7 +1,8 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-15): Silently evict orphaned cached account avatars in MediaCacheStore after vault_delete_accounts.
 //! - 1.0.8 (2026-12-15): Sync pipeline HBA session hooks on unlock/bulk-import/delete and deduplicate existing accounts when bulk-importing fresh cookies.
 //! - 1.0.7 (2026-12-15): Allow updating stored password and TOTP secret in vault_update_account_meta (zeroized, never logged).
 //! - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode lines in bulk account import so debug triggers reload cleanly and are never stored in vault.samv.
@@ -23,7 +24,10 @@ use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::importers::{ExternalJsonBundleImporter, LegacyRamJsonAndIniImporter};
 use sam_core::security::{SecretString, VaultUnlockKey};
-use sam_core::storage::{AtomicVaultStore, VaultRepository};
+use sam_core::storage::{
+    AtomicVaultStore, DEFAULT_MEDIA_CACHE_MAX_BYTES, MediaCacheStore, VaultRepository,
+};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -211,7 +215,23 @@ pub async fn vault_delete_accounts(
         }
     }
     let _ = state.device_sync.record_tombstones(&deleted_ids);
-    if !deleted_ids.is_empty() { trigger_sync_signal(app, &state, "accounts_deleted"); }
+    if !deleted_ids.is_empty() {
+        if let Ok(remaining) = store.list().await {
+            let active_keys: HashSet<String> = remaining
+                .into_iter()
+                .filter_map(|a| a.user_id)
+                .filter(|uid| *uid > 0)
+                .map(|uid| format!("u_{uid}"))
+                .collect();
+            let avatar_cache = MediaCacheStore::new(state.data_dir.join("cache").join("avatars"));
+            let _ = avatar_cache.evict_stale_and_unreferenced(
+                Some(&active_keys),
+                86_400,
+                DEFAULT_MEDIA_CACHE_MAX_BYTES,
+            );
+        }
+        trigger_sync_signal(app, &state, "accounts_deleted");
+    }
     Ok(SamCommandResponse::success(deleted_ids.len()))
 }
 

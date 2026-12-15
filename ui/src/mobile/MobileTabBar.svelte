@@ -1,12 +1,13 @@
 <!--
-  Native 5-tab iOS/Android bottom navigation bar with slide-up More sheet for secondary workspaces.
-  Fits cleanly on every screen width from 360px Android / 375px iPhone SE up to iPad Tablets with zero clipping.
-  @version 1.0.3
+  OS-Adaptive Mobile Bottom Navigation Bar:
+  - iOS: Detached Floating Liquid Glass Capsule Tab Bar respecting Home Indicator & >= 44pt targets.
+  - Android: Edge-to-Edge Material 3 Pill Tab Bar with >= 48dp touch targets (auto-hidden when keyboard opens).
+  @version 1.0.4
   Changelog:
-  - 1.0.3 (2026-12-15): Use theme-aware surface variables on tabbar and More bottom sheet for Clean Light theme readability.
-  - 1.0.2 (2026-12-15): Show red disconnect badge on Sync tab when disconnectedPeerCount > 0 and include Debug Lab inside More sheet when Debug Mode is active.
-  - 1.0.1 (2026-12-14): Add Android gesture/3-button bottom nav breathing room and explicit Material 48dp tab tap height without altering iOS layout.
-  - 1.0.0 (2026-12-14): Initial MobileTabBar with crisp inline SVG icons, safe-area home bar spacing, and slide-up More sheet.
+  - 1.0.4 (2026-12-15): Upgrade to iOS Detached Floating Liquid Glass Capsule Tab Bar & Android Material 3 Pill Tab Bar, placing Quick Join directly on the primary rail and Sign In & Import at top of More sheet.
+  - 1.0.3 (2026-12-15): Use theme-aware surface variables on tabbar and More bottom sheet.
+  - 1.0.2 (2026-12-15): Show red disconnect badge on Sync tab and include Debug Lab inside More sheet.
+  - 1.0.0 (2026-12-14): Initial MobileTabBar.
 -->
 <script lang="ts">
   import { appStore, type WorkspaceTab } from '../lib/stores/app-state.svelte';
@@ -16,9 +17,9 @@
 
   const secondaryTabs = $derived.by<Array<{ id: WorkspaceTab; title: string; subtitle: string }>>(() => {
     const base: Array<{ id: WorkspaceTab; title: string; subtitle: string }> = [
-      { id: 'servers', title: 'Servers & Outfits', subtitle: 'Public/VIP servers, Player Finder & batch avatar lookup' },
-      { id: 'proxies', title: 'Proxy Pool', subtitle: 'Per-account HTTP/SOCKS5 proxies & health check' },
-      { id: 'settings', title: 'Settings & Transfer', subtitle: 'Export/Import, Android slots, Sync & Theme' },
+      { id: 'signin', title: 'Sign In & Import', subtitle: 'All 6 Roblox methods: Password, Email OTP, Passkey, Quick Login, Cookie & Browser' },
+      { id: 'proxies', title: 'Proxy Pool', subtitle: 'Per-account HTTP/SOCKS5 proxies, latency probe & assignment' },
+      { id: 'settings', title: 'Settings & Transfer', subtitle: 'Themes, Android Multi-Package, 6-format Export/Import, Updates & Legal' },
       { id: 'console', title: 'Live Console', subtitle: 'Redacted runtime audit logs' },
     ];
     if (appStore.debugMode) {
@@ -28,7 +29,7 @@
   });
 
   const isMoreActive = $derived(
-    appStore.activeTab === 'servers' ||
+    appStore.activeTab === 'signin' ||
       appStore.activeTab === 'proxies' ||
       appStore.activeTab === 'settings' ||
       appStore.activeTab === 'console' ||
@@ -50,7 +51,7 @@
     onclick={() => (moreOpen = false)}
   >
     <div
-      class="sheet"
+      class="sheet glass-modal"
       role="dialog"
       aria-label="More Workspaces"
       tabindex="-1"
@@ -65,7 +66,7 @@
         <button type="button" class="close-btn" onclick={() => (moreOpen = false)}>Done</button>
       </div>
       <div class="sheet-list">
-        {#each secondaryTabs as item}
+        {#each secondaryTabs as item (item.id)}
           <button
             type="button"
             class="sheet-row"
@@ -84,84 +85,110 @@
   </div>
 {/if}
 
-<nav class="tabbar" class:android={deviceProfile.osPlatform === 'android'} aria-label="Mobile Navigation">
-  <button type="button" class="tab" class:active={appStore.activeTab === 'accounts'} onclick={() => go('accounts')}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M7 9h10M7 13h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-    <span>Vault</span>
-    {#if appStore.accounts.length > 0}
-      <em class="count">{appStore.accounts.length}</em>
-    {/if}
-  </button>
+<div class="tabbar-host" class:ios-floating={deviceProfile.osPlatform !== 'android'} class:android-dock={deviceProfile.osPlatform === 'android'}>
+  <nav
+    class="tabbar"
+    class:glass-dock={deviceProfile.osPlatform !== 'android'}
+    class:android={deviceProfile.osPlatform === 'android'}
+    aria-label="Mobile Navigation"
+  >
+    <button type="button" class="tab" class:active={appStore.activeTab === 'accounts'} onclick={() => go('accounts')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M7 9h10M7 13h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      <span>Vault</span>
+      {#if appStore.accounts.length > 0}
+        <em class="count">{appStore.accounts.length}</em>
+      {/if}
+    </button>
 
-  <button type="button" class="tab" class:active={appStore.activeTab === 'signin'} onclick={() => go('signin')}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-    <span>Sign In</span>
-  </button>
+    <button type="button" class="tab" class:active={appStore.activeTab === 'servers'} onclick={() => go('servers')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
+      <span>Quick Join</span>
+    </button>
 
-  <button type="button" class="tab" class:active={appStore.activeTab === 'tools'} onclick={() => go('tools')}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-4.8 4.8a1.5 1.5 0 0 0 2.1 2.1l4.8-4.8a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.1-2.1 2.3-2.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-    <span>Tools</span>
-  </button>
+    <button type="button" class="tab" class:active={appStore.activeTab === 'tools'} onclick={() => go('tools')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-4.8 4.8a1.5 1.5 0 0 0 2.1 2.1l4.8-4.8a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.1-2.1 2.3-2.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>Tools</span>
+    </button>
 
-  <button type="button" class="tab" class:active={appStore.activeTab === 'remote'} onclick={() => go('remote')}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M17 3v4h-4M7 21v-4h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>Sync</span>
-    {#if appStore.disconnectedPeerCount > 0}
-      <em class="count danger">{appStore.disconnectedPeerCount}</em>
-    {/if}
-  </button>
+    <button type="button" class="tab" class:active={appStore.activeTab === 'remote'} onclick={() => go('remote')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M17 3v4h-4M7 21v-4h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Sync</span>
+      {#if appStore.disconnectedPeerCount > 0}
+        <em class="count danger">{appStore.disconnectedPeerCount}</em>
+      {/if}
+    </button>
 
-  <button type="button" class="tab" class:active={isMoreActive || moreOpen} onclick={() => (moreOpen = !moreOpen)}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18" cy="12" r="1.8" fill="currentColor"/></svg>
-    <span>More</span>
-  </button>
-</nav>
+    <button type="button" class="tab" class:active={isMoreActive || moreOpen} onclick={() => (moreOpen = !moreOpen)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18" cy="12" r="1.8" fill="currentColor"/></svg>
+      <span>More</span>
+    </button>
+  </nav>
+</div>
 
 <style>
-  .tabbar {
-    flex-shrink: 0;
+  /* iOS Detached Floating Liquid Glass Capsule */
+  .tabbar-host.ios-floating {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0 max(14px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 35;
+  }
+
+  .tabbar-host.ios-floating .tabbar {
+    pointer-events: auto;
+    width: 100%;
+    max-width: 480px;
+    border-radius: 26px;
+    padding: 6px;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 2px;
-    padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px));
-    padding-left: max(6px, env(safe-area-inset-left, 0px));
-    padding-right: max(6px, env(safe-area-inset-right, 0px));
-    background: var(--sam-surface-elevated, var(--sam-surface));
-    border-top: 1px solid var(--sam-border-strong);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    z-index: 30;
+  }
+
+  /* Android Edge-to-Edge Material 3 Pill Dock */
+  .tabbar-host.android-dock {
+    flex-shrink: 0;
+    width: 100%;
+    z-index: 35;
   }
 
   .tabbar.android {
-    padding-top: 8px;
-    padding-bottom: max(12px, calc(10px + env(safe-area-inset-bottom, 0px)));
-  }
-
-  .tabbar.android .tab {
-    min-height: 48px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    padding: 8px max(8px, env(safe-area-inset-right, 0px)) max(12px, calc(10px + env(safe-area-inset-bottom, 0px))) max(8px, env(safe-area-inset-left, 0px));
+    background: var(--dock-bg);
+    border-top: 1px solid var(--rim-hover);
+    backdrop-filter: var(--blur-dock);
+    -webkit-backdrop-filter: var(--blur-dock);
   }
 
   .tab {
     position: relative;
-    height: 48px;
+    min-height: 48px;
     border: none;
-    border-radius: 12px;
+    border-radius: 18px;
     background: transparent;
-    color: var(--sam-muted);
+    color: var(--ink-2);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
-    padding: 0 2px;
+    padding: 4px 2px;
     cursor: pointer;
     min-width: 0;
+    transition: background 150ms ease, color 150ms ease;
   }
 
   .tab svg {
-    width: 21px;
-    height: 21px;
+    width: 20px;
+    height: 20px;
     flex-shrink: 0;
   }
 
@@ -173,14 +200,19 @@
   }
 
   .tab.active {
-    color: var(--sam-blue);
-    background: rgba(127, 178, 255, 0.12);
+    color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-rim);
+  }
+
+  .tabbar.android .tab.active {
+    border-radius: 999px;
   }
 
   .count {
     position: absolute;
-    top: 4px;
-    right: 14%;
+    top: 3px;
+    right: 12%;
     font-style: normal;
     font-size: 9.5px;
     font-weight: 700;
@@ -188,24 +220,24 @@
     height: 16px;
     padding: 0 4px;
     border-radius: 999px;
-    background: var(--sam-blue);
-    color: #050608;
+    background: var(--accent);
+    color: #060a12;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
   .count.danger {
-    background: var(--sam-red);
+    background: var(--crimson);
     color: #ffffff;
   }
 
   .sheet-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(5, 6, 8, 0.68);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    z-index: 50;
+    background: rgba(5, 7, 12, 0.68);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    z-index: 60;
     display: flex;
     align-items: flex-end;
   }
@@ -214,20 +246,20 @@
     width: 100%;
     max-width: 600px;
     margin: 0 auto;
-    background: var(--sam-surface-elevated, var(--sam-surface));
-    border-top: 1px solid var(--sam-border-strong);
-    border-radius: 22px 22px 0 0;
-    padding: 10px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+    border-radius: 24px 24px 0 0;
+    padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
     gap: 12px;
+    max-height: 82dvh;
+    overflow-y: auto;
   }
 
   .grabber {
     width: 38px;
     height: 4px;
     border-radius: 99px;
-    background: rgba(255, 255, 255, 0.22);
+    background: rgba(148, 163, 184, 0.35);
     margin: 0 auto;
   }
 
@@ -236,15 +268,16 @@
     justify-content: space-between;
     align-items: center;
     font-size: 15px;
+    color: var(--ink-1);
   }
 
   .close-btn {
     height: 32px;
-    padding: 0 12px;
+    padding: 0 13px;
     border-radius: 999px;
-    border: 1px solid var(--sam-border-strong);
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--sam-blue);
+    border: 1px solid var(--rim-hover);
+    background: var(--surface);
+    color: var(--accent);
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
@@ -259,10 +292,10 @@
   .sheet-row {
     width: 100%;
     padding: 13px 14px;
-    border-radius: 14px;
-    border: 1px solid var(--sam-border);
-    background: rgba(255, 255, 255, 0.03);
-    color: var(--sam-ink);
+    border-radius: 15px;
+    border: 1px solid var(--rim);
+    background: var(--surface);
+    color: var(--ink-1);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -272,8 +305,8 @@
   }
 
   .sheet-row.active {
-    border-color: rgba(127, 178, 255, 0.45);
-    background: rgba(127, 178, 255, 0.12);
+    border-color: var(--accent-rim);
+    background: var(--accent-soft);
   }
 
   .row-text {
@@ -283,6 +316,6 @@
     min-width: 0;
   }
   .row-text strong { font-size: 14px; }
-  .row-text span { font-size: 12px; color: var(--sam-muted); }
-  .chev { font-size: 20px; color: var(--sam-dim); flex-shrink: 0; }
+  .row-text span { font-size: 12px; color: var(--ink-2); }
+  .chev { font-size: 20px; color: var(--ink-3); flex-shrink: 0; }
 </style>

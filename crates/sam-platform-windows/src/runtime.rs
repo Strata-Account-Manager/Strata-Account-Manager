@@ -1,17 +1,20 @@
 //! Concrete `PlatformClientRuntime` implementation for Windows.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Support `ShareLinkFallback` and native `ShellExecuteW` protocol URI fallback when no local Roblox executable is detected.
 //! - 1.0.0 (2026-12-13): Initial WindowsPlatformRuntime wiring multi-instance, 773-Fix, DPAPI, channels, inspector, and window grid.
 
 use crate::{
     RobloxCookiesLockGuard, Win32MultiInstanceEngine, Win32ProcessInspector,
     WindowsClientChannelDetector, WindowsDpapiProtector, WindowsWindowGridManager,
+    open_windows_protocol_uri,
 };
 use sam_core::error::{SamError, SamResult};
 use sam_core::launcher::{
-    ClientChannelInfo, LaunchRequest, LaunchedSessionHandle, MultiInstanceStatus,
-    PlatformClientRuntime, RobloxLaunchUriBuilder, RunningSessionInfo, WindowRect,
+    ClientChannelInfo, LaunchRequest, LaunchTarget, LaunchedSessionHandle, MultiInstanceStatus,
+    PlatformClientRuntime, RobloxLaunchUriBuilder, RunningSessionInfo, UniversalDeepLinkBuilder,
+    WindowRect,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -77,24 +80,42 @@ impl PlatformClientRuntime for WindowsPlatformRuntime {
     }
 
     async fn launch_session(&self, request: &LaunchRequest) -> SamResult<LaunchedSessionHandle> {
+        if matches!(request.target, LaunchTarget::ShareLinkFallback { .. }) {
+            let bundle = UniversalDeepLinkBuilder::build(&request.target)?;
+            open_windows_protocol_uri(&bundle.universal_scheme_uri)?;
+            return Ok(LaunchedSessionHandle {
+                pid: 0,
+                account_id: request.account_id,
+                browser_tracker_id: request.browser_tracker_id.clone(),
+                channel_label: "windows_protocol_uri".to_owned(),
+                redacted_uri_preview: bundle.universal_scheme_uri,
+            });
+        }
+
         let built = RobloxLaunchUriBuilder::build_now(request)?;
         // Gracefully close any duplicate session holding the same BrowserTrackerID before spawning.
         let _ = Win32ProcessInspector::close_duplicate_tracker_sessions(
             &request.browser_tracker_id,
         );
 
-        let (exe_path, channel_label) = if let Some(explicit) = &request.preferred_executable {
-            (explicit.clone(), "custom".to_owned())
-        } else if let Some(first) = self
-            .discover_client_channels()
-            .into_iter()
-            .find(|c| c.available)
-        {
-            (first.executable_path, first.id)
+        let exe_and_channel = if let Some(explicit) = &request.preferred_executable {
+            Some((explicit.clone(), "custom".to_owned()))
         } else {
-            return Err(SamError::process_launch(
-                "No installed Roblox client executable (Official, Bloxstrap, or Fishstrap) was found",
-            ));
+            self.discover_client_channels()
+                .into_iter()
+                .find(|c| c.available)
+                .map(|first| (first.executable_path, first.id))
+        };
+
+        let Some((exe_path, channel_label)) = exe_and_channel else {
+            open_windows_protocol_uri(built.uri.expose_secret())?;
+            return Ok(LaunchedSessionHandle {
+                pid: 0,
+                account_id: request.account_id,
+                browser_tracker_id: request.browser_tracker_id.clone(),
+                channel_label: "windows_protocol_uri".to_owned(),
+                redacted_uri_preview: built.redacted_preview,
+            });
         };
 
         let child = Command::new(&exe_path)
