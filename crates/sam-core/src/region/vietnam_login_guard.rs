@@ -1,7 +1,8 @@
 //! Vietnam region login guard with English advisory and single-use override tokens.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Pass force_refresh=false to GeoIpProber::probe inside current_country_code.
 //! - 1.0.3 (2026-12-15): Add current_country_code helper for non-blocking session IP tagging and raw-cookie VPN-Jump Guard.
 //! - 1.0.2 (2026-12-14): Add issue_continue_anyway_batch supporting N-use single-batch overrides while preserving strict single-use behavior for single logins.
 //! - 1.0.1 (2026-12-13): Remove internal task, contract, and rule tags from doc comments.
@@ -124,7 +125,7 @@ impl VietnamLoginGuard {
     /// Returns the cached or probed two-letter ISO country code for `transport` without blocking login.
     pub async fn current_country_code(&self, transport: &ProbeTransport) -> Option<String> {
         self.prober
-            .probe(transport)
+            .probe(transport, false)
             .await
             .ok()
             .map(|obs| obs.country_code)
