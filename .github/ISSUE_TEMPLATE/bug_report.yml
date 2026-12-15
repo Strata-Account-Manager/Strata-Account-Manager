@@ -1,6 +1,7 @@
 # Structured Bug Report template for Strata Account Manager (SAM)
-# @version 1.0.0
+# @version 1.0.1
 # Changelog:
+# - 1.0.1 (2026-12-16): Update Tools Studio label to 26 Account Tools and add iOS (ARM64) option.
 # - 1.0.0 (2026-12-14): Initial structured GitHub Issue Form for reproducible bug reports.
 
 name: "🐛 Bug Report"
@@ -34,6 +35,7 @@ body:
         - "macOS (Intel / x64)"
         - "Linux (x64)"
         - "Android (ARM64)"
+        - "iOS (ARM64)"
         - "Other"
     validations:
       required: true
@@ -59,7 +61,7 @@ body:
         - "Vault / Encryption / Unlock"
         - "Sign-In Hub / Quick Sign-In / Cookie Import"
         - "Accounts Deck / Multi-Instance Launch"
-        - "Tools Studio (24 Account Tools)"
+        - "Tools Studio (26 Account Tools)"
         - "Proxy Pool / Loopback Bridge / Vietnam Login Guard"
         - "Servers Explorer / Player Finder / Bulk Avatar Inspector"
         - "Remote Loopback API / Mobile Companion"

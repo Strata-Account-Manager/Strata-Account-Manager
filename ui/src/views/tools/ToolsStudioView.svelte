@@ -1,7 +1,8 @@
 <!--
   26-Tool Account Automation Studio with in-view Target Account Selector and centered Popup Execution Modal.
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-16): Align mobile breakpoint to 860px and clamp search input and tool grid columns cleanly on narrow desktop windows.
   - 1.0.9 (2026-12-15): Use shared isStatusAgnosticTool & formatLoginSource helpers (unlocking formatted_text_export & copy_full_credentials), support 26th tool Open Multi-Browser (2+) min-2 enforcement, and polish narrow mobile filter bars.
   - 1.0.8 (2026-12-15): Clarify 0-live-accounts banner (local copy/Check Live remain available) and add toast feedback when cancelling an active batch job.
   - 1.0.7 (2026-12-15): Include copy_username, copy_password, and copy_credentials as status-agnostic local vault tools so expired UserPass accounts can still copy credentials safely.
@@ -288,7 +289,7 @@
   .picker-title { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
   .sel-pill { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: rgba(127, 178, 255, 0.15); color: var(--sam-blue); font-weight: 600; }
   .picker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .mini-search { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sam-border); background: var(--sam-bg); color: var(--sam-ink); font-size: 12px; width: 170px; }
+  .mini-search { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sam-border); background: var(--sam-bg); color: var(--sam-ink); font-size: 12px; flex: 1 1 160px; max-width: 240px; min-width: 120px; }
   .mini-btn { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sam-border); background: rgba(255, 255, 255, 0.05); color: var(--sam-ink); font-size: 11.5px; font-weight: 600; cursor: pointer; }
   .mini-btn:hover { background: var(--sam-surface-hover); }
   .empty-picker { margin: 0; font-size: 12.5px; color: var(--sam-muted); }
@@ -311,7 +312,7 @@
   .filters button.active { background: rgba(127, 178, 255, 0.16); border-color: rgba(127, 178, 255, 0.4); color: var(--sam-ink); }
   .mode-notice { padding: 9px 13px; border-radius: 10px; background: rgba(127, 178, 255, 0.08); border: 1px solid rgba(127, 178, 255, 0.28); font-size: 12px; color: var(--sam-muted); }
 
-  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(286px, 1fr)); gap: 12px; }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px; }
   .tool-card { background: var(--sam-surface); border: 1px solid var(--sam-border); border-radius: var(--sam-radius-md); padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; transition: opacity 0.15s ease, border-color 0.15s ease; }
   .tool-card.dimmed { opacity: 0.45; border-style: dashed; }
   .tool-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -329,7 +330,7 @@
   .run-btn:hover:not(:disabled) { background: var(--sam-blue); color: #050608; }
   .run-btn:disabled { cursor: not-allowed; opacity: 0.65; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .head { flex-direction: column; gap: 8px; }
     .mini-search { width: 100%; }

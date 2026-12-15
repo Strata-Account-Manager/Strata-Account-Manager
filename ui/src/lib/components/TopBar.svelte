@@ -1,8 +1,10 @@
 <!--
-  Desktop Top Header featuring the large ergonomic Hotbar, Quick Theme Switcher, live Region pill,
-  Sponsor trigger, Command Palette shortcut, and OS-native quick controls (Multi-Instance & Status Notch).
-  @version 1.0.5
+  Desktop Top Header featuring the large ergonomic 3-tier responsive Hotbar (>= 40px pills, 0% clipping
+  across 1920x1080 @100%/125%/150%, 1440x900, 1366x768, 1280x720, 1024x768, and 900x700 split-screen),
+  Quick Theme Switcher, live Region pill, Sponsor trigger, Command Palette shortcut, and OS quick controls.
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-16): Implement 3-tier Desktop Header responsive system (Wide >=1560px 1-row, Laptop 1340-1559px compact right actions preserving full Hotbar text at 1366x768 even with 9 Debug tabs, Compact Desktop 861-1339px clean 2-row centered Hotbar) and fix QuickThemeSwitcher compact prop.
   - 1.0.5 (2026-12-15): Upgrade to Strata Liquid Glass 68px top bar hosting the spacious 40px Hotbar, QuickThemeSwitcher, tasteful Sponsor button, and 1366x768-safe responsive compaction.
   - 1.0.4 (2026-12-15): Use theme-aware surface variable for light readability, sync notchOpen with runtimeSummary, and force cache-busting Geo-IP recheck on region pill click.
   - 1.0.3 (2026-12-14): Show macOS `⌘K` shortcut label and hide Windows-only Multi-Instance pill on macOS/Linux.
@@ -78,7 +80,7 @@
   }
 </script>
 
-<header class="desktop-header">
+<header class="desktop-header" class:has-debug-tab={appStore.debugMode}>
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">
       <span class="layer l1"></span>
@@ -107,7 +109,7 @@
   </nav>
 
   <div class="header-actions">
-    <QuickThemeSwitcher />
+    <QuickThemeSwitcher hideLabelBelow1560={true} />
 
     <button
       type="button"
@@ -136,7 +138,7 @@
       title="Support open-source development"
     >
       <span class="heart" aria-hidden="true">♡</span>
-      <span class="hide-compact-label">Sponsor</span>
+      <span class="act-label">Sponsor</span>
     </button>
 
     {#if showMultiInstance}
@@ -147,14 +149,15 @@
         onclick={toggleMultiInstance}
         title="Toggle native Multi-Instance support"
       >
-        <span class="hide-compact-label">Multi:</span>
+        <span class="act-label">Multi:</span>
+        <span class="compact-prefix" aria-hidden="true">M·</span>
         <strong>{appStore.multiInstance.enabled ? 'ON' : 'OFF'}</strong>
       </button>
     {/if}
 
     <button
       type="button"
-      class="ctrl-pill hide-tight"
+      class="ctrl-pill"
       class:active={notchOpen}
       onclick={toggleNotch}
       title="Toggle Floating Status Notch window"
@@ -175,7 +178,7 @@
 
 <style>
   .desktop-header {
-    height: 68px;
+    min-height: 68px;
     padding: 0 18px;
     display: flex;
     align-items: center;
@@ -196,6 +199,7 @@
     align-items: center;
     gap: 9px;
     flex-shrink: 0;
+    order: 1;
   }
 
   .brand-mark {
@@ -240,8 +244,9 @@
     border: 1px solid var(--rim);
   }
 
-  /* Large Ergonomic Hotbar (>= 40px pill items, crisp active frosted pill) */
+  /* Large Ergonomic Hotbar (>= 40px pill items, zero text clipping across all desktop widths) */
   .hotbar {
+    order: 2;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -255,9 +260,7 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .hotbar::-webkit-scrollbar {
-    display: none;
-  }
+  .hotbar::-webkit-scrollbar { display: none; }
 
   .hotbar-item {
     height: 40px;
@@ -270,7 +273,7 @@
     font-weight: 560;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     white-space: nowrap;
     flex-shrink: 0;
     cursor: pointer;
@@ -289,9 +292,7 @@
     box-shadow: var(--spec-strong), 0 3px 12px rgba(0, 0, 0, 0.18);
   }
 
-  .hotbar-item.debug-tab {
-    color: var(--amber);
-  }
+  .hotbar-item.debug-tab { color: var(--amber); }
   .hotbar-item.debug-tab.active {
     background: var(--amber-soft);
     border-color: var(--amber-rim-mid);
@@ -312,11 +313,14 @@
   }
 
   .header-actions {
+    order: 3;
     display: flex;
     align-items: center;
     gap: 7px;
     flex-shrink: 0;
   }
+
+  .compact-prefix { display: none; }
 
   .region-pill,
   .sponsor-pill,
@@ -347,11 +351,7 @@
     background: var(--surface-hover);
   }
 
-  .sponsor-pill .heart {
-    color: #f472b6;
-    font-size: 13px;
-  }
-
+  .sponsor-pill .heart { color: #f472b6; font-size: 13px; }
   .ctrl-pill.active {
     background: var(--accent-soft);
     border-color: var(--accent-rim);
@@ -364,51 +364,74 @@
     border-radius: 50%;
     background: var(--ink-3);
   }
-  .region-pill.warn {
-    border-color: var(--amber-rim-mid);
-    background: var(--amber-soft);
-    color: var(--amber);
-  }
-  .region-pill.warn .dot {
-    background: var(--amber);
-  }
-  .region-pill.safe {
-    border-color: var(--live-rim);
-    background: var(--live-soft);
-    color: var(--live);
-  }
-  .region-pill.safe .dot {
-    background: var(--live);
+  .region-pill.warn { border-color: var(--amber-rim-mid); background: var(--amber-soft); color: var(--amber); }
+  .region-pill.warn .dot { background: var(--amber); }
+  .region-pill.safe { border-color: var(--live-rim); background: var(--live-soft); color: var(--live); }
+  .region-pill.safe .dot { background: var(--live); }
+
+  kbd { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+
+  /* Tier B (1340px–1559px: 1366x768 laptop, 1440x900 macOS, 1920x1080 @125% = 1536px):
+     Compact right utility labels FIRST so all 8–9 Hotbar tabs render 100% full text at 40px height. */
+  @media (max-width: 1559px) and (min-width: 1340px) {
+    .desktop-header { padding: 0 14px; gap: 10px; }
+    .ver-pill, .act-label { display: none; }
+    .compact-prefix { display: inline; opacity: 0.72; }
+    .sponsor-pill { width: 34px; padding: 0; justify-content: center; }
+    .region-pill, .ctrl-pill, .cmd-pill { padding: 0 9px; gap: 5px; }
+    .header-actions { gap: 5px; }
+    .hotbar-item { padding: 0 12px; font-size: 13px; gap: 5px; }
   }
 
-  kbd {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--ink-2);
-  }
-
-  /* Ergonomic laptop 1366x768 & 1280x720 adaptation: zero horizontal overflow while keeping Hotbar spacious */
-  @media (max-width: 1340px) {
+  /* Tier C (861px–1339px: 1280x720, 1920x1080 @150%, 1024x768, 900x700 split-screen, or 9 Debug tabs <=1420px):
+     Clean 2-row frosted header — Row 1 Brand + Actions, Row 2 full-width centered 40px Hotbar with 0% clipping. */
+  @media (max-width: 1339px) {
     .desktop-header {
-      padding: 0 14px;
-      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 14px 10px;
+      gap: 8px 12px;
+    }
+    .brand-cluster { order: 1; }
+    .header-actions { order: 2; margin-left: auto; }
+    .hotbar {
+      order: 3;
+      flex: 1 0 100%;
+      justify-content: center;
+      border-radius: 16px;
+      padding: 4px 6px;
     }
     .hotbar-item {
+      height: 40px;
       padding: 0 11px;
       font-size: 13px;
       gap: 5px;
     }
-    .hide-compact-label {
-      display: none;
+  }
+
+  @media (max-width: 1420px) {
+    .desktop-header.has-debug-tab {
+      flex-wrap: wrap;
+      padding: 8px 14px 10px;
+      gap: 8px 12px;
     }
-    .ver-pill {
-      display: none;
+    .desktop-header.has-debug-tab .brand-cluster { order: 1; }
+    .desktop-header.has-debug-tab .header-actions { order: 2; margin-left: auto; }
+    .desktop-header.has-debug-tab .hotbar {
+      order: 3;
+      flex: 1 0 100%;
+      justify-content: center;
+      border-radius: 16px;
+      padding: 4px 6px;
     }
   }
 
-  @media (max-width: 1120px) {
-    .hide-tight {
-      display: none;
+  @media (max-width: 1020px) {
+    .hotbar-item {
+      padding: 0 9px;
+      font-size: 12.5px;
+      gap: 4px;
     }
+    .act-label { display: none; }
+    .sponsor-pill { width: 34px; padding: 0; justify-content: center; }
   }
 </style>

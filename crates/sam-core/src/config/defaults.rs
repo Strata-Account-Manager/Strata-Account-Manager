@@ -1,7 +1,8 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-16): Register browser.external_chromium_path and browser.auto_import_profile_extensions config defaults.
 //! - 1.0.8 (2026-12-15): Delegate network and Geo-IP defaults to network_and_region_defaults.rs (TTL 30s, system proxy support, IPv4 preference, tertiary consensus provider).
 //! - 1.0.7 (2026-12-15): Default maintenance.cookie_refresh_enabled to false on mobile platforms (Android/iOS) to prevent 4G/cellular cross-IP session invalidation on PC-minted cookies.
 //! - 1.0.6 (2026-12-15): Register debug.mode_enabled boolean key (default false) so Debug Lab state persists cleanly across reloads and restarts on all 5 OSes.
@@ -263,6 +264,16 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
         bool_desc(
             "debug.mode_enabled",
             "Persists opt-in SAM Debug Lab Mode activation across reloads and restarts.",
+            false,
+        ),
+        str_desc(
+            "browser.external_chromium_path",
+            "Optional custom Chromium-family browser executable path for external extension sessions (blank = auto-select best compatible browser).",
+            "",
+        ),
+        bool_desc(
+            "browser.auto_import_profile_extensions",
+            "Automatically promotes newly installed Chrome Web Store extensions from isolated Chromium profiles into SAMData/Extensions/ after browser exit.",
             false,
         ),
     ]);

@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-16): Fix fresh temporary profile fallback bug in launchExternalBrowser (no longer hijacks accounts[0]), mount full ExtensionsManagerCard with Chrome 137+ awareness, clarify Native WebView vs External Chromium, and refine 1040px/860px responsive breakpoints.
   - 1.0.9 (2026-12-15): Support all 6 official Roblox sign-in methods (Username/Email/Phone + Password, Email One-Time Code, Passkey, Quick Login, Cookie, Isolated Browser) and replace static region badge with live clickable Exit IP region status.
   - 1.0.8 (2026-12-15): Document HBA Bound vs Raw Cookie session protection and 1-click Re-bind HBA workflow in Cookie Login notice.
   - 1.0.7 (2026-12-15): Surface instant 1-click Open Browser (Auto-Capture) recovery card when Roblox /v2/login requests Proof-of-Work or CAPTCHA, and auto-open 2FA queue on real 2SV challenges.
@@ -18,6 +19,7 @@
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { isAccountOperational } from '../../lib/utils/clipboard';
   import { deviceProfile } from '../../mobile/device-profile.svelte';
+  import ExtensionsManagerCard from '../../lib/components/ExtensionsManagerCard.svelte';
 
   let liveAccounts = $derived(appStore.accounts.filter(isAccountOperational));
 
@@ -304,25 +306,18 @@
   }
 
   async function launchExternalBrowser() {
-    const targetId = browserAccountId || appStore.accounts[0]?.account_id || crypto.randomUUID();
-    const res = await samApi.authLaunchExternalChromium(targetId, selectedChromium || undefined);
-    if (res.ok) {
-      appStore.pushToast('success', `Launched isolated external Chromium (PID ${res.data}).`);
-    } else {
-      appStore.pushToast('error', res.error?.message ?? 'Failed launching external browser.');
-    }
-  }
-
-  async function syncExtensionsNow() {
-    const res = await samApi.authSyncExtensionsFolder();
-    if (res.ok && res.data) {
-      appStore.pushToast(
-        'success',
-        `Extensions synced: ${res.data.active_dirs.length} active (${res.data.unpacked_count} unpacked, ${res.data.removed_count} cleaned).`,
-      );
-    } else {
-      appStore.pushToast('error', res.error?.message ?? 'Extension sync failed.');
-    }
+    const chosen = appStore.accounts.find((a) => a.account_id === browserAccountId);
+    const targetId = chosen?.account_id || crypto.randomUUID();
+    const startUrl =
+      chosen && isAccountOperational(chosen)
+        ? 'https://www.roblox.com/home'
+        : 'https://www.roblox.com/login';
+    await appStore.openExternalChromiumBrowser(
+      targetId,
+      selectedChromium || undefined,
+      startUrl,
+      browserProxyId || undefined,
+    );
   }
 
   async function importBulk() {
@@ -649,8 +644,8 @@
     {:else if activeMethod === 'browser'}
       <div class="split-cards">
         <div class="sub-card">
-          <h2>Passkey &amp; Isolated Native WebView Login</h2>
-          <p class="sub">Supports Windows Hello, Touch ID, Face ID, Android Passkeys, Hardware Security Keys, and standard browser sign-in with automatic login-method detection and HBA P-256 binding.</p>
+          <h2>Passkey &amp; Isolated Native WebView</h2>
+          <p class="sub">Lightweight OS WebView with Windows Hello / Touch ID / Face ID / Passkeys, automatic HBA P-256 binding, and instant cookie auto-capture (does not load Chrome extensions).</p>
           <select class="input" bind:value={browserAccountId}>
             <option value="">Fresh temporary profile / New account</option>
             {#each appStore.accounts as acc}
@@ -677,18 +672,11 @@
 
         {#if !deviceProfile.isNativeMobile}
           <div class="sub-card">
-            <h2>External Chromium &amp; CRX2/CRX3 Extension Sync</h2>
-            <p class="sub">Launch Chrome, Edge, or Brave with isolated <code>--user-data-dir</code> and 1-to-1 synced extensions from <code>SAMData/Extensions/</code> (syncs storage safely only after browser exit).</p>
-            <select class="input" bind:value={selectedChromium}>
-              <option value="">Auto-detect installed Chrome / Edge / Brave ({appStore.externalBrowsers.length} found)</option>
-              {#each appStore.externalBrowsers as b}
-                <option value={b}>{b}</option>
-              {/each}
-            </select>
-            <div class="btn-row">
-              <button type="button" class="btn primary" onclick={launchExternalBrowser}>Launch External Browser</button>
-              <button type="button" class="btn ghost" onclick={syncExtensionsNow}>Sync Extensions Folder</button>
-            </div>
+            <ExtensionsManagerCard
+              bind:selectedBrowser={selectedChromium}
+              showLaunchButton={true}
+              onLaunchBrowser={() => void launchExternalBrowser()}
+            />
           </div>
         {/if}
       </div>
@@ -798,7 +786,7 @@
 
   .split-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: 20px;
   }
 
@@ -916,7 +904,14 @@
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
 
-  @media (max-width: 820px) {
+  @media (max-width: 1040px) {
+    .panel-grid {
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+  }
+
+  @media (max-width: 860px) {
     .signin-shell { padding: 14px 12px 24px; gap: 14px; }
     .hero-bar { flex-direction: column; gap: 8px; }
     .hero-bar h1 { font-size: 19px; }

@@ -1,7 +1,8 @@
-//! Single-account Tauri IPC dispatcher delegating cleanly to `tool_executor` for all 24 tools.
+//! Single-account Tauri IPC dispatcher delegating cleanly to `tool_executor` for all 26 tools.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-16): Update module header tool count to 26 built-in tools.
 //! - 1.0.5 (2026-12-15): Trigger instant multi-device sync signal after single-account tool execution updates account state.
 //! - 1.0.4 (2026-12-14): Emit sam://vault-updated after single tool execution so updated statuses, display names, Robux, or expired 401 flags sync immediately.
 //! - 1.0.3 (2026-12-14): Queue any Roblox 2FA/challenge into SamAppState::pending_challenges via capture_pending_challenge_if_any.

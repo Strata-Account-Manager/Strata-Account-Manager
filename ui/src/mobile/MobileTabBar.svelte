@@ -2,8 +2,9 @@
   OS-Adaptive Mobile Bottom Navigation Bar:
   - iOS: Detached Floating Liquid Glass Capsule Tab Bar respecting Home Indicator & >= 44pt targets.
   - Android: Edge-to-Edge Material 3 Pill Tab Bar with >= 48dp touch targets (auto-hidden when keyboard opens).
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Refine 360px/375px 5-tab spacing and landscape phone vertical height while strictly preserving >= 44pt (iOS) / >= 48dp (Android) hit targets.
   - 1.0.4 (2026-12-15): Upgrade to iOS Detached Floating Liquid Glass Capsule Tab Bar & Android Material 3 Pill Tab Bar, placing Quick Join directly on the primary rail and Sign In & Import at top of More sheet.
   - 1.0.3 (2026-12-15): Use theme-aware surface variables on tabbar and More bottom sheet.
   - 1.0.2 (2026-12-15): Show red disconnect badge on Sync tab and include Debug Lab inside More sheet.
@@ -318,4 +319,22 @@
   .row-text strong { font-size: 14px; }
   .row-text span { font-size: 12px; color: var(--ink-2); }
   .chev { font-size: 20px; color: var(--ink-3); flex-shrink: 0; }
+
+  @media (max-width: 375px) {
+    .tabbar-host.ios-floating {
+      padding-left: max(8px, env(safe-area-inset-left, 0px));
+      padding-right: max(8px, env(safe-area-inset-right, 0px));
+    }
+    .tabbar-host.ios-floating .tabbar { padding: 4px; }
+    .tabbar.android { gap: 2px; padding-left: max(4px, env(safe-area-inset-left, 0px)); padding-right: max(4px, env(safe-area-inset-right, 0px)); }
+    .tab span { font-size: 10px; }
+    .count { right: 6%; }
+  }
+
+  @media (max-height: 500px) and (orientation: landscape) {
+    .tabbar-host.ios-floating { padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px)); }
+    .tabbar.android { padding-top: 4px; padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
+    .tab { min-height: 44px; flex-direction: row; gap: 5px; }
+    .tabbar.android .tab { min-height: 48px; }
+  }
 </style>

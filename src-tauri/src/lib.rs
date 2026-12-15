@@ -1,7 +1,9 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.20
+//! @version 1.0.22
 //! Changelog:
+//! - 1.0.22 (2026-12-16): Wire extension_profile_commands into invoke_handler.
+//! - 1.0.21 (2026-12-16): Bootstrap SAMData/Extensions/README.txt on desktop startup and register extension_commands and external_chromium_commands.
 //! - 1.0.20 (2026-12-15): Register media_commands (avatars + Top 20 playing), servers_resolve_join_link, mobile_dispatch_launch_target, system_check_update_notice, and system_open_external_url.
 //! - 1.0.19 (2026-12-15): Register Email OTP sign-in, Open Multi-Browser (2+), 5-OS Export Accounts picker, Creator Experience Picker, and current Birthdate commands.
 //! - 1.0.18 (2026-12-15): Register challenge_commands::challenge_refresh for live 2FA challenge renewal.
@@ -33,7 +35,8 @@ pub mod state;
 use crate::commands::{
     auth_commands, auth_login_commands, challenge_commands, debug_commands, debug_sim_commands,
     desktop_integration_commands, email_otp_commands, experience_picker_commands,
-    file_export_dialog, launcher_commands, maintenance_runtime, media_commands,
+    extension_commands, extension_profile_commands, external_chromium_commands, file_export_dialog,
+    launcher_commands, maintenance_runtime, media_commands,
     mobile_launch_commands, multi_browser_commands, outfit_commands, proxy_commands,
     quick_login_commands, servers_commands, sync_commands, sync_runtime, system_commands,
     tools_batch_commands, tools_commands, tools_dispatch_commands, transfer_commands,
@@ -84,6 +87,12 @@ pub fn run() {
     let builder = builder
         .setup(|app| {
             let data_dir = resolve_portable_data_dir(app);
+            #[cfg(desktop)]
+            {
+                let _ = sam_core::extensions::ExtensionReadmeBootstrap::ensure_dir_with_readme(
+                    &data_dir.join("Extensions"),
+                );
+            }
             let app_state = SamAppState::initialize(data_dir)
                 .map_err(|err| std::io::Error::other(err.message().to_owned()))?;
             app_state.spawn_audit_mirror();
@@ -125,8 +134,15 @@ pub fn run() {
             quick_login_commands::auth_approve_quick_login,
             auth_login_commands::auth_login_credentials,
             auth_login_commands::auth_login_cookie,
-            auth_login_commands::auth_launch_external_chromium,
-            auth_login_commands::auth_sync_extensions_folder,
+            external_chromium_commands::auth_launch_external_chromium,
+            extension_commands::auth_sync_extensions_folder,
+            extension_commands::extensions_get_status,
+            extension_commands::extensions_add_links,
+            extension_commands::extensions_open_folder,
+            extension_profile_commands::extensions_scan_profile_installed,
+            extension_profile_commands::extensions_import_from_profile,
+            extension_profile_commands::extensions_pick_custom_browser,
+            extension_profile_commands::extensions_clear_custom_browser,
             // Servers, VIP/Invite Links, Top 20 Playing, Player Finder, Universe Sub-Places & Outfits
             servers_commands::servers_fetch_list,
             servers_commands::servers_probe_region_ping,

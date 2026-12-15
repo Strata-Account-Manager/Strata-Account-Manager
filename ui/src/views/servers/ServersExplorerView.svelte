@@ -3,8 +3,9 @@
   - Top 20 Most-Playing Experiences (silent 1-hour client-side cache + auto-evicted 150x150 icons + 1-click 5-OS Deep Link Join)
   - 1-Field Join by Link (VIP Private Server & Experience Invite links — zero Place ID / Universe ID required!)
   - Public Servers, Player Finder, Universe Sub-Places, and Batch Outfit/Avatar Inspector
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-16): Align mobile breakpoint to 860px and allow wide input to flex smoothly without clipping.
   - 1.0.9 (2026-12-15): Add Top 20 Playing silent-cached sub-tab with copyright notice, upgrade Join by Link to strictly 1 single link field supporting VIP + ExperienceInvite via serversResolveJoinLink, and wire 1-click 5-OS Deep Link launching across all tabs.
   - 1.0.8 (2026-12-15): Warn cleanly when Place ID is empty on server load and disable VIP action buttons while busy.
   - 1.0.4 (2026-12-14): Upgrade Outfit & Avatar Inspector to multi-account batch lookup.
@@ -758,7 +759,7 @@
   .match-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 
   .input { height: 38px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--rim); background: var(--well); color: var(--ink-1); font-size: 13px; }
-  .input.wide { flex: 1; min-width: 240px; }
+  .input.wide { flex: 1 1 200px; min-width: 0; }
   .list { display: flex; flex-direction: column; gap: 7px; max-height: 380px; overflow-y: auto; }
   .list-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 11px; background: var(--well); border: 1px solid var(--rim); font-size: 12.5px; }
   .result-box { padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--accent-rim); font-size: 12.5px; color: var(--ink-1); }
@@ -790,7 +791,7 @@
   .err-msg { margin: 0; font-size: 12px; color: var(--crimson); }
   .copy-btn { align-self: center; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .panel { padding: 14px; }
     .input, .input.wide { min-width: 0; width: 100%; }

@@ -1,8 +1,9 @@
 <!--
   English warning popup modal shown when a password-dependent tool (such as Copy Password or Change Password)
   is invoked on an account signed in via Cookie, Quick Login, or Browser Interactive session.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.5 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.4 (2026-12-15): Format actual_login_source cleanly across all 6 Roblox login methods and enforce viewport max-height scrollability.
   - 1.0.3 (2026-12-15): Add Escape key dismissal to ToolWarningModal.
@@ -136,7 +137,7 @@
     cursor: pointer;
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .overlay { padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
     .modal-card { padding: 18px; border-radius: 18px; }
     .details { grid-template-columns: 1fr; }

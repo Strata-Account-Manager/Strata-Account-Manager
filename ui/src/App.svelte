@@ -1,7 +1,8 @@
 <!--
   Root responsive application shell for Strata Account Manager (SAM).
-  @version 1.0.12
+  @version 1.0.13
   Changelog:
+  - 1.0.13 (2026-12-16): Align responsive stage breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.12 (2026-12-15): Adopt full-width Strata Liquid Glass desktop shell with TopBar Hotbar (removing legacy sidebar), mount SponsorModal and UpdateAvailableModal globally.
   - 1.0.11 (2026-12-15): Render cross-OS fullscreen reload overlay during Debug Lab mode transitions and remove duplicated mobile media CSS block.
   - 1.0.10 (2026-12-15): Mount ConfirmActionModal, hydrate persisted theme preset on startup, add amber Debug Lab top ribbon, and route opt-in DebugLabView workspace.
@@ -200,7 +201,7 @@
     overflow: hidden;
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .workspace-body {
       flex-direction: column-reverse;
     }

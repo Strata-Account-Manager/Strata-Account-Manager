@@ -1,7 +1,8 @@
 <!--
   Redesigned sleek Dark Minimalist encrypted Vault unlock screen with Master Password (Argon2id) and Windows DPAPI modes.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.4 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the desktop vault unlock card.
   - 1.0.3 (2026-12-15): Use dynamic OS keyringLabel in empty-password error, mark master password data-no-persist, and replace hardcoded dark surfaces for Clean Light compatibility.
   - 1.0.2 (2026-12-14): Show OS-accurate keystore label (iOS Keychain / Android Keystore / macOS Keychain / Linux Secret Service / Windows DPAPI) and make lock screen touch-scrollable on compact mobile viewports.
@@ -324,7 +325,7 @@
     line-height: 1.45;
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .lock-stage {
       padding: 14px 12px 24px;
       align-content: start;

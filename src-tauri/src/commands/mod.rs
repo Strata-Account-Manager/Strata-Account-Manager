@@ -1,7 +1,9 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.14
+//! @version 1.0.16
 //! Changelog:
+//! - 1.0.16 (2026-12-16): Register extension_profile_commands for profile extension import and custom Chromium picker.
+//! - 1.0.15 (2026-12-16): Register extension_commands and external_chromium_commands for full Chromium extension management and Chrome 137+ CDP handling.
 //! - 1.0.14 (2026-12-15): Register media_commands and update_and_links_commands for silent avatars/Top 20 charts, GitHub update notices, and 5-OS external URL opening.
 //! - 1.0.13 (2026-12-15): Register account_upsert_dedup, email_otp_commands, experience_picker_commands, file_export_dialog, multi_browser_commands, and tool_executor_creator.
 //! - 1.0.12 (2026-12-15): Register challenge_dto module for interactive 2FA challenge DTOs.
@@ -27,6 +29,9 @@ pub mod debug_sim_commands;
 pub mod desktop_integration_commands;
 pub mod email_otp_commands;
 pub mod experience_picker_commands;
+pub mod extension_commands;
+pub mod extension_profile_commands;
+pub mod external_chromium_commands;
 pub mod file_export_dialog;
 pub mod launcher_commands;
 pub mod maintenance_runtime;

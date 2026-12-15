@@ -1,7 +1,8 @@
 <!--
   Multi-Device E2E Sync, Mobile Companion QR Pairing, and hardened Local Loopback HTTP API hub.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.3 (2026-12-15): Hydrate active Loopback API state & paired companion devices on mount so switching tabs never resets server toggle status.
   - 1.0.2 (2026-12-14): Clamp grid minimum width and stack inputs/permissions cleanly below 820px for mobile viewports.
   - 1.0.1 (2026-12-14): Mount full DeviceSyncPanel for multi-device LAN pairing, Two-Way / directional One-Way sync, cross-network E2E relay, and unpair controls.
@@ -237,7 +238,7 @@
     cursor: pointer;
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
     .card { padding: 14px; }

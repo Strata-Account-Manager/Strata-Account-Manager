@@ -1,7 +1,8 @@
 //! Desktop integration Tauri commands for Start with Windows, external browser discovery, and Explorer state persistence.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-16): Wire system_discover_external_browsers to ChromiumBrowserDiscovery ranked list respecting custom browser path.
 //! - 1.0.2 (2026-12-14): Support Start-at-Login autostart natively on Windows (HKCU Run), macOS (LaunchAgent), and Linux (XDG .desktop).
 //! - 1.0.1 (2026-12-14): Add atomic SAMData/explorer_state.json load/save commands for auto-persisting Servers & Universe Explorer inputs.
 //! - 1.0.0 (2026-12-13): Split desktop integration commands (HKCU autostart and external Chromium discovery) into a dedicated module.
@@ -108,12 +109,19 @@ pub async fn system_set_autostart(
     }
 }
 
-/// Lists detected external Chromium browsers (Chrome, Edge, Brave) for isolated profile sessions.
+/// Lists detected external Chromium browsers ranked by extension compatibility.
 #[tauri::command]
-pub async fn system_discover_external_browsers() -> Result<SamCommandResponse<Vec<String>>, ()> {
-    let list = crate::browser::ExternalChromiumLauncher::discover_browsers()
+pub async fn system_discover_external_browsers(
+    state: State<'_, SamAppState>,
+) -> Result<SamCommandResponse<Vec<String>>, ()> {
+    let custom = {
+        let cfg = state.config.read().await;
+        cfg.get_str("browser.external_chromium_path").unwrap_or("").to_owned()
+    };
+    let custom_opt = if custom.trim().is_empty() { None } else { Some(custom.as_str()) };
+    let list = crate::browser::ExternalChromiumLauncher::discover_browsers(custom_opt)
         .into_iter()
-        .map(|p| p.display().to_string())
+        .map(|b| b.path)
         .collect();
     Ok(SamCommandResponse::success(list))
 }

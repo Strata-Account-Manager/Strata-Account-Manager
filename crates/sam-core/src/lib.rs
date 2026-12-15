@@ -1,7 +1,8 @@
 //! Strata Account Manager (`SAM`) platform-agnostic core library.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-16): Export platform-agnostic browser extensions management module (`extensions`).
 //! - 1.0.5 (2026-12-13): Wire launcher, remote loopback/pairing API, and signed auto-updater modules.
 //! - 1.0.4 (2026-12-13): Wire account tools suite, BatchToolRunner, maintenance scheduler, and ToolRegistry.
 //! - 1.0.3 (2026-12-13): Wire proxy engine and unified Roblox HTTP API pipeline modules.
@@ -19,6 +20,8 @@ pub mod config;
 pub mod diagnostics;
 /// Structured typed error catalog and redaction-safe UI error payloads.
 pub mod error;
+/// Platform-agnostic Chromium browser extension manager, CRX/ZIP unpacker, and two-way storage sync.
+pub mod extensions;
 /// Legacy migration importers for external account and proxy formats.
 pub mod importers;
 /// Cross-platform client launcher contracts, URI builder, and batch coordinator.

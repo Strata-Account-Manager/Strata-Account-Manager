@@ -1,8 +1,9 @@
 <!--
   Desktop Slide-Over Frosted Glass Account Inspector Drawer displaying real avatar, status rim badge,
   login method & HBA provenance, Saved Place/Job quick launch, and direct account actions.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-16): Add Open External Chromium (Extensions) action button and position compact drawer absolutely inside .vault-layout so 2-row TopBar and Debug ribbon never overlap.
   - 1.0.0 (2026-12-15): Initial AccountInspectorDrawer for Desktop Vault inspection with zero clutter.
 -->
 <script lang="ts">
@@ -120,7 +121,21 @@
           class="btn-cta full"
           onclick={() => appStore.openAccountBrowser(account.account_id, account.username)}
         >
-          {isLive ? 'Open Isolated Browser' : 'Verify Account in Browser'}
+          {isLive ? 'Open Isolated WebView' : 'Verify Account in WebView'}
+        </button>
+
+        <button
+          type="button"
+          class="btn-glass full"
+          onclick={() =>
+            appStore.openExternalChromiumBrowser(
+              account.account_id,
+              undefined,
+              isLive ? 'https://www.roblox.com/home' : 'https://www.roblox.com/login',
+            )}
+          title="Opens Chromium/Edge/Brave with synced SAMData/Extensions/ and 2-way storage sync"
+        >
+          Open External Chromium (Extensions)
         </button>
 
         <div class="btn-row">
@@ -322,11 +337,12 @@
 
   @media (max-width: 1120px) {
     .inspector {
-      position: fixed;
-      top: 68px;
+      position: absolute;
+      top: 0;
       right: 0;
       bottom: 0;
       z-index: 45;
+      max-width: min(320px, 92vw);
     }
   }
 </style>

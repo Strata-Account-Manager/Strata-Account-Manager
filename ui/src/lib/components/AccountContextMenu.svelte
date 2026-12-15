@@ -1,14 +1,16 @@
 <!--
   Grouped Account Context Menu (Desktop right-click popup clamped to viewport; Mobile Bottom Action Sheet).
   Invokes existing SAM tools and store actions directly without duplicating tool logic.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-16): Add desktop-only Open External Chromium (Extensions) action per account and align mobile sheet media breakpoint to 860px.
   - 1.0.0 (2026-12-15): Initial AccountContextMenu supporting all 26 built-in tools, Open Browser / Verify Account, Open Multi-Browser (2+), Edit, and Delete across Desktop and Mobile.
 -->
 <script lang="ts">
   import type { AccountViewDto } from '../api/tauri-client';
   import { appStore } from '../stores/app-state.svelte';
   import { isAccountLive } from '../utils/login-source-labels';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   interface Props {
     open: boolean;
@@ -88,6 +90,14 @@
     const acc = targetAccount;
     onClose();
     void appStore.openAccountBrowser(acc.account_id, acc.username);
+  }
+
+  function openExternalChromium() {
+    if (!targetAccount) return;
+    const acc = targetAccount;
+    const url = isAccountLive(acc) ? 'https://www.roblox.com/home' : 'https://www.roblox.com/login';
+    onClose();
+    void appStore.openExternalChromiumBrowser(acc.account_id, undefined, url);
   }
 
   function triggerCopyAction(kind: 'username' | 'password' | 'credentials' | 'full') {
@@ -221,6 +231,12 @@
             <span>{targetIsLive ? 'Open Browser (Logged In)' : 'Verify Account'}</span>
             <span class="tag">{targetIsLive ? 'Live' : 'Sign In'}</span>
           </button>
+          {#if !deviceProfile.isNativeMobile && !isMobileSheet}
+            <button type="button" class="ctx-item" role="menuitem" onclick={openExternalChromium}>
+              <span>Open External Chromium (Extensions)</span>
+              <span class="tag">CRX</span>
+            </button>
+          {/if}
           <button type="button" class="ctx-item" role="menuitem" onclick={() => triggerCopyAction('username')}>
             <span>Copy Username{multiSelected ? ` (${effectiveIds.length})` : ''}</span>
           </button>
@@ -466,7 +482,7 @@
     color: var(--sam-amber);
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .ctx-backdrop {
       background: rgba(5, 6, 8, 0.72);
       backdrop-filter: blur(8px);

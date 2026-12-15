@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Add official Discord Community quick link inside About, Legal & Third-Party Media Notice card.
   - 1.0.4 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates toggle & manual check, and include Third-Party Media Copyright Notice in About card.
   - 1.0.3 (2026-12-15): Add Auto Cookie Refresh (>20d), Use System VPN / Proxy toggle, and RAMTheme.ini import for full 5-OS feature parity on iOS & Android.
   - 1.0.2 (2026-12-15): Show Debug Lab exit button in Mobile Settings only when Debug Mode is active (entered via !debugmode activemode).
@@ -38,6 +39,15 @@
     const res = await samApi.mobileListAndroidSlots();
     if (res.ok && res.data) androidSlots = res.data;
   });
+
+  const DISCORD_URL = 'https://discord.com/invite/nhgSPAjbrb';
+
+  async function openExternal(url: string) {
+    const res = await samApi.systemOpenExternalUrl(url);
+    if (!res.ok || res.data === false) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
 
   async function checkUpdatesManual() {
     const notice = await appStore.checkForUpdatesSilently(true);
@@ -245,6 +255,9 @@
     <p class="sub">Version: <strong>SAM v{appStore.runtimeSummary?.version ?? '0.1.0'}</strong> · GNU GPLv3</p>
     <p class="disc">{EN.brand.disclaimer}</p>
     <p class="disc">{EN.brand.mediaCopyrightNotice}</p>
+    <button type="button" class="btn ghost" onclick={() => void openExternal(DISCORD_URL)}>
+      Join Official Discord Community
+    </button>
   </article>
 </section>
 

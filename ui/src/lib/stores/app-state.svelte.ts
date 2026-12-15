@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.13
+ * @version 1.0.14
  * Changelog:
+ * - 1.0.14 (2026-12-16): Add reactive extensionsStatus, Chrome 137+ lastExtensionWarning banner state, refreshExtensionsStatus, and VietnamGuard-enforced openExternalChromiumBrowser.
  * - 1.0.13 (2026-12-15): Add reactive themePreset, live deviceName for dynamic greetings, silent 150x150 accountAvatars cache, SponsorModal, one-time-per-version GitHub UpdateAvailableModal state, and 5-OS universal launchGameUniversal dispatcher.
  * - 1.0.12 (2026-12-15): Silence yellow toasts on sync offline errors (console + Live Console only), add focus/online debounced VPN region refresh, add openMultiBrowser + expectedLoginSource forwarding, and hold RAM-only pendingPasswordTargets for Security Key handoff.
  * - 1.0.11 (2026-12-15): Forward optional rebindHba parameter through openAccountBrowser and VietnamLoginGuard retry callbacks.
@@ -29,6 +30,7 @@ import {
   type ChallengeReplayResultDto,
   type ClientChannelInfo,
   type ConfigItemDto,
+  type ExtensionsStatusDto,
   type MultiInstanceStatus,
   type PendingChallengeDto,
   type ProxyViewDto,
@@ -149,6 +151,8 @@ class SamAppStore {
   cookies773Locked = $state(false);
   autostartEnabled = $state(false);
   externalBrowsers = $state<string[]>([]);
+  extensionsStatus = $state<ExtensionsStatusDto | null>(null);
+  lastExtensionWarning = $state<string | null>(null);
   regionCountry = $state<string>('UNKNOWN');
   regionExitIp = $state<string>('');
   regionProvider = $state<string>('');
@@ -709,6 +713,55 @@ class SamAppStore {
         ? `Opened live browser session for @${label}.`
         : `Opened sign-in browser for @${label}. Sign in to verify automatically.`,
     );
+  }
+
+  async refreshExtensionsStatus(): Promise<ExtensionsStatusDto | null> {
+    const res = await samApi.extensionsGetStatus();
+    if (res.ok && res.data) {
+      this.extensionsStatus = res.data;
+      this.externalBrowsers = res.data.browsers.map((b) => b.path);
+      return res.data;
+    }
+    return this.extensionsStatus;
+  }
+
+  async openExternalChromiumBrowser(
+    accountId: string,
+    browserExe?: string,
+    startUrl?: string,
+    proxyId?: string,
+    overrideTokenId?: string,
+  ): Promise<boolean> {
+    const res = await samApi.authLaunchExternalChromium(
+      accountId,
+      browserExe,
+      startUrl,
+      proxyId,
+      overrideTokenId,
+    );
+    if (!res.ok || !res.data) {
+      this.pushToast('error', res.error?.message ?? 'Failed launching external Chromium browser.');
+      return false;
+    }
+    if (res.data.outcome === 'vietnam_warning') {
+      this.vietnamAdvisory = res.data.advisory;
+      this.vietnamPendingUses = 1;
+      this.vietnamPendingCallback = async (tok?: string) => {
+        await this.openExternalChromiumBrowser(accountId, browserExe, startUrl, proxyId, tok);
+      };
+      return false;
+    }
+    this.lastExtensionWarning = res.data.extension_warning ?? null;
+    if (res.data.extension_warning) {
+      this.pushToast('warn', res.data.extension_warning);
+    } else {
+      const extLabel =
+        res.data.loaded_extensions.length > 0
+          ? ` with ${res.data.loaded_extensions.length} extension(s)`
+          : '';
+      this.pushToast('success', `Launched ${res.data.browser_name}${extLabel} (PID ${res.data.pid}).`);
+    }
+    return true;
   }
 
   async openMultiBrowser(

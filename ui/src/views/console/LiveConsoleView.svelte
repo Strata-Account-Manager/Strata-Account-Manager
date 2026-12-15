@@ -1,7 +1,8 @@
 <!--
   Live Redacted Audit Console streaming English runtime logs.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.3 (2026-12-15): Replace hardcoded dark log panel hex with theme-aware background variable for Clean Light compatibility.
   - 1.0.2 (2026-12-14): Make LiveConsoleView wrap log lines and scroll smoothly on compact mobile screens below 820px.
   - 1.0.1 (2026-12-14): Fix AuditEntry.category field, normalize uppercase level CSS class, and auto-refresh on mount.
@@ -101,7 +102,7 @@
   .comp { color: var(--sam-purple); }
   .msg { color: var(--sam-ink); word-break: break-word; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; }
     .head { flex-direction: column; gap: 8px; }
     .log-panel { overflow: visible; padding: 10px; font-size: 11px; }

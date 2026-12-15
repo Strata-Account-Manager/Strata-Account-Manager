@@ -1,8 +1,9 @@
 <!--
   Reusable native SAM confirmation dialog (centered modal on Desktop, slide-up bottom sheet on Mobile)
   used for Unpair, Unpair All, Confirm Peer Disconnect, Delete Accounts, and destructive actions across all 5 OSes.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.3 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.2 (2026-12-15): Enforce max-height scrollable viewport clamping so confirmation dialogs never clip on short screens.
   - 1.0.1 (2026-12-15): Use theme-aware surface variable instead of hardcoded dark hex for Clean Light theme compatibility.
@@ -154,7 +155,7 @@
   .btn.warn { background: var(--sam-amber); color: #050608; border: none; }
   .btn.primary { background: var(--sam-blue); color: #050608; border: none; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .backdrop {
       align-items: flex-end;
       padding: 0;

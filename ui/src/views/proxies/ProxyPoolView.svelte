@@ -1,7 +1,8 @@
 <!--
   Per-Account Proxy Pool & Routing view with multi-format import, parallel health probing, and Non-VN filters.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Align mobile proxy card breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.4 (2026-12-15): Upgrade to Strata Liquid Glass surfaces and add native touch-friendly card list layout on mobile viewports (<= 820px) replacing horizontal table scroll.
   - 1.0.3 (2026-12-15): Wrap filter pills, preserve minimum table width inside touch-scrollable container, and avoid narrow-viewport action button clipping.
   - 1.0.2 (2026-12-15): Mark proxy import textarea data-no-persist to prevent credential leakage to localStorage and show toast feedback on proxy deletion.
@@ -291,7 +292,7 @@
   .pc-actions { display: flex; gap: 8px; margin-top: 2px; }
   .pc-actions .mini { flex: 1; height: 36px; margin-right: 0; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .head { flex-direction: column; }
     .head .btn, .import-box .btn { width: 100%; }

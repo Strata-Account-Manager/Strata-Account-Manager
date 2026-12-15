@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.8
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.8 (2026-12-15): Update appStore.deviceName live when Device Name is saved or cleared, remove hardcoded personal name placeholder, and align copy with Hotbar navigation.
   - 1.0.7 (2026-12-15): Silence yellow sync failure toast popups and route peer unreachable errors cleanly to Live Console, browser console, and inline peer status cards.
   - 1.0.6 (2026-12-15): Use cross-platform copyTextToClipboard helper for pairing code JSON copy reliability across all desktop WebViews.
@@ -723,7 +724,7 @@
   .mini.danger { border-color: rgba(255, 69, 58, 0.4); background: transparent; color: var(--sam-red); }
   .mini:disabled { opacity: 0.45; cursor: not-allowed; }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .sync-card { padding: 14px; gap: 12px; }
     .inline-fields { flex-direction: column; align-items: stretch; }
     .field, .small-field, .wide-field { flex: 1 1 auto; width: 100%; }

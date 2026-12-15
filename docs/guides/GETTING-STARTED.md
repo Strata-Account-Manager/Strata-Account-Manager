@@ -1,7 +1,8 @@
 # Getting Started with Strata Account Manager (`SAM`)
 
-> **Document Version:** `1.0.1`
+> **Document Version:** `1.0.2`
 > **Changelog:**
+> - `1.0.2` (2026-12-16) — Link official Discord community invite, align release package filenames (`.dmg`, `.AppImage`/`.deb`), and link platform installation guides including iLoader for iOS.
 > - `1.0.1` (2026-12-14) — Add per-OS first-launch instructions (macOS Gatekeeper, Linux, Android APK, iOS unsigned IPA) and macOS dedicated tester recruitment notice.
 > - `1.0.0` (2026-12-13) — Initial Getting Started guide.
 
@@ -14,21 +15,13 @@
 ### Platform First-Launch Notes
 
 - **Windows (x64):** Double-click `strata-account-manager-windows-x64.exe` directly — no installer needed.
-- **Linux (x64):** Mark executable and run:
-  ```bash
-  chmod +x strata-account-manager-linux-x64
-  ./strata-account-manager-linux-x64
-  ```
-- **macOS (Apple Silicon `arm64` & Intel `x64`):** Because open-source community builds are not signed with a paid Apple Developer ID, macOS Gatekeeper may block the first launch. Allow it via Terminal:
-  ```bash
-  chmod +x strata-account-manager-macos-arm64
-  xattr -d com.apple.quarantine strata-account-manager-macos-arm64
-  ```
+- **Linux (x64):** Run `strata-account-manager-linux-x64.AppImage` (`chmod +x`) or install `strata-account-manager-linux-x64.deb` — see [Linux Installation Guide](INSTALL-LINUX.md).
+- **macOS (Apple Silicon `arm64` & Intel `x64`):** Open `strata-account-manager-macos-{arm64,x64}.dmg`, drag **Strata Account Manager** to Applications, and clear Gatekeeper quarantine once (`xattr -dr com.apple.quarantine "/Applications/Strata Account Manager.app"`) — see [macOS Installation Guide](INSTALL-MACOS.md).
 - **Android (ARM64):** Install `strata-account-manager-android-arm64.apk` directly on Android 8.0+ (API 26+).
-- **iOS (ARM64 Unsigned IPA):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` using **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore**.
+- **iOS (ARM64 Unsigned IPA):** Sideload `strata-account-manager-ios-arm64-unsigned.ipa` quickly with **iLoader** (recommended) — see [iOS Installation Guide](INSTALL-IOS.md).
 
 > **macOS Testing Notice — Dedicated macOS Testers Wanted:**  
-> The project maintainer actively tests **Windows, Linux, Android, and iOS**, but does **not** own physical macOS hardware. All macOS (`arm64` & `x64`) binaries are compiled and unit-tested automatically on GitHub Actions (`macos-latest`). If you use a Mac and would like to help verify real-world macOS releases, you are welcome to apply as a dedicated **macOS Beta Tester** via [GitHub Issues](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or our official Discord server!
+> The project maintainer actively tests **Windows, Linux, Android, and iOS**, but does **not** own physical macOS hardware. All macOS (`arm64` & `x64`) binaries are compiled and unit-tested automatically on GitHub Actions (`macos-latest`). If you use a Mac and would like to help verify real-world macOS releases, you are welcome to apply as a dedicated **macOS Beta Tester** via [GitHub Issues](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or [our official Discord server](https://discord.com/invite/nhgSPAjbrb)!
 
 ## 2. Unlocking Your Vault
 

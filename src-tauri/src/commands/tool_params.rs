@@ -1,7 +1,8 @@
-//! Endpoint configuration snapshot and JSON/URL parameter extraction helpers for the 24-tool executor.
+//! Endpoint configuration snapshot and JSON/URL parameter extraction helpers for the 26-tool executor.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Update module header tool count to 26 built-in tools.
 //! - 1.0.0 (2026-12-14): Split ToolEndpoints, parse_id_param, and parameter helpers from tool_executor.rs.
 
 use sam_core::config::ConfigRegistry;

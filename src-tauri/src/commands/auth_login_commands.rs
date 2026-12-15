@@ -1,7 +1,8 @@
-//! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
+//! Typed Tauri commands for direct credential login and raw `.ROBLOSECURITY` cookie sign-in.
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-16): Move external Chromium launch and extension synchronization commands to dedicated external_chromium_commands and extension_commands modules.
 //! - 1.0.8 (2026-12-15): Deduplicate both credential and cookie logins via shared dedup_and_merge_account so login_source always reflects the actual authentication method used.
 //! - 1.0.7 (2026-12-15): Use shared sanitize_roblosecurity_cookie, deduplicate existing vault accounts on cookie/password login, stamp cookie_updated_utc + last_used_utc + session_ip_country, pass apis_url for HBA SAI login, and register accounts in pipeline session hooks.
 //! - 1.0.6 (2026-12-15): Compact config URL lookup and login challenge queue handoff to stay cleanly under 300 lines.
@@ -12,7 +13,6 @@
 //! - 1.0.1 (2026-12-13): Align SessionAuthenticator cookie verification call with verify_or_relogin.
 //! - 1.0.0 (2026-12-13): Initial auth_login_commands wiring SessionAuthenticator, ExternalChromiumLauncher, and CrxExtensionUnpacker.
 
-use crate::browser::{CrxExtensionUnpacker, ExternalBrowserLaunchOptions, ExternalChromiumLauncher};
 use crate::commands::account_upsert_dedup::dedup_and_merge_account;
 use crate::commands::challenge_commands::capture_pending_challenge_if_any;
 use crate::commands::debug_sim_commands::{apply_and_persist_debug_mode, detect_debug_credential_command};
@@ -31,7 +31,6 @@ use sam_core::storage::VaultRepository;
 use sam_core::tools::ToolOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
@@ -195,85 +194,4 @@ pub async fn auth_login_cookie(
         account: dto,
         detail: report.detail,
     }))
-}
-
-/// Launches an external Chromium browser (Chrome/Edge/Brave) with isolated `--user-data-dir`
-/// and synchronized CRX2/CRX3/ZIP extensions from `SAMData/Extensions/`.
-#[tauri::command]
-pub async fn auth_launch_external_chromium(
-    state: State<'_, SamAppState>,
-    account_id: Uuid,
-    browser_exe: Option<String>,
-    start_url: Option<String>,
-) -> Result<SamCommandResponse<u32>, ()> {
-    if let Ok(store) = state.require_vault().await
-        && let Ok(Some(rec)) = store.get(account_id).await
-        && let Err(err) = rec.require_authenticated_live("External Browser")
-    {
-        return Ok(SamCommandResponse::failure(err));
-    }
-    let exe_path = match browser_exe
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| ExternalChromiumLauncher::discover_browsers().into_iter().next())
-    {
-        Some(p) => p,
-        None => {
-            return Ok(SamCommandResponse::failure(SamError::process_launch(
-                "No Chrome, Edge, or Brave executable was detected on this machine",
-            )));
-        }
-    };
-
-    let ext_src = state.data_dir.join("Extensions");
-    let ext_unpacked = state.data_dir.join("ExtensionsUnpacked");
-    let opts = ExternalBrowserLaunchOptions {
-        account_id,
-        start_url: start_url.unwrap_or_else(|| "https://www.roblox.com/login".to_owned()),
-        proxy_server: None,
-        profiles_root: state.data_dir.join("profiles"),
-        extensions_source_dir: Some(ext_src),
-        extensions_unpacked_root: Some(ext_unpacked),
-    };
-
-    let spec = match ExternalChromiumLauncher::build_command(exe_path, &opts) {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    let child = match ExternalChromiumLauncher::spawn(&spec) {
-        Ok(c) => c,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    let pid = child.id();
-    let profile_dir = spec.profile_dir.clone();
-    let snapshot_dir = state.data_dir.join("ExtensionStorageSnapshot");
-
-    // Wait in a background thread so storage only syncs after Chromium completely exits.
-    std::thread::spawn(move || {
-        let _ = ExternalChromiumLauncher::wait_and_sync_storage_after_exit(
-            child,
-            &profile_dir,
-            &snapshot_dir,
-        );
-    });
-
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "browser",
-            &format!("Launched isolated external Chromium browser (PID {pid})"),
-        )
-        .await;
-    Ok(SamCommandResponse::success(pid))
-}
-
-/// Synchronizes `SAMData/Extensions/` (CRX2/CRX3/ZIP) 1-to-1 into `SAMData/ExtensionsUnpacked/`.
-#[tauri::command]
-pub async fn auth_sync_extensions_folder(
-    state: State<'_, SamAppState>,
-) -> Result<SamCommandResponse<crate::browser::ExtensionSyncReport>, ()> {
-    let src = state.data_dir.join("Extensions");
-    let unpacked = state.data_dir.join("ExtensionsUnpacked");
-    let res = CrxExtensionUnpacker::sync_extensions_directory(&src, &unpacked);
-    Ok(SamCommandResponse::from_result(res))
 }

@@ -2,8 +2,9 @@
   Strata Liquid Glass Accounts Deck with dynamic local-time + device-name greeting,
   real 150x150 cached Roblox avatars, optical Amber/Crimson directional luminous status rims,
   Slide-Over Account Inspector Drawer, 1-field VIP/Invite Link Quick Launch, and flex-centered Floating Dock.
-  @version 1.0.13
+  @version 1.0.14
   Changelog:
+  - 1.0.14 (2026-12-16): Make Floating Dock input flexible (flex: 1 1 260px) with concise placeholder eliminating text cut-off across all desktop widths and clamp account grid min column width cleanly.
   - 1.0.13 (2026-12-15): Upgrade to Strata Liquid Glass with dynamic greeting, real cached avatars, optical Amber/Crimson rims, Card/Compact toggle, Slide-Over Inspector Drawer, 1-field VIP/Invite link resolution, and flex-centered Floating Dynamic Dock.
   - 1.0.12 (2026-12-15): Format all 6 Roblox login methods cleanly, separate HBA/Standard/Raw Cookie badges, rename unauthenticated browser button to Verify Account, add Open Multi-Browser (2+) toolbar action, and wire grouped right-click AccountContextMenu.
   - 1.0.11 (2026-12-15): Display HBA Bound vs Raw Cookie badges and add 1-click Re-bind HBA action button on account cards.
@@ -554,7 +555,7 @@
             class="dock-in wide"
             type="text"
             bind:value={dockTargetInput}
-            placeholder="Paste VIP / Invite Link or Place ID — select account(s) to join"
+            placeholder="Paste VIP / Invite Link or Place ID…"
           />
           <button type="button" class="dock-ghost" onclick={() => (appStore.activeTab = 'servers')}>
             Top 20 Playing
@@ -767,7 +768,7 @@
 
   .account-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
     gap: 13px;
   }
   .account-grid.compact-list {
@@ -925,8 +926,8 @@
     font-size: 12.5px;
     outline: none;
   }
-  .dock-in.wide { width: 280px; max-width: 100%; }
-  .dock-in.job { width: 118px; }
+  .dock-in.wide { flex: 1 1 260px; min-width: 200px; max-width: 420px; }
+  .dock-in.job { width: 118px; flex-shrink: 0; }
 
   .dock-ghost,
   .dock-danger {

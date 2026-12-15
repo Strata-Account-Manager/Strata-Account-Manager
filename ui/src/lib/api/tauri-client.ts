@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.19
+ * @version 1.0.20
  * Changelog:
+ * - 1.0.20 (2026-12-16): Add typed DTOs and IPC bindings for Chromium discovery, Chrome 137+ external browser launch outcome, multi-format extension sync, link pasting, and profile extension import.
  * - 1.0.19 (2026-12-15): Add typed IPC bindings for silent account avatars, Top 20 playing experiences, 4-tier 1-field Join Link resolver, 5-OS deep-link dispatch, GitHub update notice, and safe external URL opening.
  * - 1.0.18 (2026-12-15): Add email_one_time_code & passkey login sources, VietnamLoginAdvisory.provider, Email OTP / Multi-Browser / 5-OS Export / ExperiencePicker / Birthdate IPC bindings.
  * - 1.0.17 (2026-12-15): Expose has_hba_key and session_ip_country on AccountViewDto and add optional rebindHba flag on authOpenIsolatedWebview.
@@ -25,6 +26,76 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+
+export interface DetectedChromiumBrowserDto {
+  path: string;
+  display_name: string;
+  brand: 'chrome_for_testing' | 'chromium' | 'brave' | 'edge' | 'google_chrome' | 'custom';
+  version: string | null;
+  major_version: number | null;
+  load_support: 'cli_flags_supported' | 'chrome137_cdp_fallback' | 'custom_unverified';
+  support_note: string;
+  priority_rank: number;
+  is_custom: boolean;
+}
+
+export interface InstalledExtensionRecordDto {
+  key: string;
+  name: string;
+  version: string;
+  manifest_version: number;
+  source_kind: 'archive_crx' | 'archive_zip' | 'store_link' | 'direct_crx_link' | 'unpacked_folder';
+  source_label: string;
+  store_id: string | null;
+  content_hash: string | null;
+  unpacked_dir: string | null;
+  status: 'active' | 'duplicate' | 'error';
+  detail: string | null;
+}
+
+export interface ExtensionSyncSummaryDto {
+  active_dirs: string[];
+  active_launch_paths: string[];
+  items: InstalledExtensionRecordDto[];
+  downloaded_count: number;
+  unpacked_count: number;
+  removed_count: number;
+  skipped_duplicates: string[];
+  errors: string[];
+  logs: Array<{ level: string; message: string }>;
+}
+
+export interface ProfileExtensionCandidateDto {
+  extension_id: string;
+  name: string;
+  version: string;
+  manifest_version: number;
+  profile_name: string;
+  source_dir: string;
+  store_url: string;
+}
+
+export interface ExtensionsStatusDto {
+  extensions_dir: string;
+  browsers: DetectedChromiumBrowserDto[];
+  custom_browser_path: string;
+  auto_import_profile_extensions: boolean;
+  summary: ExtensionSyncSummaryDto;
+  profile_candidates: ProfileExtensionCandidateDto[];
+}
+
+export type ExternalBrowserLaunchOutcomeDto =
+  | { outcome: 'vietnam_warning'; advisory: VietnamLoginAdvisory }
+  | {
+      outcome: 'launched';
+      pid: number;
+      browser_name: string;
+      browser_path: string;
+      load_mode: 'none' | 'cli_flags' | 'cdp_loaded' | 'cdp_blocked' | string;
+      loaded_extensions: string[];
+      extension_warning: string | null;
+      pre_sync_files: number;
+    };
 
 export interface SerializableError {
   code: string;
@@ -743,16 +814,38 @@ export const samApi = {
       alias: args.alias ?? null,
       overrideTokenId: args.overrideTokenId ?? null,
     }),
-  authLaunchExternalChromium: (accountId: string, browserExe?: string, startUrl?: string) =>
-    callCommand<number>('auth_launch_external_chromium', {
+  authLaunchExternalChromium: (
+    accountId: string,
+    browserExe?: string,
+    startUrl?: string,
+    proxyId?: string,
+    overrideTokenId?: string,
+  ) =>
+    callCommand<ExternalBrowserLaunchOutcomeDto>('auth_launch_external_chromium', {
       accountId,
       browserExe: browserExe ?? null,
       startUrl: startUrl ?? null,
+      proxyId: proxyId ?? null,
+      overrideTokenId: overrideTokenId ?? null,
     }),
   authSyncExtensionsFolder: () =>
-    callCommand<{ active_dirs: string[]; unpacked_count: number; removed_count: number }>(
-      'auth_sync_extensions_folder',
-    ),
+    callCommand<ExtensionSyncSummaryDto>('auth_sync_extensions_folder'),
+  extensionsGetStatus: () =>
+    callCommand<ExtensionsStatusDto>('extensions_get_status'),
+  extensionsAddLinks: (rawText: string) =>
+    callCommand<ExtensionsStatusDto>('extensions_add_links', { rawText }),
+  extensionsOpenFolder: () =>
+    callCommand<string>('extensions_open_folder'),
+  extensionsScanProfileInstalled: () =>
+    callCommand<ProfileExtensionCandidateDto[]>('extensions_scan_profile_installed'),
+  extensionsImportFromProfile: (extensionIds?: string[]) =>
+    callCommand<ExtensionsStatusDto>('extensions_import_from_profile', {
+      extensionIds: extensionIds ?? null,
+    }),
+  extensionsPickCustomBrowser: () =>
+    callCommand<DetectedChromiumBrowserDto | null>('extensions_pick_custom_browser'),
+  extensionsClearCustomBrowser: () =>
+    callCommand<ExtensionsStatusDto>('extensions_clear_custom_browser'),
 
   // Servers, VIP, Player Finder, Universe & Outfits
   serversFetchList: (args: {

@@ -1,8 +1,9 @@
 <!--
   Native-style iOS & Android Strata Liquid Glass top header with safe-area notch/Dynamic Island insets,
   compact Quick Theme Switcher, Sponsor button, live Region chip, and P2P Sync indicator.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Optimize compact mobile header spacing (360px Android / 375px iPhone SE) so long titles like Tools Studio, Device Sync, and Live Console never get crushed by utility chips.
   - 1.0.4 (2026-12-15): Upgrade to Strata Liquid Glass frosted header with compact QuickThemeSwitcher and Sponsor icon button across iOS & Android.
   - 1.0.3 (2026-12-15): Use theme-aware surface variable and force cache-busting Geo-IP recheck on region chip tap.
   - 1.0.2 (2026-12-15): Add Debug Lab title and red disconnect alert indicator on P2P chip.
@@ -119,6 +120,7 @@
     align-items: center;
     gap: 9px;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .emblem {
@@ -232,5 +234,19 @@
     height: 7px;
     border-radius: 50%;
     background: var(--crimson);
+  }
+
+  @media (max-width: 380px) {
+    .mob-header {
+      padding-left: max(10px, env(safe-area-inset-left, 0px));
+      padding-right: max(10px, env(safe-area-inset-right, 0px));
+      gap: 6px;
+    }
+    .left { gap: 7px; }
+    .emblem { width: 26px; height: 26px; border-radius: 8px; }
+    .title { font-size: 14.5px; }
+    .right { gap: 4px; }
+    .icon-chip { width: 30px; height: 30px; font-size: 13px; }
+    .region-chip, .sync-chip { height: 30px; padding: 0 7px; font-size: 11px; gap: 4px; }
   }
 </style>

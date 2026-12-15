@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.12
+  @version 1.0.13
   Changelog:
+  - 1.0.13 (2026-12-16): Mount full ExtensionsManagerCard on desktop Settings, add official Discord Community quick link inside About & Legal card, and unify mobile breakpoint to 860px.
   - 1.0.12 (2026-12-15): Remove unused `.disclaimer` CSS selector after consolidating legal copy into the About card.
   - 1.0.11 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates section (startup notice toggle + manual Check), and add About · Legal & Third-Party Media Copyright Notice card.
   - 1.0.10 (2026-12-15): Add Use System VPN / Proxy toggle (network.respect_system_proxy) with immediate exit-region re-check.
@@ -24,7 +25,10 @@
   import { THEME_PRESETS, importLegacyThemeIni } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
   import DeviceSyncPanel from './DeviceSyncPanel.svelte';
+  import ExtensionsManagerCard from '../../lib/components/ExtensionsManagerCard.svelte';
   import { deviceProfile } from '../../mobile/device-profile.svelte';
+
+  const DISCORD_URL = 'https://discord.com/invite/nhgSPAjbrb';
 
   const isWindows = $derived(deviceProfile.desktopOs === 'windows');
   const systemCardTitle = $derived(
@@ -101,12 +105,10 @@
     }
   }
 
-  async function syncExtensions() {
-    const res = await samApi.authSyncExtensionsFolder();
-    if (res.ok && res.data) {
-      appStore.pushToast('success', `Synced ${res.data.active_dirs.length} Chromium extension(s) (${res.data.unpacked_count} unpacked).`);
-    } else {
-      appStore.pushToast('error', res.error?.message ?? 'Extension sync failed.');
+  async function openExternal(url: string) {
+    const res = await samApi.systemOpenExternalUrl(url);
+    if (!res.ok || res.data === false) {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -220,10 +222,15 @@
       </p>
       <div class="divider"></div>
       <div class="preset-row">
-        <button type="button" class="btn ghost" onclick={syncExtensions}>Sync Extensions Folder</button>
         <button type="button" class="btn ghost" onclick={cleanBannedAccounts}>Clean Banned Accounts</button>
       </div>
     </article>
+
+    {#if !deviceProfile.isNativeMobile}
+      <article class="card">
+        <ExtensionsManagerCard />
+      </article>
+    {/if}
 
     <article class="card">
       <h2>{EN.settings.channelsHeading}</h2>
@@ -327,6 +334,11 @@
       <p class="muted">{EN.brand.disclaimer}</p>
       <p class="muted">{EN.brand.mediaCopyrightNotice}</p>
       <p class="muted">License: <code>GNU GPLv3</code> · Open-source portable runtime.</p>
+      <div class="preset-row">
+        <button type="button" class="btn ghost" onclick={() => void openExternal(DISCORD_URL)}>
+          Discord Community
+        </button>
+      </div>
     </article>
   </div>
 </section>
@@ -355,7 +367,7 @@
   .btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--sam-blue); }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .view { padding: 14px 12px 24px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
     .card { padding: 14px; }

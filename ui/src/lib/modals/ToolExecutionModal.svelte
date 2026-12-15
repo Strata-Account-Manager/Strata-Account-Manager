@@ -1,7 +1,8 @@
 <!--
   Centered 3-Tier Scrollable Tool Configuration, Live Batch Progress, and Result Modal for all 26 SAM tools.
-  @version 1.0.11
+  @version 1.0.12
   Changelog:
+  - 1.0.12 (2026-12-16): Align mobile media breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.11 (2026-12-15): Apply Strata Liquid Glass frosted modal surface (.glass-modal) to the 3-tier tool dialog.
   - 1.0.10 (2026-12-15): Convert to strict 3-tier layout (pinned header, scrollable body, pinned footer) fixing vertical clipping across all resolutions; add Open Multi-Browser (2+), 5-OS native Save File Export, ExperiencePicker for Publish/Gamepass/Places, custom gamepass icon & honest Private-experience 404 warnings, Change Birthday pre-fetch + password + Month/Day/Year selectors, sequential Change Password 2FA readiness summary, and remove deprecated Account PIN from 2FA manager.
   - 1.0.9 (2026-12-15): Always allow optional Current Password override on Change Password (even for UserPass accounts with outdated saved passwords) and Add Or Change Mail.
@@ -1368,7 +1369,7 @@
   .btn.warn-btn { background: rgba(255, 159, 10, 0.16); border-color: rgba(255, 159, 10, 0.45); color: var(--sam-amber); }
   .btn.danger { background: rgba(255, 69, 58, 0.16); border-color: rgba(255, 69, 58, 0.45); color: var(--sam-red); }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .backdrop { padding: 8px; }
     .dialog { max-height: 92dvh; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 18px; gap: 10px; }
     .params-grid { grid-template-columns: 1fr; }

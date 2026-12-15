@@ -1,7 +1,8 @@
 <!--
   Canonical English Vietnam Region Login Guard modal.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-16): Align mobile breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.5 (2026-12-15): Adopt Strata Liquid Glass frosted modal surface (.glass-modal) across all 3 themes.
   - 1.0.4 (2026-12-15): Display Geo-IP provider attribution and enforce max-height scrollable viewport clamp on all resolutions.
   - 1.0.3 (2026-12-15): Add Cancel button and Escape key dismissal to VietnamWarningModal.
@@ -216,7 +217,7 @@
     border-color: rgba(255, 159, 10, 0.35);
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .overlay { padding: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
     .modal-card { padding: 18px; border-radius: 18px; }
     .meta-grid { grid-template-columns: 1fr; }

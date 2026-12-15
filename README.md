@@ -13,9 +13,10 @@
 [![Svelte 5](https://img.shields.io/badge/UI-Svelte%205-FF3E00?style=for-the-badge&logo=svelte&logoColor=white)](ui)
 [![Platforms](https://img.shields.io/badge/Platforms-Win%20%E2%80%A2%20macOS%20%E2%80%A2%20Linux%20%E2%80%A2%20Mobile-30D158?style=for-the-badge)](#-cross-platform-support)
 [![Website](https://img.shields.io/badge/Website-GitHub%20Pages-C7B8FF?style=for-the-badge&logo=githubpages&logoColor=black)](https://strata-account-manager.github.io/Strata-Account-Manager/)
+[![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/nhgSPAjbrb)
 [![Donate](https://img.shields.io/badge/Donate-Support%20SAM%20%E2%99%A5-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](#-support--donate)
 
-[Download Latest Release](https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases) • [Website](https://strata-account-manager.github.io/Strata-Account-Manager/) • [24 Tools](#-24-account-tools-14-batch--10-single-safe) • [Getting Started](docs/guides/GETTING-STARTED.md) • [Donate ♥](#-support--donate)
+[Download Latest Release](https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases) • [Website](https://strata-account-manager.github.io/Strata-Account-Manager/) • [Discord](https://discord.com/invite/nhgSPAjbrb) • [26 Tools](#-26-account-tools-17-batch--9-single-safe) • [Getting Started](docs/guides/GETTING-STARTED.md) • [Donate ♥](#-support--donate)
 
 </div>
 
@@ -27,7 +28,7 @@
 - **Encrypted Vault (`vault.samv`):** Argon2id (64 MiB) + AES-256-GCM authenticated encryption binding a 64-byte CRC32C header as AAD, native OS Keyring sealing (Windows DPAPI, macOS Keychain, Linux Secret Service), zeroized in-memory secrets (`zeroize`), atomic writes, and 6-hour rolling backups.
 - **6-Format Export & Import With Native OS File Dialogs:** Export or import accounts via native Save As / Open File dialogs across **`.tsv`**, **`.docx`**, **`.json`**, **`.zip`**, **`.tar.gz`**, and **`.zstd`** — plus 1-click legacy `AccountData.json` migration.
 - **Per-Account Proxy Engine 2.0 & Vietnam Login Guard:** Native HTTP, HTTPS, SOCKS4, and SOCKS5 routing via `ProxyRouter`, local loopback auth relay for isolated WebViews, 6 pool strategies, dedicated IP collision protection, and mandatory exit-IP advisories before every login.
-- **5 Sign-In Flows Including Real 2-Way Quick Login QR:** Username + Password (auto RFC 6238 TOTP 2FA), Cookie verification, official Roblox Quick Login QR PNG + 6-character code auto-polling and outbound device approval, isolated WebView / external Chromium + CRX2/CRX3 extension sync, and multi-format bulk paste.
+- **6 Official Sign-In Flows Including Email OTP, Passkey & Real 2-Way Quick Login QR:** Username / Email / Phone + Password (auto RFC 6238 TOTP 2FA), passwordless Email One-Time Code, Passkey / Security Key, Cookie verification, official Roblox Quick Login QR PNG + 6-character code auto-polling and outbound device approval, isolated WebView or external Chromium with CRX2/CRX3/ZIP & Web Store link extension sync, and multi-format bulk paste.
 - **Native Multi-Instance, Servers Explorer & Batch Inspector:** Pure-Rust Windows singleton handling, persisted Multi-Instance & Error 773 cookie lock states, atomic cross-platform FastFlags merging, window tiling grid, Public/VIP Server browser with TCP RTT region probing, 48×48 Player Finder, and multi-delimiter batch account lookup (username, user ID, account creation date, worn avatar, saved outfits).
 - **Hardened Local API & Mobile Companion:** Opt-in `127.0.0.1` Bearer-authenticated HTTP API with CSRF & DNS-rebinding defenses, plus QR-paired `X25519 + ChaCha20-Poly1305` encrypted Mobile Companion remote control.
 
@@ -42,7 +43,7 @@ flowchart TD
     CORE --> VAULT["Encrypted Vault (.samv) & 6-Format Transfer"]
     CORE --> PROXY["ProxyRouter + Loopback Auth Bridge + VietnamLoginGuard"]
     CORE --> PIPE["RobloxHttpPipeline (CSRF + Auto 2FA Replay)"]
-    PIPE --> TOOLS["24 Modular Account Tools (14 Batch + 10 Single)"]
+    PIPE --> TOOLS["26 Modular Account Tools (17 Batch + 9 Single)"]
     IPC --> OS["Platform Adapters (Windows • macOS • Linux/Sober • Mobile)"]
 ```
 
@@ -59,12 +60,12 @@ ui/                      # Svelte 5 + TypeScript dark minimalist interface & res
 
 ---
 
-## 24 Account Tools (14 Batch + 10 Single-Safe)
+## 26 Account Tools (17 Batch + 9 Single-Safe)
 
 | Mode | Count | Included Tools |
 | :--- | :---: | :--- |
-| **Batch + Single** | **14** | `Check Live Status`, `Check Robux Balance`, **`Change Display Name`** *(supports `[random_char:N]`, `[random_num:N]`, `[random_alnum:N]`, `[random_word]`, `[index]`, `[username]` + live preview)*, `Get Cookies`, `Copy Password` *(UserPass only + WARN popup)*, `Copy Credentials`, `Copy Username`, `Formatted Text Export`, `Read Email`, `Sign Out Other Sessions`, `Privacy & Social`, `Auto Equip Bundle`, `Inspect Avatar`, `List User Games` |
-| **Single Only** *(auto-locked when >1 account selected)* | **10** | `Change Password`, `Add or Change Email`, `Change Birthday`, `2FA & Passkey Manager`, `Create Gamepass`, `Publish Experience`, `Buy Gamepass`, `Buy Paid Experience`, `Outfit Viewer & Equip`, `Universe Sub-Places` |
+| **Batch + Single** | **17** | `Check Live Status`, `Check Robux Balance`, **`Change Display Name`** *(supports `[random_char:N]`, `[random_num:N]`, `[random_alnum:N]`, `[random_word]`, `[index]`, `[username]` + live preview)*, **`Change Password`** *(template variables + live 2FA & Security Key handoff)*, `Get Cookies`, `Copy Password` *(UserPass only + WARN popup)*, `Copy Credentials`, `Copy Full Credentials` *(user:pass:totp:cookie)*, `Copy Username`, `Formatted Text Export` *(5-OS Save Picker)*, **`Open Multi-Browser (2+)`**, `Read Email`, `Sign Out Other Sessions`, `Privacy & Social`, `Auto Equip Bundle`, `Inspect Avatar`, `List User Games` |
+| **Single Only** *(auto-locked when >1 account selected)* | **9** | `Add or Change Email`, `Change Birthday`, `2FA & Passkey Manager`, `Create Gamepass`, `Publish Experience`, `Buy Gamepass`, `Buy Paid Experience`, `Outfit Viewer & Equip`, `Universe Sub-Places` |
 
 ---
 
@@ -73,14 +74,14 @@ ui/                      # Svelte 5 + TypeScript dark minimalist interface & res
 | Operating System | Client Launchers & Runtime | Keyring & Autostart | CI Release Artifact |
 | :--- | :--- | :--- | :--- |
 | **Windows 10 / 11 (x64)** | Official Player, Bloxstrap, Fishstrap, Native Multi-Instance, 773-Fix, Window Grid, FastFlags | Windows DPAPI + HKCU Run | `strata-account-manager-windows-x64.exe` |
-| **macOS (ARM64 & Intel)** | Roblox.app (`open -n` Multi-Instance), Atomic FastFlags | macOS Keychain + LaunchAgent | `strata-account-manager-macos-{arm64,x64}` *(CI-built · testers wanted)* |
-| **Linux (x64)** | Sober Flatpak (`org.vinegarhq.Sober`), XDG URI Handler, Atomic FastFlags | Secret Service + XDG `.desktop` | `strata-account-manager-linux-x64` |
+| **macOS (ARM64 & Intel)** | Roblox.app (`open -n` Multi-Instance), Atomic FastFlags | macOS Keychain + LaunchAgent | `strata-account-manager-macos-{arm64,x64}.dmg` *(CI-built · testers wanted)* |
+| **Linux (x64)** | Sober Flatpak (`org.vinegarhq.Sober`), XDG URI Handler, Atomic FastFlags | Secret Service + XDG `.desktop` | `strata-account-manager-linux-x64.AppImage` · `strata-account-manager-linux-x64.deb` |
 | **Android & iOS** | Responsive mobile UI, `roblox://` deep links, X25519 + ChaCha20-Poly1305 Remote Control | Mobile Keystore / Keychain | `strata-account-manager-android-arm64.apk` · `strata-account-manager-ios-arm64-unsigned.ipa` |
 
 > [!NOTE]
 > **macOS Hardware Testing Notice & Open Tester Applications:**  
 > The maintainer tests every supported platform **except macOS** directly (Windows, Linux, Android, and iOS), as physical Mac hardware is not currently available. macOS (`arm64` & `x64`) binaries are compiled and unit-tested on GitHub Actions `macos-latest`.  
-> **Use a Mac and want to help?** Apply to join as a dedicated **macOS Beta Tester** by opening a [GitHub Issue](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or messaging staff via `#open-ticket` on Discord!
+> **Use a Mac and want to help?** Apply to join as a dedicated **macOS Beta Tester** by opening a [GitHub Issue](https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose) or messaging staff via `#open-ticket` on [Discord](https://discord.com/invite/nhgSPAjbrb)!
 >
 > **First-launch tip (macOS / Linux / iOS):**
 > - **macOS (`.dmg`):** See [macOS Installation Guide](docs/guides/INSTALL-MACOS.md) (`xattr -dr com.apple.quarantine "/Applications/Strata Account Manager.app"`).

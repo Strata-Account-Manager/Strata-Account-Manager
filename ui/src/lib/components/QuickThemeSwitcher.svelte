@@ -1,14 +1,18 @@
 <!--
   Top-bar Quick Theme Switcher button & glass popover switching between all 3 Strata Liquid Glass themes.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-16): Fix dead scoped compact label class by wiring explicit hideLabelBelow1560 prop and internal media query so 1366x768/1440x900 cleanly collapse Theme label to swatch circle.
   - 1.0.0 (2026-12-15): Initial QuickThemeSwitcher switching Strata Obsidian, Frosted Dusk, and Alabaster Light live.
 -->
 <script lang="ts">
   import { THEME_PRESETS, type ThemePresetId } from '../theme/theme-engine';
   import { appStore } from '../stores/app-state.svelte';
 
-  let { compact = false }: { compact?: boolean } = $props();
+  let {
+    compact = false,
+    hideLabelBelow1560 = false,
+  }: { compact?: boolean; hideLabelBelow1560?: boolean } = $props();
   let open = $state(false);
 
   const activePreset = $derived(
@@ -32,6 +36,7 @@
     type="button"
     class="theme-btn"
     class:compact
+    class:compact-auto={hideLabelBelow1560}
     class:open
     onclick={() => (open = !open)}
     aria-label="Switch Theme"
@@ -40,7 +45,7 @@
   >
     <span class="swatch" style:background={activePreset.swatch}></span>
     {#if !compact}
-      <span class="label hide-compact-label">{activePreset.shortLabel}</span>
+      <span class="label">{activePreset.shortLabel}</span>
     {/if}
   </button>
 
@@ -187,5 +192,23 @@
     font-size: 13px;
     font-weight: 700;
     color: var(--accent);
+  }
+
+  @media (max-width: 1559px) and (min-width: 1340px) {
+    .theme-btn.compact-auto {
+      width: 34px;
+      padding: 0;
+      justify-content: center;
+    }
+    .theme-btn.compact-auto .label {
+      display: none;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .theme-btn.compact {
+      width: 30px;
+      height: 30px;
+    }
   }
 </style>

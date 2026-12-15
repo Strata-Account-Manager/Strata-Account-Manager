@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- @version 1.2.1 -->
+<!-- @version 1.2.2 -->
+<!-- Changelog: 1.2.2 (2026-12-16) - Switch og:image to absolute GitHub Pages URL, sync 26 Tools (17 Batch + 9 Single-Safe), 6 Sign-In flows, 5-OS package chips (.dmg/.AppImage/.deb/.ipa), and add official Discord community links without altering page layout. -->
 <!-- Changelog: 1.2.1 (2026-12-14) - Add iOS unsigned IPA support, macOS Gatekeeper first-launch hint, and dedicated macOS Beta Tester recruitment notice. -->
 <!-- Changelog: 1.2.0 (2026-12-14) - Add Open Graph social preview banner, prominent high-up Donate buttons in sticky nav and hero CTA smoothly scrolling to #donate, and refined QR support section. -->
 <!-- Changelog: 1.1.0 (2026-12-14) - Full GitHub Pages redesign with frosted sticky navigation, interactive app preview, 6-column bento architecture, filterable 24-tool showcase, cross-platform matrix, copyable SHA-256 verification, and VietQR/EVM support cards. -->
@@ -17,7 +18,7 @@
   />
   <meta property="og:title" content="Strata Account Manager (SAM)" />
   <meta property="og:description" content="Portable, open-source multi-account &amp; multi-instance manager built in Rust, Tauri v2, and Svelte 5." />
-  <meta property="og:image" content="./social-preview.png" />
+  <meta property="og:image" content="https://strata-account-manager.github.io/Strata-Account-Manager/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/x-icon" href="./favicon.ico" />
   <link rel="icon" type="image/svg+xml" href="./strata-logo.svg" />
@@ -647,7 +648,7 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
 
-    /* Filterable 24-Tool Showcase */
+    /* Filterable 26-Tool Showcase */
     .tool-filter-bar {
       display: flex;
       justify-content: center;
@@ -1177,7 +1178,7 @@
 
       <ul class="nav-links">
         <li><a href="#features">Architecture</a></li>
-        <li><a href="#tools">24 Tools</a></li>
+        <li><a href="#tools">26 Tools</a></li>
         <li><a href="#platforms">Platforms</a></li>
         <li><a href="#security">Security</a></li>
         <li><a href="#guides">Guides</a></li>
@@ -1200,7 +1201,7 @@
 
   <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile Navigation">
     <a href="#features">Architecture</a>
-    <a href="#tools">24 Tools</a>
+    <a href="#tools">26 Tools</a>
     <a href="#platforms">Platforms</a>
     <a href="#security">Security</a>
     <a href="#guides">Guides</a>
@@ -1215,7 +1216,7 @@
         <span class="kicker">GNU GPLv3 • Rust + Tauri v2 + Svelte 5 • Portable Click-and-Run</span>
         <h1 class="h1">One Portable Vault.<br />Every Account &amp; Platform.</h1>
         <p class="lede">
-          Strata Account Manager (SAM) is a lightweight, open-source multi-account and multi-instance desktop &amp; mobile companion—engineered with Argon2id + AES-256-GCM encryption, per-account proxy isolation, and 24 modular account tools.
+          Strata Account Manager (SAM) is a lightweight, open-source multi-account and multi-instance desktop &amp; mobile companion—engineered with Argon2id + AES-256-GCM encryption, per-account proxy isolation, and 26 modular account tools.
         </p>
 
         <div class="hero-ctas">
@@ -1223,7 +1224,7 @@
           <a href="#donate" class="pill-btn pill-donate">Donate ♥</a>
           <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost">View Source on GitHub</a>
         </div>
-        <div class="version-note" id="live-version-badge">Portable Release • Windows • macOS • Linux • Android</div>
+        <div class="version-note" id="live-version-badge">Portable Release • Windows • macOS • Linux • Android • iOS</div>
 
         <div class="hero-banner-wrap reveal">
           <img src="./social-preview.png" alt="Strata Account Manager Official Banner" />
@@ -1239,8 +1240,8 @@
             <div class="stat-lbl">Native OS WebView Runtime</div>
           </div>
           <div class="stat-item">
-            <div class="stat-val">24 Tools</div>
-            <div class="stat-lbl">14 Batch + 10 Single-Safe</div>
+            <div class="stat-val">26 Tools</div>
+            <div class="stat-lbl">17 Batch + 9 Single-Safe</div>
           </div>
           <div class="stat-item">
             <div class="stat-val">6 Formats</div>
@@ -1417,16 +1418,16 @@
 
           <article class="card w3 reveal">
             <div>
-              <div class="card-tag">5 Onboarding &amp; Sign-In Flows</div>
-              <h3>Official 2-Way Quick Login QR &amp; Isolated Browsers.</h3>
+              <div class="card-tag">6 Onboarding &amp; Sign-In Flows</div>
+              <h3>Email OTP, Passkey, 2-Way Quick Login QR &amp; Isolated Browsers.</h3>
               <p>
-                Sign in via Username + Password (with automatic RFC 6238 TOTP 2FA), Cookie verification, live official Roblox Quick Login QR / 6-character code polling, isolated WebView or external Chromium with CRX2/CRX3 extension sync, or bulk paste.
+                Sign in via Username / Email / Phone + Password (automatic RFC 6238 TOTP 2FA), Email One-Time Code, Passkey / Security Key, Cookie verification, official Roblox Quick Login QR polling, or isolated WebView / external Chromium with extension sync.
               </p>
             </div>
             <div class="spec-pills">
+              <span class="spec-pill">Email OTP &amp; Passkey</span>
               <span class="spec-pill">Official QR + Polling</span>
-              <span class="spec-pill">Auto TOTP 2FA</span>
-              <span class="spec-pill">CRX2/CRX3 Sync</span>
+              <span class="spec-pill">CRX2/CRX3/ZIP Sync</span>
             </div>
           </article>
 
@@ -1450,31 +1451,34 @@
       </div>
     </section>
 
-    <!-- Filterable 24 Tools Showcase -->
+    <!-- Filterable 26 Tools Showcase -->
     <section id="tools">
       <div class="wrap">
         <div class="section-head reveal">
-          <span class="kicker">24-Tool Automation Studio</span>
+          <span class="kicker">26-Tool Automation Studio</span>
           <h2 class="h2">Batch power. Single-account safety.</h2>
-          <p class="lede">14 high-throughput batch tools stream live progress in a centered modal, while 10 high-impact actions automatically lock to single-account mode when multiple accounts are selected.</p>
+          <p class="lede">17 high-throughput batch tools stream live progress in a centered modal, while 9 high-impact actions automatically lock to single-account mode when multiple accounts are selected.</p>
         </div>
 
         <div class="tool-filter-bar reveal" role="tablist" aria-label="Filter tools by execution mode">
-          <button type="button" class="tool-filter active" data-tfilter="all">All Tools (24)</button>
-          <button type="button" class="tool-filter" data-tfilter="batch">Batch + Single (14)</button>
-          <button type="button" class="tool-filter" data-tfilter="single">Single Only (10)</button>
+          <button type="button" class="tool-filter active" data-tfilter="all">All Tools (26)</button>
+          <button type="button" class="tool-filter" data-tfilter="batch">Batch + Single (17)</button>
+          <button type="button" class="tool-filter" data-tfilter="single">Single Only (9)</button>
         </div>
 
         <div class="tool-catalog reveal" id="tool-catalog">
-          <!-- 14 Batch + Single -->
+          <!-- 17 Batch + Single -->
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Check Live Status</strong><span class="mini-chip ok">Batch</span></div><p>Verifies cookies, classifies temporary vs permanent bans, and recovers expired sessions.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Check Robux Balance</strong><span class="mini-chip ok">Batch</span></div><p>Fetches available and pending Robux across selected accounts and persists totals.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Change Display Name</strong><span class="mini-chip ok">Batch • Vars</span></div><p>Batch-renames accounts with [random_char], [random_num], [random_word], [index], and live preview.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Change Password</strong><span class="mini-chip ok">Batch • Vars</span></div><p>Updates passwords with template variables, live 2FA replay, Security Key handoff, and atomic cookie rotation.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Get Cookies</strong><span class="mini-chip ok">Batch</span></div><p>Exports valid .ROBLOSECURITY cookies in raw or user:cookie format with auto-recovery.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Password</strong><span class="mini-chip ok">Batch</span></div><p>Copies saved passwords for UserPass accounts with mandatory WARN popup on cookie-only accounts.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Credentials</strong><span class="mini-chip ok">Batch</span></div><p>Copies user:pass[:totp] credentials safely with strict login-source verification.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Full Credentials</strong><span class="mini-chip ok">Batch</span></div><p>Copies complete user:pass:totp:cookie lines safely across selected authenticated accounts.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Copy Username</strong><span class="mini-chip ok">Batch</span></div><p>Copies selected Roblox usernames cleanly to clipboard in a single click.</p></div>
-          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Formatted Text Export</strong><span class="mini-chip ok">Batch</span></div><p>Generates 5-line reports, CSV rows, or structured JSON with optional secret inclusion.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Formatted Text Export</strong><span class="mini-chip ok">Batch</span></div><p>Generates 5-line reports, CSV rows, or structured JSON via 5-OS native Save File dialogs.</p></div>
+          <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Open Multi-Browser (2+)</strong><span class="mini-chip ok">Batch • 2+</span></div><p>Launches cascaded isolated browser windows for 2+ selected live accounts simultaneously.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Read Email</strong><span class="mini-chip ok">Batch</span></div><p>Reads linked email address and verification status across selected accounts.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Sign Out Other Sessions</strong><span class="mini-chip ok">Batch</span></div><p>Revokes all other active sessions and refreshes stored session cookies atomically.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Privacy &amp; Social</strong><span class="mini-chip ok">Batch</span></div><p>Bulk unblock all users, update follow privacy tiers, or dispatch friend requests.</p></div>
@@ -1482,8 +1486,7 @@
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>Inspect Avatar</strong><span class="mini-chip ok">Batch</span></div><p>Fetches active rig type, worn asset IDs, and 420x420 headshot thumbnails.</p></div>
           <div class="tool-item" data-cap="batch"><div class="tool-item-head"><strong>List User Games</strong><span class="mini-chip ok">Batch</span></div><p>Lists creator experiences with accurate Public vs Private visibility states.</p></div>
 
-          <!-- 10 Single Only -->
-          <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Change Password</strong><span class="mini-chip warn">Single</span></div><p>Updates password with CSRF/2FA replay and atomically saves the rotated cookie.</p></div>
+          <!-- 9 Single Only -->
           <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Add or Change Email</strong><span class="mini-chip warn">Single</span></div><p>Links or updates per-account email with full 2FA challenge handling and error mapping.</p></div>
           <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>Change Birthday</strong><span class="mini-chip warn">Single</span></div><p>Updates account birth date with 2FA replay and age-verification lock detection.</p></div>
           <div class="tool-item" data-cap="single"><div class="tool-item-head"><strong>2FA &amp; Passkey Manager</strong><span class="mini-chip warn">Single</span></div><p>Inspects active 2FA/Passkey methods and enables or disables Authenticator, Email, or SMS.</p></div>
@@ -1527,7 +1530,7 @@
 
           <div class="cmp-row" role="row">
             <div class="cmp-group" role="cell">Android &amp; iOS Companion</div>
-            <div class="cmp-list" role="cell">Responsive bottom-dock touch UI • QR-paired X25519 + ChaCha20-Poly1305 E2E Desktop Remote Control • <code>roblox://</code> deep links • Automated CI Android ARM64 <code>.apk</code> &amp; Unsigned iOS ARM64 <code>.ipa</code> (AltStore / SideStore / TrollStore)</div>
+            <div class="cmp-list" role="cell">Responsive bottom-dock touch UI • QR-paired X25519 + ChaCha20-Poly1305 E2E Desktop Remote Control • <code>roblox://</code> deep links • Automated CI Android ARM64 <code>.apk</code> &amp; Unsigned iOS ARM64 <code>.ipa</code> (sideload fast with <strong>iLoader</strong>)</div>
             <div class="cmp-status" role="cell"><span class="check-dot" aria-hidden="true">✓</span><span>APK + iOS IPA</span></div>
           </div>
         </div>
@@ -1539,9 +1542,14 @@
               The maintainer actively tests <strong>Windows, Linux, Android, and iOS</strong>, but does not own physical macOS hardware. All macOS (ARM64 &amp; Intel) binaries are compiled and unit-tested on GitHub Actions <code>macos-latest</code>. If you run macOS and want to help verify releases, apply to join as a dedicated <strong>macOS Beta Tester</strong>!
             </p>
           </div>
-          <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost" style="width: auto; white-space: nowrap;">
-            Apply as macOS Tester →
-          </a>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <a href="https://discord.com/invite/nhgSPAjbrb" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost" style="width: auto; white-space: nowrap;">
+              Join Discord →
+            </a>
+            <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues/new/choose" target="_blank" rel="noopener noreferrer" class="pill-btn pill-ghost" style="width: auto; white-space: nowrap;">
+              Apply as macOS Tester →
+            </a>
+          </div>
         </div>
       </div>
     </section>
@@ -1647,9 +1655,10 @@ shasum -a 256 strata-account-manager-* &amp;&amp; grep "$(shasum -a 256 strata-a
               <p id="download-meta">Portable Single-Binary Releases • GNU GPLv3 • Verified SHA-256</p>
               <div class="dl-tags">
                 <span class="chain-tag">Windows x64 (.exe)</span>
-                <span class="chain-tag">macOS ARM64 &amp; Intel</span>
-                <span class="chain-tag">Linux x64</span>
+                <span class="chain-tag">macOS ARM64 &amp; Intel (.dmg)</span>
+                <span class="chain-tag">Linux x64 (.AppImage / .deb)</span>
                 <span class="chain-tag">Android ARM64 (.apk)</span>
+                <span class="chain-tag">iOS ARM64 (.ipa)</span>
                 <span class="chain-tag">SHA256SUMS.txt</span>
               </div>
             </div>
@@ -1730,6 +1739,7 @@ shasum -a 256 strata-account-manager-* &amp;&amp; grep "$(shasum -a 256 strata-a
         <div>Strata Account Manager (SAM) • GNU General Public License v3.0 (GPLv3)</div>
         <div class="footer-links">
           <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://discord.com/invite/nhgSPAjbrb" target="_blank" rel="noopener noreferrer">Discord</a>
           <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/releases" target="_blank" rel="noopener noreferrer">Releases</a>
           <a href="https://github.com/Strata-Account-Manager/Strata-Account-Manager/issues" target="_blank" rel="noopener noreferrer">Issues</a>
           <a href="./guides/GETTING-STARTED.md">Guides</a>
@@ -1771,7 +1781,7 @@ shasum -a 256 strata-account-manager-* &amp;&amp; grep "$(shasum -a 256 strata-a
         });
       });
 
-      // Interactive 24-Tool filter
+      // Interactive 26-Tool filter
       document.querySelectorAll('.tool-filter').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-tfilter') || 'all';
@@ -1853,7 +1863,7 @@ shasum -a 256 strata-account-manager-* &amp;&amp; grep "$(shasum -a 256 strata-a
           if (!rel || !rel.tag_name) return;
           var badge = document.getElementById('live-version-badge');
           if (badge) {
-            badge.textContent = 'Latest Release: ' + rel.tag_name + ' • Windows • macOS • Linux • Android';
+            badge.textContent = 'Latest Release: ' + rel.tag_name + ' • Windows • macOS • Linux • Android • iOS';
           }
           var dl = document.getElementById('release-download-link');
           if (dl && rel.html_url) {
