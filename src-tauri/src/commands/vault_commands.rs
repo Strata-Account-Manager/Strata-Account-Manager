@@ -1,7 +1,8 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Sync pipeline HBA session hooks on unlock/bulk-import/delete and deduplicate existing accounts when bulk-importing fresh cookies.
 //! - 1.0.7 (2026-12-15): Allow updating stored password and TOTP secret in vault_update_account_meta (zeroized, never logged).
 //! - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode lines in bulk account import so debug triggers reload cleanly and are never stored in vault.samv.
 //! - 1.0.5 (2026-12-14): Trigger instant multi-device sync signals after account bulk-add, metadata edit, delete, and legacy/external imports.
@@ -62,7 +63,9 @@ pub async fn vault_unlock_or_create(
     let res = AtomicVaultStore::open_or_create(state.vault_file_path(), key, true, 6);
     match res {
         Ok(store) => {
-            let count = store.list().await.map(|v| v.len()).unwrap_or(0);
+            let records = store.list().await.unwrap_or_default();
+            let count = records.len();
+            state.pipeline.session_hooks().sync_from_accounts(&records);
             *state.vault.write().await = Some(Arc::new(store));
             state
                 .record_audit(
@@ -118,10 +121,25 @@ pub async fn vault_add_accounts_bulk(
     }
     let store = match state.require_vault().await { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(err)) };
     let parsed = AccountInputParser::parse_lines(&raw_lines);
+    let existing = store.list().await.unwrap_or_default();
     let mut added = 0usize;
     for mut rec in parsed.records {
         if let Some(ref grp) = default_group && !grp.trim().is_empty() { rec.group = grp.trim().to_owned(); }
-        if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
+        if !rec.username.is_empty()
+            && let Some(mut matched) = existing.iter().find(|a| a.username.eq_ignore_ascii_case(&rec.username)).cloned()
+        {
+            if let Some(ck) = rec.security_token { matched.apply_fresh_cookie(ck, None, &[], None); matched.hba_private_key_pkcs8 = None; }
+            if rec.password.is_some() { matched.password = rec.password; matched.login_source = AccountLoginSource::UserPass; }
+            if rec.totp_secret.is_some() { matched.totp_secret = rec.totp_secret; }
+            state.pipeline.session_hooks().register_account(&matched);
+            if let Err(err) = store.upsert_atomic(matched).await { return Ok(SamCommandResponse::failure(err)); }
+        } else {
+            if rec.security_token.is_some() {
+                rec.cookie_updated_utc = Some(Utc::now());
+                rec.last_used_utc = Some(Utc::now());
+            }
+            if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
+        }
         added += 1;
     }
     state.record_audit(AuditLevel::Info, "vault", &format!("Imported {added} account(s) via multi-format parser")).await;
@@ -184,7 +202,10 @@ pub async fn vault_delete_accounts(
     let mut deleted_ids = Vec::new();
     for id in account_ids {
         match store.delete_atomic(id).await {
-            Ok(true) => deleted_ids.push(id),
+            Ok(true) => {
+                state.pipeline.session_hooks().remove_account(id);
+                deleted_ids.push(id);
+            }
             Ok(false) => {}
             Err(err) => return Ok(SamCommandResponse::failure(err)),
         }
@@ -202,40 +223,23 @@ pub async fn vault_import_legacy_ram(
     account_data_path: String,
     password: Option<String>,
 ) -> Result<SamCommandResponse<usize>, ()> {
-    let store = match state.require_vault().await {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    let path = PathBuf::from(account_data_path);
-    let raw_bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
-    };
+    let store = match state.require_vault().await { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(err)) };
+    let raw_bytes = match std::fs::read(PathBuf::from(account_data_path)) { Ok(b) => b, Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))) };
     let pw_secret = password.filter(|p| !p.is_empty()).map(SecretString::new);
-
     #[cfg(target_os = "windows")]
-    let dpapi_cb = |blob: &[u8], entropy: &[u8]| {
-        sam_platform_windows::WindowsDpapiProtector::unprotect(blob, Some(entropy))
-    };
+    let dpapi_cb = |blob: &[u8], entropy: &[u8]| sam_platform_windows::WindowsDpapiProtector::unprotect(blob, Some(entropy));
     #[cfg(target_os = "windows")]
     let dpapi_fn: Option<sam_core::importers::DpapiUnprotectFn<'_>> = Some(&dpapi_cb);
     #[cfg(not(target_os = "windows"))]
     let dpapi_fn: Option<sam_core::importers::DpapiUnprotectFn<'_>> = None;
 
-    let imported = match LegacyRamJsonAndIniImporter::import_account_data(
-        &raw_bytes,
-        pw_secret.as_ref(),
-        dpapi_fn,
-    ) {
+    let imported = match LegacyRamJsonAndIniImporter::import_account_data(&raw_bytes, pw_secret.as_ref(), dpapi_fn) {
         Ok(bundle) => bundle,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-
     let count = imported.accounts.len();
     for rec in imported.accounts {
-        if let Err(err) = store.upsert_atomic(rec).await {
-            return Ok(SamCommandResponse::failure(err));
-        }
+        if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
     }
     state.record_audit(AuditLevel::Info, "importer", &format!("Imported {count} legacy account(s)")).await;
     if count > 0 { trigger_sync_signal(app, &state, "legacy_import"); }
@@ -250,38 +254,21 @@ pub async fn vault_import_external_bundle(
     accounts_json_path: String,
     proxies_json_path: Option<String>,
 ) -> Result<SamCommandResponse<(usize, usize)>, ()> {
-    let store = match state.require_vault().await {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-    let acc_raw = match std::fs::read_to_string(&accounts_json_path) {
-        Ok(s) => s,
-        Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
-    };
+    let store = match state.require_vault().await { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(err)) };
+    let acc_raw = match std::fs::read_to_string(&accounts_json_path) { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))) };
     let prox_raw = match proxies_json_path.filter(|p| !p.trim().is_empty()) {
-        Some(p) => match std::fs::read_to_string(&p) {
-            Ok(s) => Some(s),
-            Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))),
-        },
+        Some(p) => match std::fs::read_to_string(&p) { Ok(s) => Some(s), Err(err) => return Ok(SamCommandResponse::failure(SamError::from(err))) },
         None => None,
     };
-    let result = match ExternalJsonBundleImporter::import(Some(&acc_raw), prox_raw.as_deref()) {
-        Ok(r) => r,
-        Err(err) => return Ok(SamCommandResponse::failure(err)),
-    };
-
+    let result = match ExternalJsonBundleImporter::import(Some(&acc_raw), prox_raw.as_deref()) { Ok(r) => r, Err(err) => return Ok(SamCommandResponse::failure(err)) };
     let acc_count = result.accounts.len();
     for rec in result.accounts {
-        if let Err(err) = store.upsert_atomic(rec).await {
-            return Ok(SamCommandResponse::failure(err));
-        }
+        if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }
     }
     let prox_count = result.proxies.len();
     if prox_count > 0 {
         let mut proxies = state.proxies.write().await;
-        for entry in result.proxies {
-            proxies.push(sam_core::proxy::ProxyProfile::from(entry));
-        }
+        for entry in result.proxies { proxies.push(sam_core::proxy::ProxyProfile::from(entry)); }
     }
     if acc_count > 0 { trigger_sync_signal(app, &state, "bundle_import"); }
     Ok(SamCommandResponse::success((acc_count, prox_count)))

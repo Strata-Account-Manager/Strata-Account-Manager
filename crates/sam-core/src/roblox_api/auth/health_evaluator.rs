@@ -1,7 +1,8 @@
 //! Account health evaluator cross-checking authenticated identity and ban status.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Populate PipelineRequest via with_account() so users/authenticated and users/{id} checks always attach x-bound-auth-token and companion cookies.
 //! - 1.0.1 (2026-12-14): Classify HTTP 404 on users/{id} as BannedPermanent and 200+isBanned=true as BannedTemporary by default.
 //! - 1.0.0 (2026-12-13): Initial AccountHealthEvaluator verifying users/authenticated plus users/{id} isBanned check.
 
@@ -72,7 +73,7 @@ impl AccountHealthEvaluator {
         touchpoint: Option<LoginTouchpoint>,
         vn_override: Option<ContinueAnywayOnceToken>,
     ) -> SamResult<AccountHealthReport> {
-        let Some(cookie) = account.security_token.clone() else {
+        let Some(_cookie) = account.security_token.as_ref() else {
             return Ok(AccountHealthReport {
                 status: AccountHealthStatus::InvalidCredentials,
                 profile: None,
@@ -83,11 +84,8 @@ impl AccountHealthEvaluator {
         let mut auth_req = PipelineRequest::new(
             Method::GET,
             format!("{}/v1/users/authenticated", self.users_base_url),
-        );
-        auth_req.account_id = Some(account.account_id);
-        auth_req.user_id = account.user_id;
-        auth_req.security_token = Some(cookie.clone());
-        auth_req.totp_secret = account.totp_secret.clone();
+        )
+        .with_account(account);
         auth_req.login_touchpoint = touchpoint;
         auth_req.vietnam_override = vn_override;
 
@@ -130,10 +128,9 @@ impl AccountHealthEvaluator {
         let mut info_req = PipelineRequest::new(
             Method::GET,
             format!("{}/v1/users/{}", self.users_base_url, profile.user_id),
-        );
-        info_req.account_id = Some(account.account_id);
+        )
+        .with_account(account);
         info_req.user_id = Some(profile.user_id);
-        info_req.security_token = Some(cookie);
 
         let info_resp = pipeline.execute(&info_req).await?;
         if info_resp.status == 404 {

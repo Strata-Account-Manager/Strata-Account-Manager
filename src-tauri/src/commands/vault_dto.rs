@@ -1,7 +1,8 @@
 //! Secret-free vault DTO projections exchanged between Tauri IPC and the frontend UI.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Expose secret-free has_hba_key boolean and session_ip_country tag on AccountViewDto for HBA Bound vs Raw Cookie badges.
 //! - 1.0.4 (2026-12-15): Add optional password and totp_secret update fields to UpdateAccountMetaInput for editing vault credentials directly.
 //! - 1.0.3 (2026-12-14): Wire native macOS Keychain and Linux Secret Service sealing (with 0600 local fallback on headless hosts) into load_or_create_os_sealed_dek.
 //! - 1.0.2 (2026-12-13): Add OS-sealed random 32-byte CSPRNG DEK helper using Windows DPAPI (vault.key.dpapi).
@@ -114,6 +115,10 @@ pub struct AccountViewDto {
     pub has_cookie: bool,
     /// True when a 2FA TOTP secret or 6-digit code is stored.
     pub has_totp: bool,
+    /// True when this account holds an encrypted ECDSA P-256 HBA keypair (VPN & PC↔Mobile sync proof).
+    pub has_hba_key: bool,
+    /// Two-letter ISO country code observed when the session cookie was created/verified.
+    pub session_ip_country: Option<String>,
     /// Health classification.
     pub status: AccountHealthStatus,
     /// Redacted diagnostic detail.
@@ -164,6 +169,8 @@ impl From<&AccountRecord> for AccountViewDto {
                 .totp_secret
                 .as_ref()
                 .is_some_and(|t| !t.expose_secret().trim().is_empty()),
+            has_hba_key: r.has_hba_key(),
+            session_ip_country: r.session_ip_country.clone(),
             status: r.status,
             status_detail: r.status_detail.clone(),
             robux_balance: r.robux_balance,

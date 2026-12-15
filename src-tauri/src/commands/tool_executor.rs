@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.10
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-15): Default check_live and get_cookies auto_relogin to false (preventing surprise proofofwork lockouts) and always refresh last_used_utc on successful live Roblox tool executions matching RAM.
 //! - 1.0.10 (2026-12-15): Compact tool dispatch arms to stay cleanly below 300 production lines.
 //! - 1.0.9 (2026-12-15): Forward optional current_password override to AddOrChangeMailTool and initialize last_used_utc on successful live Roblox operations.
 //! - 1.0.8 (2026-12-15): Stamp last_checked_utc on HTTP 401 auto-demotion so Multi-Device Sync deterministically propagates Live -> Die transitions.
@@ -67,7 +68,10 @@ pub async fn execute_tool_for_account(
         return ToolOutcome::WarningPopup(popup);
     }
     let outcome = match tool_id {
-        "check_live" => CheckLiveTool::new(&ep.auth, &ep.users, true).execute(pipeline, Some(store.as_ref()), rec, vn_override).await,
+        "check_live" => {
+            let auto_relogin = params.get("auto_relogin").and_then(Value::as_bool).unwrap_or(false);
+            CheckLiveTool::new(&ep.auth, &ep.users, auto_relogin).execute(pipeline, Some(store.as_ref()), rec, vn_override).await
+        }
         "check_robux" => CheckRobuxTool::new(&ep.economy).with_users_url(&ep.users).execute(pipeline, Some(store.as_ref()), audit, rec).await,
         "copy_password" => map_clip_copy(CopyPasswordTool::execute(rec, audit)),
         "copy_credentials" => map_clip_copy(CopyCredentialsTool::execute(rec, audit)),
@@ -99,8 +103,9 @@ pub async fn execute_tool_for_account(
             } else {
                 CookieExportFormat::CookieOnly
             };
+            let auto_relogin = params.get("auto_relogin").and_then(Value::as_bool).unwrap_or(false);
             match GetCookiesTool::new(&ep.auth, &ep.users)
-                .execute(pipeline, Some(store.as_ref()), rec, fmt, true, vn_override)
+                .execute(pipeline, Some(store.as_ref()), rec, fmt, auto_relogin, vn_override)
                 .await
             {
                 Ok(exp) => ToolOutcome::Success {
@@ -242,7 +247,7 @@ pub async fn execute_tool_for_account(
     };
     if let ToolOutcome::Success { .. } = outcome
         && !matches!(tool_id, "copy_username" | "copy_password" | "copy_credentials" | "copy_full_credentials" | "formatted_text_export")
-        && rec.status == AccountHealthStatus::Valid && rec.last_used_utc.is_none()
+        && rec.status == AccountHealthStatus::Valid
     {
         rec.last_used_utc = Some(chrono::Utc::now());
         let _ = store.upsert_atomic(rec.clone()).await;

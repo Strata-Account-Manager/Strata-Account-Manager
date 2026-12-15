@@ -1,5 +1,6 @@
-// @version 1.0.3
+// @version 1.0.4
 // Changelog:
+// - 1.0.4 (2026-12-15): Inject document_start HBA P-256 seed script via WKUserScript, seed existing companion cookies, and return captured companion cookies alongside .ROBLOSECURITY.
 // - 1.0.3 (2026-12-15): Avoid reporting unchanged existingCookie as freshly captured when closing a live session manually.
 // - 1.0.2 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.1 (2026-12-14): Mark @_cdecl initPlugin public for modern Xcode release linking, return strongly typed Encodable MobileBrowserResult, and use allowsContentJavaScript for iOS 15+.
@@ -14,6 +15,8 @@ private struct OpenBrowserArgs: Decodable {
     let url: String
     let accountTitle: String
     let existingCookie: String?
+    let companionCookies: [String]?
+    let hbaSeedScript: String?
     let prefillUsername: String?
     let prefillPassword: String?
     let captureAndClose: Bool
@@ -22,17 +25,18 @@ private struct OpenBrowserArgs: Decodable {
 private struct MobileBrowserResult: Encodable {
     let captured: Bool
     let cookie: String?
+    let companionCookies: [String]
     let closed: Bool
 }
 
 private final class SamLoginWebViewController: UIViewController, WKNavigationDelegate, WKHTTPCookieStoreObserver {
     private let args: OpenBrowserArgs
-    private let onComplete: (Bool, String?) -> Void
+    private let onComplete: (Bool, String?, [String]) -> Void
     private var webView: WKWebView?
     private var dataStore: WKWebsiteDataStore?
     private var finished = false
 
-    init(args: OpenBrowserArgs, onComplete: @escaping (Bool, String?) -> Void) {
+    init(args: OpenBrowserArgs, onComplete: @escaping (Bool, String?, [String]) -> Void) {
         self.args = args
         self.onComplete = onComplete
         super.init(nibName: nil, bundle: nil)
@@ -57,6 +61,11 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        if let hbaScript = args.hbaSeedScript, !hbaScript.isEmpty {
+            let hbaUserScript = WKUserScript(source: hbaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            config.userContentController.addUserScript(hbaUserScript)
+        }
 
         if let script = buildPrefillScript() {
             let userScript = WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
@@ -92,9 +101,25 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
                .secure: "TRUE",
                .expires: Date().addingTimeInterval(365 * 24 * 3600),
            ]) {
-            store.httpCookieStore.setCookie(cookie) {
-                DispatchQueue.main.async { loadTarget() }
+            let group = DispatchGroup()
+            group.enter()
+            store.httpCookieStore.setCookie(cookie) { group.leave() }
+            for raw in args.companionCookies ?? [] {
+                let parts = raw.split(separator: "=", maxSplits: 1).map(String.init)
+                if parts.count == 2,
+                   let c = HTTPCookie(properties: [
+                       .domain: ".roblox.com",
+                       .path: "/",
+                       .name: parts[0].trimmingCharacters(in: .whitespaces),
+                       .value: parts[1].trimmingCharacters(in: .whitespaces),
+                       .secure: "TRUE",
+                       .expires: Date().addingTimeInterval(365 * 24 * 3600),
+                   ]) {
+                    group.enter()
+                    store.httpCookieStore.setCookie(c) { group.leave() }
+                }
             }
+            group.notify(queue: .main) { loadTarget() }
         } else {
             loadTarget()
         }
@@ -149,7 +174,7 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
         if let store = dataStore?.httpCookieStore {
             inspectCookies(in: store, forceComplete: true)
         } else {
-            finishAndRelease(captured: false, cookie: nil)
+            finishAndRelease(captured: false, cookie: nil, companions: [])
         }
     }
 
@@ -160,21 +185,25 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
             let token = cookies.first(where: {
                 $0.name == ".ROBLOSECURITY" && $0.domain.lowercased().contains("roblox.com") && $0.value.count > 20
             })?.value
+            let companions = cookies.compactMap { c -> String? in
+                guard c.domain.lowercased().contains("roblox.com"), c.name != ".ROBLOSECURITY", !c.value.isEmpty else { return nil }
+                return "\(c.name)=\(c.value)"
+            }
 
             let isFresh = token != nil && (self.args.existingCookie == nil || token != self.args.existingCookie)
             if self.args.captureAndClose && isFresh {
                 DispatchQueue.main.async {
-                    self.finishAndRelease(captured: true, cookie: token)
+                    self.finishAndRelease(captured: true, cookie: token, companions: companions)
                 }
             } else if forceComplete {
                 DispatchQueue.main.async {
-                    self.finishAndRelease(captured: isFresh, cookie: isFresh ? token : nil)
+                    self.finishAndRelease(captured: isFresh, cookie: isFresh ? token : nil, companions: isFresh ? companions : [])
                 }
             }
         }
     }
 
-    private func finishAndRelease(captured: Bool, cookie: String?) {
+    private func finishAndRelease(captured: Bool, cookie: String?, companions: [String]) {
         guard !finished else { return }
         finished = true
         if let store = dataStore {
@@ -188,7 +217,7 @@ private final class SamLoginWebViewController: UIViewController, WKNavigationDel
         webView = nil
         dataStore = nil
         dismiss(animated: true) { [onComplete] in
-            onComplete(captured, cookie)
+            onComplete(captured, cookie, companions)
         }
     }
 }
@@ -202,8 +231,8 @@ class SamMobileBrowserPlugin: Plugin {
                     invoke.reject("No active iOS view controller available")
                     return
                 }
-                let browserVc = SamLoginWebViewController(args: args) { captured, cookie in
-                    invoke.resolve(MobileBrowserResult(captured: captured, cookie: cookie, closed: true))
+                let browserVc = SamLoginWebViewController(args: args) { captured, cookie, companions in
+                    invoke.resolve(MobileBrowserResult(captured: captured, cookie: cookie, companionCookies: companions, closed: true))
                 }
                 let nav = UINavigationController(rootViewController: browserVc)
                 nav.modalPresentationStyle = .fullScreen

@@ -1,11 +1,13 @@
 //! Request and response envelope types for [`crate::roblox_api::pipeline::RobloxHttpPipeline`].
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add optional hba_private_key field and with_account() builder on PipelineRequest for unified x-bound-auth-token and companion cookie propagation.
 //! - 1.0.2 (2026-12-14): Add optional extra_cookies on PipelineRequest and response_cookies on PipelineResponse for stateless cross-request session continuity (Quick Login).
 //! - 1.0.1 (2026-12-13): Add optional raw_body field for multipart uploads through RobloxHttpPipeline.
 //! - 1.0.0 (2026-12-13): Extract PipelineRequest, PipelineResponse, and Set-Cookie extractor from http_pipeline.rs.
 
+use crate::account::AccountRecord;
 use crate::region::{ContinueAnywayOnceToken, LoginTouchpoint};
 use crate::security::SecretString;
 use reqwest::Method;
@@ -27,6 +29,8 @@ pub struct PipelineRequest {
     pub security_token: Option<SecretString>,
     /// Optional Base32 TOTP secret or static 6-digit backup code for auto 2FA.
     pub totp_secret: Option<SecretString>,
+    /// Optional Base64 PKCS#8 ECDSA P-256 private key for `x-bound-auth-token` signing.
+    pub hba_private_key: Option<SecretString>,
     /// Optional JSON payload body.
     pub json_body: Option<serde_json::Value>,
     /// Optional raw binary payload `(content_type, bytes)` for multipart form uploads.
@@ -51,6 +55,7 @@ impl PipelineRequest {
             user_id: None,
             security_token: None,
             totp_secret: None,
+            hba_private_key: None,
             json_body: None,
             raw_body: None,
             extra_headers: Vec::new(),
@@ -58,6 +63,21 @@ impl PipelineRequest {
             login_touchpoint: None,
             vietnam_override: None,
         }
+    }
+
+    /// Populates account ID, user ID, `.ROBLOSECURITY`, TOTP, HBA private key, and companion cookies from `account`.
+    pub fn with_account(mut self, account: &AccountRecord) -> Self {
+        self.account_id = Some(account.account_id);
+        self.user_id = account.user_id;
+        self.security_token = account.security_token.clone();
+        self.totp_secret = account.totp_secret.clone();
+        self.hba_private_key = account.hba_private_key_pkcs8.clone();
+        for c in &account.companion_cookies {
+            if !self.extra_cookies.iter().any(|existing| existing == c) {
+                self.extra_cookies.push(c.clone());
+            }
+        }
+        self
     }
 }
 

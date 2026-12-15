@@ -1,7 +1,8 @@
 //! Background auto-sync runtime loop, LAN listener + Iroh P2P QUIC bootstrap, and vault bridge.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Refresh PipelineSessionHooks whenever peer sync merges updated accounts so synced HBA P-256 keys sign requests immediately.
 //! - 1.0.5 (2026-12-15): Populate peer_disconnected: false on error SyncPeerOutcome fallback.
 //! - 1.0.4 (2026-12-15): Reuse shared DeviceSyncClient, skip DisconnectedByPeer peers, emit disconnected_by_peer live events, and apply battery-friendly exponential offline backoff (15s -> 30s -> 60s).
 //! - 1.0.3 (2026-12-14): Emit real-time Tauri events (`sam://sync-state-changed`, `sam://vault-updated`) on pairing/sync/offline errors, add `trigger_sync_signal` for instant event-driven pushes, and fast-retry (10s) offline peers until back online.
@@ -23,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -94,6 +95,7 @@ impl SyncVaultBridge for TauriVaultSyncBridge {
             let store = self.vault.read().await.clone()
                 .ok_or_else(|| SamError::vault_locked("Vault is locked on host device"))?;
             let count = accounts.len();
+            if let Some(st) = self.app.try_state::<SamAppState>() { st.pipeline.session_hooks().sync_from_accounts(&accounts); }
             store.replace_all_atomic(accounts, true).await?;
             let _ = self.audit.log(AuditLevel::Info, "device_sync", &format!("Applied incoming peer sync ({count} account(s) in vault)"), None);
             let _ = self.app.emit("sam://vault-updated", count);

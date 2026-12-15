@@ -1,11 +1,12 @@
 //! Typed Tauri commands for `VietnamLoginGuard` and unlocked cross-platform isolated Browser login.
 //!
 //! `Open Browser` is intentionally NEVER locked by missing/expired cookies or CAPTCHA states so
-//! operators can sign in, solve CAPTCHAs, and automatically capture fresh `.ROBLOSECURITY` cookies
-//! across Windows, macOS, Linux, Android, and iOS with automatic window closure and RAM cleanup.
+//! operators can sign in, re-bind HBA sessions, solve CAPTCHAs, and automatically capture fresh
+//! `.ROBLOSECURITY` + HBA P-256 + companion cookies across all 5 OSes.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Pre-seed ECDSA P-256 HBA keypair in Desktop & Mobile WebViews, support rebind_hba mode, inject live cookies on Desktop browse, avoid aggressive pre-open demotion on transient errors, and capture companion cookies + session_ip_country.
 //! - 1.0.7 (2026-12-15): Stamp last_checked_utc when pre-browser live health check demotes an expired account so Multi-Device Sync propagates Live -> Die transitions accurately.
 //! - 1.0.6 (2026-12-14): Verify live cookie freshness before Open Browser so expired 401 accounts open directly in auto-capture /login mode, always pass login prefill credentials, and support bounded batch uses in auth_issue_vn_continue_once.
 //! - 1.0.5 (2026-12-14): Gate desktop-only AuditLevel import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
@@ -13,13 +14,13 @@
 //! - 1.0.3 (2026-12-14): Block opening an existing unauthenticated/error vault account in isolated WebView.
 //! - 1.0.2 (2026-12-14): Move Quick Login commands to dedicated quick_login_commands.rs module.
 
+use crate::browser::hba_bridge_script::{HbaSeedMode, build_hba_seed_script};
 use crate::browser::OpenWebviewOutcome;
 #[cfg(desktop)]
 use crate::browser::cookie_capture_watcher::spawn_desktop_cookie_watcher;
 #[cfg(mobile)]
 use crate::browser::cookie_capture_watcher::persist_captured_cookie;
 use crate::state::{SamAppState, SamCommandResponse};
-use sam_core::account::AccountHealthStatus;
 #[cfg(desktop)]
 use sam_core::diagnostics::AuditLevel;
 #[cfg(mobile)]
@@ -27,9 +28,9 @@ use sam_core::error::SamError;
 use sam_core::region::{
     ContinueAnywayOnceToken, LoginTouchpoint, ProbeTransport, RegionLoginGate, RegionVerdict,
 };
-use sam_core::roblox_api::auth::AccountHealthEvaluator;
+use sam_core::security::HbaKeyPair;
 use sam_core::storage::VaultRepository;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 #[cfg(mobile)]
 use tauri_plugin_sam_mobile_browser::{SamMobileBrowserExt, models::OpenMobileBrowserRequest};
 use uuid::Uuid;
@@ -95,6 +96,7 @@ pub async fn auth_issue_vn_continue_once(
 /// Opens an isolated per-account browser session (Desktop WebView or Mobile native sheet) on ANY
 /// account state, enforces `VietnamLoginGuard`, captures `.ROBLOSECURITY`, and frees RAM on close.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn auth_open_isolated_webview(
     app: AppHandle,
     state: State<'_, SamAppState>,
@@ -102,66 +104,45 @@ pub async fn auth_open_isolated_webview(
     target_url: Option<String>,
     proxy_id: Option<String>,
     override_token_id: Option<Uuid>,
+    rebind_hba: Option<bool>,
 ) -> Result<SamCommandResponse<OpenWebviewOutcome>, ()> {
     let store = match state.require_vault().await {
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let mut existing_rec = match store.get(account_id).await {
+    let existing_rec = match store.get(account_id).await {
         Ok(opt) => opt,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
 
-    let mut is_live = existing_rec.as_ref().is_some_and(|r| r.is_authenticated_live());
-    if is_live && let Some(ref mut rec) = existing_rec {
-        let users_url = {
-            let cfg = state.config.read().await;
-            cfg.get_str("roblox.users_base_url").unwrap_or("https://users.roblox.com").to_owned()
-        };
-        if let Ok(rep) = AccountHealthEvaluator::new(users_url).evaluate(&state.pipeline, rec, None, None).await
-            && rep.status != AccountHealthStatus::Valid
-        {
-            is_live = false;
-            rec.status = rep.status;
-            rec.status_detail = rep.detail;
-            rec.last_checked_utc = Some(chrono::Utc::now());
-            let _ = store.upsert_atomic(rec.clone()).await;
-            let _ = app.emit("sam://vault-updated", ());
-        }
-    }
-
-    let username = existing_rec
-        .as_ref()
-        .map(|r| r.username.clone())
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| "account".to_owned());
+    let force_rebind = rebind_hba.unwrap_or(false);
+    let is_live = !force_rebind && existing_rec.as_ref().is_some_and(|r| r.is_authenticated_live());
+    let username = existing_rec.as_ref().map(|r| r.username.clone()).filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "account".to_owned());
     let capture_and_close = !is_live;
-    let initial_cookie = existing_rec
-        .as_ref()
-        .and_then(|r| r.security_token.as_ref())
-        .map(|s| s.expose_secret().to_owned());
-    let prefill_username = existing_rec
-        .as_ref()
-        .map(|r| r.username.clone())
-        .filter(|u| !u.trim().is_empty());
-    let prefill_password = existing_rec
-        .as_ref()
-        .and_then(|r| r.password.as_ref())
-        .map(|p| p.expose_secret().to_owned());
+    let initial_cookie = existing_rec.as_ref().and_then(|r| r.security_token.as_ref()).map(|s| s.expose_secret().to_owned());
+    let companion_cookies = existing_rec.as_ref().map(|r| r.companion_cookies.clone()).unwrap_or_default();
+    let prefill_username = existing_rec.as_ref().map(|r| r.username.clone()).filter(|u| !u.trim().is_empty());
+    let prefill_password = existing_rec.as_ref().and_then(|r| r.password.as_ref()).map(|p| p.expose_secret().to_owned());
 
-    let url = target_url.unwrap_or_else(|| {
-        if is_live {
-            "https://www.roblox.com/home".to_owned()
-        } else {
-            "https://www.roblox.com/login".to_owned()
+    let (hba_key_b64, hba_seed_script) = if is_live {
+        match existing_rec.as_ref().and_then(|r| r.hba_private_key_pkcs8.as_ref()).and_then(|k| HbaKeyPair::from_pkcs8_base64(k).ok()) {
+            Some(kp) => (Some(kp.to_pkcs8_base64()), build_hba_seed_script(&kp, HbaSeedMode::ExistingSession)),
+            None => (None, None),
         }
-    });
+    } else {
+        match HbaKeyPair::generate() {
+            Ok(kp) => (Some(kp.to_pkcs8_base64()), build_hba_seed_script(&kp, HbaSeedMode::FreshLogin)),
+            Err(_) => (None, None),
+        }
+    };
+
+    let url = target_url.unwrap_or_else(|| if is_live { "https://www.roblox.com/home".to_owned() } else { "https://www.roblox.com/login".to_owned() });
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
 
     #[cfg(mobile)]
     {
         let transport = resolve_probe_transport(&state, proxy_id.as_deref()).await;
-        match state
+        let ip_country = match state
             .vietnam_guard
             .evaluate_before_login(
                 LoginTouchpoint::BrowserInteractiveLogin,
@@ -176,13 +157,15 @@ pub async fn auth_open_isolated_webview(
                 }));
             }
             Err(err) => return Ok(SamCommandResponse::failure(err)),
-            Ok(RegionVerdict::Allowed { .. }) => {}
-        }
+            Ok(RegionVerdict::Allowed { observation, .. }) => Some(observation.country_code),
+        };
 
         let payload = OpenMobileBrowserRequest {
             url,
             account_title: format!("SAM Browser — @{username}"),
             existing_cookie: if is_live { initial_cookie } else { None },
+            companion_cookies: if is_live { companion_cookies } else { Vec::new() },
+            hba_seed_script,
             prefill_username,
             prefill_password,
             capture_and_close,
@@ -204,7 +187,17 @@ pub async fn auth_open_isolated_webview(
         };
 
         if let Some(raw_cookie) = outcome.cookie.filter(|c| c.len() > 20) {
-            match persist_captured_cookie(&app, &state, account_id, raw_cookie).await {
+            match persist_captured_cookie(
+                &app,
+                &state,
+                account_id,
+                raw_cookie,
+                hba_key_b64,
+                outcome.companion_cookies,
+                ip_country,
+            )
+            .await
+            {
                 Ok(saved_user) => {
                     return Ok(SamCommandResponse::success(OpenWebviewOutcome::MobileCaptured {
                         captured: true,
@@ -223,15 +216,13 @@ pub async fn auth_open_isolated_webview(
     #[cfg(desktop)]
     {
         let proxy = if let Some(ref pid) = proxy_id {
-            state
-                .proxies
-                .read()
-                .await
-                .iter()
-                .find(|p| &p.id == pid)
-                .cloned()
+            state.proxies.read().await.iter().find(|p| &p.id == pid).cloned()
         } else {
             None
+        };
+        let ip_country = {
+            let transport = resolve_probe_transport(&state, proxy_id.as_deref()).await;
+            state.vietnam_guard.current_country_code(&transport).await
         };
 
         let outcome = state
@@ -246,6 +237,9 @@ pub async fn auth_open_isolated_webview(
                 token.as_ref(),
                 prefill_username.as_deref(),
                 prefill_password.as_deref(),
+                hba_seed_script.as_deref(),
+                if is_live { initial_cookie.as_deref() } else { None },
+                if is_live { &companion_cookies } else { &[] },
             )
             .await;
 
@@ -256,12 +250,14 @@ pub async fn auth_open_isolated_webview(
                 window_label.clone(),
                 if is_live { initial_cookie } else { None },
                 capture_and_close,
+                hba_key_b64,
+                ip_country,
             );
             state
                 .record_audit(
                     AuditLevel::Info,
                     "webview",
-                    &format!("Opened isolated browser for @{username} (auto-capture: {capture_and_close})"),
+                    &format!("Opened isolated browser for @{username} (auto-capture: {capture_and_close}, rebind_hba: {force_rebind})"),
                 )
                 .await;
         }

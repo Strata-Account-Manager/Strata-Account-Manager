@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.8
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-15): Add RAM-style >20d Auto Cookie Refresh toggle with VPN-Jump Guard and external-session sign-out notice.
   - 1.0.8 (2026-12-15): Keep normal Settings clean by showing Debug Lab exit button only while Debug Mode is active (activated via !debugmode activemode or --debug-mode).
   - 1.0.7 (2026-12-15): Hydrate saved Theme Preset on mount, add confirmation modal before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle.
   - 1.0.6 (2026-12-14): Adapt System Integration card cleanly per Desktop OS (Windows Registry & 773-Fix on Windows, native client channels & FLog Watcher on macOS and Linux/Sober).
@@ -38,13 +39,16 @@
   let startMinimized = $state(false);
   let closeBetaHomeMenu = $state(true);
   let exitIfNoConnection = $state(true);
+  let autoCookieRefresh = $state(true);
 
   onMount(async () => {
     await appStore.refreshConfig();
     const beta = appStore.configEntries.find((c) => c.key === 'launch.close_beta_home_menu');
     const disc = appStore.configEntries.find((c) => c.key === 'launch.exit_if_no_connection');
+    const refCfg = appStore.configEntries.find((c) => c.key === 'maintenance.cookie_refresh_enabled');
     if (typeof beta?.value === 'boolean') closeBetaHomeMenu = beta.value;
     if (typeof disc?.value === 'boolean') exitIfNoConnection = disc.value;
+    if (typeof refCfg?.value === 'boolean') autoCookieRefresh = refCfg.value;
   });
 
   async function saveBoolConfig(key: string, value: boolean, label: string) {
@@ -175,6 +179,17 @@
         />
         <span>Close disconnected / hanging clients automatically</span>
       </label>
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={autoCookieRefresh}
+          onchange={() => saveBoolConfig('maintenance.cookie_refresh_enabled', autoCookieRefresh, 'Auto Cookie Refresh (>20d)')}
+        />
+        <span>Auto Cookie Refresh (&gt;20d idle, 7d cooldown, VPN-Jump Safe)</span>
+      </label>
+      <p class="muted">
+        Fresh &lt;20d sessions receive zero background pings. Note: rotating an aging cookie signs out other external browser/app sessions (use per-account "Exclude from Auto Refresh" in Edit to keep an account signed in externally).
+      </p>
       <div class="divider"></div>
       <div class="preset-row">
         <button type="button" class="btn ghost" onclick={syncExtensions}>Sync Extensions Folder</button>

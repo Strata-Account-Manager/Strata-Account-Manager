@@ -1,11 +1,12 @@
-//! Shared `.ROBLOSECURITY` browser cookie persistence and desktop WebView auto-capture watcher.
+//! Shared `.ROBLOSECURITY` + HBA P-256 + companion cookie persistence and desktop WebView auto-capture watcher.
 //!
 //! Automatically detects newly authenticated `.ROBLOSECURITY` cookies inside isolated browser
-//! windows, validates and persists them atomically into `vault.samv`, notifies the frontend,
-//! and closes the browser window to release WebView RAM and loopback proxy resources.
+//! windows, saves them atomically alongside the pre-seeded ECDSA P-256 HBA keypair and companion
+//! session cookies into `vault.samv`, updates pipeline HBA hooks, and closes the WebView.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Persist pre-seeded HBA P-256 private key, companion session cookies, and session_ip_country alongside captured .ROBLOSECURITY, and immediately sync pipeline session hooks.
 //! - 1.0.2 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.1 (2026-12-14): Gate tauri::Manager import behind #[cfg(desktop)] for zero unused-import warnings on mobile builds.
 //! - 1.0.0 (2026-12-14): Initial cookie_capture_watcher supporting desktop polling auto-close and shared mobile/desktop vault persistence.
@@ -25,12 +26,16 @@ use tauri::{AppHandle, Emitter};
 use tauri::Manager;
 use uuid::Uuid;
 
-/// Validates and atomically persists a browser-captured `.ROBLOSECURITY` cookie into the vault.
+/// Validates and atomically persists a browser-captured `.ROBLOSECURITY` cookie, its pre-seeded
+/// ECDSA P-256 HBA keypair, companion cookies, and session IP country into the vault.
 pub async fn persist_captured_cookie(
     app: &AppHandle,
     state: &SamAppState,
     account_id: Uuid,
     raw_cookie: String,
+    hba_private_key: Option<SecretString>,
+    companion_cookies: Vec<String>,
+    session_ip_country: Option<String>,
 ) -> SamResult<String> {
     let store = state.require_vault().await?;
     let users_url = {
@@ -44,9 +49,13 @@ pub async fn persist_captured_cookie(
         Some(existing) => existing,
         None => AccountRecord::new(String::new(), AccountLoginSource::BrowserInteractive),
     };
-    rec.security_token = Some(SecretString::new(raw_cookie));
-    rec.last_used_utc = Some(Utc::now());
-    rec.last_checked_utc = Some(Utc::now());
+    rec.apply_fresh_cookie(
+        SecretString::new(raw_cookie),
+        hba_private_key,
+        &companion_cookies,
+        session_ip_country,
+    );
+    state.pipeline.session_hooks().register_account(&rec);
 
     let evaluator = AccountHealthEvaluator::new(users_url);
     match evaluator.evaluate(&state.pipeline, &rec, None, None).await {
@@ -76,6 +85,14 @@ pub async fn persist_captured_cookie(
         })
     {
         matched.security_token = rec.security_token.clone();
+        if rec.hba_private_key_pkcs8.is_some() {
+            matched.hba_private_key_pkcs8 = rec.hba_private_key_pkcs8.clone();
+        }
+        matched.merge_companion_cookies(&rec.companion_cookies);
+        if rec.session_ip_country.is_some() {
+            matched.session_ip_country = rec.session_ip_country.clone();
+        }
+        matched.cookie_updated_utc = rec.cookie_updated_utc;
         matched.status = rec.status;
         matched.status_detail = rec.status_detail.clone();
         matched.user_id = rec.user_id.or(matched.user_id);
@@ -92,13 +109,17 @@ pub async fn persist_captured_cookie(
 
     let saved_id = rec.account_id;
     let saved_username = rec.username.clone();
+    let is_hba = rec.has_hba_key();
+    state.pipeline.session_hooks().register_account(&rec);
     store.upsert_atomic(rec).await?;
 
     state
         .record_audit(
             AuditLevel::Info,
             "webview",
-            &format!("Captured live browser cookie for @{saved_username} and saved to vault"),
+            &format!(
+                "Captured live browser cookie for @{saved_username} (HBA bound: {is_hba}) and saved to vault"
+            ),
         )
         .await;
     let _ = app.emit("sam://vault-updated", ());
@@ -119,6 +140,8 @@ pub fn spawn_desktop_cookie_watcher(
     window_label: String,
     initial_cookie: Option<String>,
     capture_and_close: bool,
+    hba_private_key: Option<SecretString>,
+    session_ip_country: Option<String>,
 ) {
     tauri::async_runtime::spawn(async move {
         let Ok(roblox_url) = url::Url::parse("https://www.roblox.com/") else {
@@ -139,17 +162,32 @@ pub fn spawn_desktop_cookie_watcher(
             let Ok(cookies) = win.cookies_for_url(roblox_url.clone()) else {
                 continue;
             };
-            let found = cookies
-                .into_iter()
-                .find(|c| c.name() == ".ROBLOSECURITY" && c.value().len() > 20)
-                .map(|c| c.value().to_owned());
+            let mut found = None;
+            let mut companions = Vec::new();
+            for c in cookies {
+                if c.name() == ".ROBLOSECURITY" && c.value().len() > 20 {
+                    found = Some(c.value().to_owned());
+                } else if !c.value().is_empty() {
+                    companions.push(format!("{}={}", c.name(), c.value()));
+                }
+            }
 
             if let Some(token) = found {
                 let is_fresh = last_seen.as_deref() != Some(token.as_str());
                 if is_fresh {
                     last_seen = Some(token.clone());
                     if let Some(state) = app.try_state::<SamAppState>() {
-                        if persist_captured_cookie(&app, &state, account_id, token).await.is_ok()
+                        if persist_captured_cookie(
+                            &app,
+                            &state,
+                            account_id,
+                            token,
+                            hba_private_key.clone(),
+                            companions,
+                            session_ip_country.clone(),
+                        )
+                        .await
+                        .is_ok()
                             && capture_and_close
                         {
                             let _ = state.webviews.close_for_account(&app, account_id).await;

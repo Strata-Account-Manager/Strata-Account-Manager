@@ -1,5 +1,6 @@
-# @version 1.0.7
+# @version 1.0.8
 # Changelog:
+# - 1.0.8 (2026-12-15): Add ring workspace dependency for native ECDSA P-256 Hardware-Backed Authentication keypairs and BAT/SAI signing.
 # - 1.0.7 (2026-12-14): Add iroh workspace dependency for P2P QUIC MagicSock + DERP cross-network device sync.
 # - 1.0.6 (2026-12-14): Inherit official GitHub Pages homepage from workspace manifest.
 # - 1.0.5 (2026-12-14): Add flate2 and zip workspace dependencies for .docx, .zip, and .tar.gz account export/import codecs.
@@ -41,6 +42,7 @@ iroh.workspace = true
 rand.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true

@@ -1,7 +1,8 @@
-//! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, CSRF, and 2FA replay.
+//! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, HBA BAT signing, CSRF, and 2FA replay.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Integrate PipelineSessionHooks for automatic per-account x-bound-auth-token + companion cookie injection across all tools and global passive Set-Cookie rotation persistence.
 //! - 1.0.7 (2026-12-15): Delegate per-account session maps to PipelineSessionStore in challenge_session.rs to stay well below 300 production lines.
 //! - 1.0.6 (2026-12-15): Delegate single-shot request assembly to pipeline_dispatch.rs to stay cleanly below 300 production lines.
 //! - 1.0.5 (2026-12-15): Maintain per-account SessionCookieJar, pin dedicated LiveChallengeSession (keep-alive client + 403 cookies + CSRF) across interactive 2FA verification and replay, and supply default Origin/Referer/Accept headers on mutating Roblox requests.
@@ -20,7 +21,8 @@ use crate::roblox_api::pipeline::types::{extract_non_secret_cookies, extract_rot
 use crate::roblox_api::pipeline::{
     ChallengeEnvelopeParser, ChallengeReplayHeaders, ChallengeResolution, CsrfTokenCache,
     InteractiveChallengeSignal, LiveChallengeSession, MAX_CHALLENGE_ATTEMPTS, PipelineRequest,
-    PipelineResponse, RateLimitBackoffPolicy, SessionCookieJar, TwoStepAutoSolver,
+    PipelineResponse, PipelineSessionHooks, RateLimitBackoffPolicy, SessionCookieJar,
+    TwoStepAutoSolver,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,6 +37,7 @@ pub struct RobloxHttpPipeline<R: RegionLoginGate> {
     rate_limit: RateLimitBackoffPolicy,
     two_step_solver: TwoStepAutoSolver,
     sessions: PipelineSessionStore,
+    session_hooks: Arc<PipelineSessionHooks>,
 }
 
 impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
@@ -54,7 +57,13 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             rate_limit: RateLimitBackoffPolicy::default(),
             two_step_solver: TwoStepAutoSolver::new(twostep_base_url, apis_base_url),
             sessions: PipelineSessionStore::default(),
+            session_hooks: Arc::new(PipelineSessionHooks::default()),
         }
+    }
+
+    /// Returns the shared HBA session-context & passive cookie-rotation hook registry.
+    pub fn session_hooks(&self) -> Arc<PipelineSessionHooks> {
+        Arc::clone(&self.session_hooks)
     }
 
     /// Stages one-shot challenge continuation headers for the next request of `account_id`.
@@ -145,7 +154,8 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let jar = self.sessions.cookie_jar_for(request.account_id);
         if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.acquire_lease(pid); }
 
-        let res = match send_single_request(&client, &self.csrf_cache, &jar, request, None).await {
+        let fallback_ctx = self.session_hooks.lookup(request.account_id);
+        let res = match send_single_request(&client, &self.csrf_cache, &jar, request, None, fallback_ctx.as_ref()).await {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 resp.bytes()
@@ -174,8 +184,18 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let mut challenge_attempts = 0usize;
         let mut replay_headers = self.sessions.take_staged_replay(request.account_id);
 
+        let fallback_ctx = self.session_hooks.lookup(request.account_id);
+
         loop {
-            let resp = send_single_request(client, &self.csrf_cache, cookie_jar, request, replay_headers.as_ref()).await?;
+            let resp = send_single_request(
+                client,
+                &self.csrf_cache,
+                cookie_jar,
+                request,
+                replay_headers.as_ref(),
+                fallback_ctx.as_ref(),
+            )
+            .await?;
             let status = resp.status().as_u16();
             cookie_jar.absorb_headers(resp.headers());
             if let Some(new_csrf) = header_str(resp.headers(), "x-csrf-token") {
@@ -247,6 +267,10 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
 
             let rotated_security_token = extract_rotated_roblosecurity(resp.headers());
             let response_cookies = extract_non_secret_cookies(resp.headers());
+            if let Some(ref fresh_cookie) = rotated_security_token {
+                self.session_hooks
+                    .notify_cookie_rotated(request.account_id, fresh_cookie, &response_cookies);
+            }
             let mut headers_map = HashMap::new();
             for (k, v) in resp.headers() {
                 if let Ok(val) = v.to_str() {
@@ -421,6 +445,63 @@ mod tests {
             .err()
             .ok_or("expected VietnamRegionBlocked")?;
         assert_eq!(blocked.code(), ErrorCode::VietnamRegionBlocked);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attaches_hba_bat_header_and_fires_passive_cookie_rotation_hook()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::account::{AccountLoginSource, AccountRecord};
+        use crate::security::HbaKeyPair;
+        use std::sync::Mutex;
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/users/authenticated"))
+            .and(header_exists("x-bound-auth-token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "set-cookie",
+                        ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.|_PASSIVE_ROTATED; Path=/; HttpOnly",
+                    )
+                    .set_body_string(r#"{"id":7,"name":"hba_user","displayName":"HBA"}"#),
+            )
+            .mount(&server)
+            .await;
+
+        let pipeline = RobloxHttpPipeline::new(
+            Arc::new(ProxyAssignmentResolver::new(ProxyRoutingPolicy::AllowDirectFallback)),
+            Arc::new(ReqwestTransportFactory::new(5_000)),
+            Arc::new(AlwaysAllowGate),
+            server.uri(),
+            server.uri(),
+        );
+        let kp = HbaKeyPair::generate()?;
+        let mut acc = AccountRecord::new("hba_user", AccountLoginSource::BrowserInteractive);
+        acc.security_token = Some(SecretString::new("cookie-initial"));
+        acc.hba_private_key_pkcs8 = Some(kp.to_pkcs8_base64());
+        pipeline.session_hooks().register_account(&acc);
+
+        let captured: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let cap_clone = Arc::clone(&captured);
+        pipeline.session_hooks().set_cookie_rotation_callback(Arc::new(move |_id, fresh, _comp| {
+            if let Ok(mut g) = cap_clone.lock() {
+                *g = Some(fresh.expose_secret().to_owned());
+            }
+        }));
+
+        let mut req = PipelineRequest::new(Method::GET, format!("{}/v1/users/authenticated", server.uri()));
+        req.account_id = Some(acc.account_id);
+        req.security_token = acc.security_token.clone();
+
+        let resp = pipeline.execute(&req).await?;
+        assert_eq!(resp.status, 200);
+        let rotated = captured.lock().ok().and_then(|g| g.clone());
+        assert_eq!(
+            rotated.as_deref(),
+            Some("_|WARNING:-DO-NOT-SHARE-THIS.|_PASSIVE_ROTATED")
+        );
         Ok(())
     }
 }

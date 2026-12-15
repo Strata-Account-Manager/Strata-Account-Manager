@@ -1,7 +1,9 @@
-//! Per-account isolated native Tauri WebView manager with `VietnamLoginGuard` and loopback proxy binding.
+//! Per-account isolated native Tauri WebView manager with HBA keypair seeding, live cookie
+//! injection, `VietnamLoginGuard`, and loopback proxy binding.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Inject document_start HBA P-256 seed script and seed existing .ROBLOSECURITY + companion cookies via WebviewWindow::set_cookie when browsing live sessions on Desktop.
 //! - 1.0.5 (2026-12-14): Upgrade login prefill script to React-safe native HTMLInputElement value setter + _valueTracker reset + 300ms SPA retry so clicking Log In submits prefilled credentials cleanly.
 //! - 1.0.4 (2026-12-14): Support optional login prefill script, auto-capture outcome variant, and clean window/proxy RAM teardown.
 //! - 1.0.3 (2026-12-14): Gate desktop-only WebviewWindowBuilder methods behind #[cfg(desktop)] for clean Android/iOS mobile compilation.
@@ -91,6 +93,9 @@ impl IsolatedWebviewManager {
         one_time_override: Option<&ContinueAnywayOnceToken>,
         prefill_username: Option<&str>,
         prefill_password: Option<&str>,
+        hba_seed_script: Option<&str>,
+        existing_cookie: Option<&str>,
+        companion_cookies: &[String],
     ) -> SamResult<OpenWebviewOutcome> {
         let probe_transport = match proxy {
             Some(p) => ProbeTransport::Proxy {
@@ -119,7 +124,7 @@ impl IsolatedWebviewManager {
 
         #[cfg(not(desktop))]
         {
-            let _ = (app, username, parsed_url, prefill_username, prefill_password);
+            let _ = (app, username, parsed_url, prefill_username, prefill_password, hba_seed_script, existing_cookie, companion_cookies);
             return Err(SamError::platform_unsupported(
                 "Use native mobile browser sheet on Android/iOS",
             ));
@@ -146,16 +151,23 @@ impl IsolatedWebviewManager {
                 bridge_opt = Some(bridge);
             }
 
+            let initial_url = if existing_cookie.is_some() {
+                Url::parse("about:blank").unwrap_or_else(|_| parsed_url.clone())
+            } else {
+                parsed_url.clone()
+            };
             let mut builder =
-                WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
+                WebviewWindowBuilder::new(app, &label, WebviewUrl::External(initial_url))
                     .title(format!("SAM Browser — @{username}"))
                     .inner_size(1040.0, 720.0)
                     .data_directory(data_dir.clone());
 
+            if let Some(seed_js) = hba_seed_script.filter(|s| !s.trim().is_empty()) {
+                builder = builder.initialization_script(seed_js);
+            }
             if let Some(script) = build_login_prefill_script(prefill_username, prefill_password) {
                 builder = builder.initialization_script(&script);
             }
-
             if let Some(ref p_url) = proxy_url_opt {
                 let parsed_proxy = Url::parse(p_url).map_err(|err| {
                     SamError::internal(format!("Invalid loopback relay proxy URL: {err}"))
@@ -163,9 +175,25 @@ impl IsolatedWebviewManager {
                 builder = builder.proxy_url(parsed_proxy);
             }
 
-            builder.build().map_err(|err| {
+            let win = builder.build().map_err(|err| {
                 SamError::process_launch(format!("Failed opening isolated WebView window: {err}"))
             })?;
+
+            if let Some(raw_cookie) = existing_cookie.filter(|c| !c.trim().is_empty()) {
+                let rbx = tauri::webview::Cookie::build((".ROBLOSECURITY", raw_cookie.trim().to_owned()))
+                    .domain(".roblox.com").path("/").secure(true).http_only(true).build();
+                let _ = win.set_cookie(rbx);
+                for pair in companion_cookies {
+                    if let Some((n, v)) = pair.split_once('=')
+                        && !n.trim().eq_ignore_ascii_case(".ROBLOSECURITY")
+                    {
+                        let c = tauri::webview::Cookie::build((n.trim().to_owned(), v.trim().to_owned()))
+                            .domain(".roblox.com").path("/").secure(true).build();
+                        let _ = win.set_cookie(c);
+                    }
+                }
+                let _ = win.navigate(parsed_url);
+            }
 
             let mut sessions = self.sessions.lock().await;
             if let Some(prev) = sessions.insert(

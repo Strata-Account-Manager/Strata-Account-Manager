@@ -1,7 +1,8 @@
 //! Canonical encrypted-at-rest `AccountRecord` domain model.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add backward-compatible HBA P-256 private key, companion session cookies, session IP country, and cookie_updated_utc fields with merge helpers.
 //! - 1.0.2 (2026-12-14): Add AccountRecord::is_authenticated_live() and require_authenticated_live() to block tools and game launches on failed, unverified, or cookie-less accounts.
 //! - 1.0.1 (2026-12-13): Remove internal task and cross-project parity references from doc comments.
 //! - 1.0.0 (2026-12-13): Initial AccountRecord with zeroized secrets, tracker IDs, and cookie aging calculation.
@@ -52,6 +53,15 @@ pub struct AccountRecord {
     /// Optional Base32 TOTP secret or static 6-digit backup code (zeroized in memory).
     #[serde(default, with = "vault_secret_serde")]
     pub totp_secret: Option<SecretString>,
+    /// Optional Base64 PKCS#8 ECDSA P-256 private key for Roblox HBA `x-bound-auth-token` signing.
+    #[serde(default, with = "vault_secret_serde")]
+    pub hba_private_key_pkcs8: Option<SecretString>,
+    /// Non-secret companion Roblox cookies (`RBXEventTrackerV2`, `RBXSessionTracker`, `GuestData`, `.RBXIDCHECK`).
+    #[serde(default)]
+    pub companion_cookies: Vec<String>,
+    /// Two-letter ISO country code observed when this session cookie was issued or verified (used by VPN-Jump Guard for unbound raw cookies).
+    #[serde(default)]
+    pub session_ip_country: Option<String>,
     /// Latest verified account health status.
     pub status: AccountHealthStatus,
     /// Last redacted diagnostic detail message.
@@ -86,6 +96,9 @@ pub struct AccountRecord {
     pub last_checked_utc: Option<DateTime<Utc>>,
     /// Timestamp of last automatic cookie refresh attempt.
     pub last_refresh_attempt_utc: Option<DateTime<Utc>>,
+    /// Timestamp when `.ROBLOSECURITY` (and optional HBA key) was last issued, rotated, or captured.
+    #[serde(default)]
+    pub cookie_updated_utc: Option<DateTime<Utc>>,
 }
 
 impl AccountRecord {
@@ -104,6 +117,9 @@ impl AccountRecord {
             password: None,
             security_token: None,
             totp_secret: None,
+            hba_private_key_pkcs8: None,
+            companion_cookies: Vec::new(),
+            session_ip_country: None,
             status: AccountHealthStatus::Pending,
             status_detail: String::new(),
             robux_balance: None,
@@ -121,7 +137,65 @@ impl AccountRecord {
             last_used_utc: None,
             last_checked_utc: None,
             last_refresh_attempt_utc: None,
+            cookie_updated_utc: None,
         }
+    }
+
+    /// Returns `true` when this account carries an encrypted ECDSA P-256 HBA private key.
+    pub fn has_hba_key(&self) -> bool {
+        self.hba_private_key_pkcs8
+            .as_ref()
+            .is_some_and(|k| !k.expose_secret().trim().is_empty())
+    }
+
+    /// Merges non-secret Roblox companion cookies (`name=value`), replacing older entries with the same name.
+    pub fn merge_companion_cookies(&mut self, incoming: &[String]) {
+        const ALLOWED: &[&str] = &[
+            "rbxeventtrackerv2",
+            "rbxsessiontracker",
+            "guestdata",
+            ".rbxidcheck",
+            "rbx-ip2",
+        ];
+        for raw in incoming {
+            let pair = raw.split(';').next().unwrap_or(raw).trim();
+            let Some((name, val)) = pair.split_once('=') else { continue };
+            let name_lower = name.trim().to_ascii_lowercase();
+            if val.trim().is_empty() || !ALLOWED.contains(&name_lower.as_str()) {
+                continue;
+            }
+            self.companion_cookies.retain(|existing| {
+                existing
+                    .split('=')
+                    .next()
+                    .is_none_or(|n| !n.trim().eq_ignore_ascii_case(name.trim()))
+            });
+            self.companion_cookies.push(format!("{}={}", name.trim(), val.trim()));
+        }
+    }
+
+    /// Records a newly issued, captured, or rotated `.ROBLOSECURITY` cookie and updates activity timestamps.
+    pub fn apply_fresh_cookie(
+        &mut self,
+        cookie: SecretString,
+        hba_key: Option<SecretString>,
+        companion: &[String],
+        ip_country: Option<String>,
+    ) {
+        let now = Utc::now();
+        self.security_token = Some(cookie);
+        if let Some(key) = hba_key {
+            self.hba_private_key_pkcs8 = Some(key);
+        }
+        if !companion.is_empty() {
+            self.merge_companion_cookies(companion);
+        }
+        if let Some(cc) = ip_country.filter(|c| !c.trim().is_empty()) {
+            self.session_ip_country = Some(cc.trim().to_ascii_uppercase());
+        }
+        self.cookie_updated_utc = Some(now);
+        self.last_used_utc = Some(now);
+        self.last_checked_utc = Some(now);
     }
 
     /// Returns `true` ONLY when this account is verified `Valid` AND holds a non-empty `.ROBLOSECURITY` cookie.

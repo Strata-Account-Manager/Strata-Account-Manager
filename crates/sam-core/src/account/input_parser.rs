@@ -1,7 +1,8 @@
 //! Multi-format account line parser (`user:pass`, `user:pass:totp`, `user:pass:totp:cookie`, `user:pass::cookie`, `user:cookie`, raw cookie).
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Add shared sanitize_roblosecurity_cookie helper stripping quotes, Cookie/ROBLOSECURITY headers, trailing attributes, and URL-encoded pipe/hyphen escapes (%7C/%2D/%5F).
 //! - 1.0.4 (2026-12-14): Use exact suffix stripping (`::` / `:`) in parse_cookie_line so passwords ending with a literal colon round-trip cleanly.
 //! - 1.0.3 (2026-12-14): Support 4-column `username:pass:totp:cookie` and `username:pass::cookie` imports (preserving colons in passwords and restoring UserPass login source).
 //! - 1.0.2 (2026-12-13): Check .ROBLOSECURITY= header snippets before raw token matching and strip trailing cookie attributes.
@@ -67,18 +68,18 @@ impl AccountInputParser {
     fn parse_single_line(line: &str) -> Result<AccountRecord, String> {
         // Case 1: Cookie header snippet `.ROBLOSECURITY=<value>[; Path=/]`.
         if let Some(rest) = strip_cookie_key_prefix(line) {
-            let token = rest.split(';').next().unwrap_or(rest).trim();
-            if token.len() < 12 {
+            let Some(token) = sanitize_roblosecurity_cookie(rest) else {
                 return Err("Cookie value after .ROBLOSECURITY= is too short".to_owned());
-            }
+            };
             let mut record = AccountRecord::new(String::new(), AccountLoginSource::Cookie);
             record.security_token = Some(SecretString::new(token));
             return Ok(record);
         }
 
-        // Case 2: Raw .ROBLOSECURITY cookie or user:cookie / user:pass:cookie.
-        if let Some(cookie_idx) = line.find(ROBLOSECURITY_WARNING_PREFIX) {
-            return parse_cookie_line(line, cookie_idx);
+        // Case 2: Raw .ROBLOSECURITY cookie or user:cookie / user:pass:cookie (including URL-encoded %7C).
+        let decoded_line = decode_cookie_url_escapes(line);
+        if let Some(cookie_idx) = decoded_line.find(ROBLOSECURITY_WARNING_PREFIX) {
+            return parse_cookie_line(&decoded_line, cookie_idx);
         }
 
         // Case 3: Delimited `username:password` or `username:password:totp_or_6digit`.
@@ -108,7 +109,9 @@ impl AccountInputParser {
 
 fn parse_cookie_line(line: &str, cookie_idx: usize) -> Result<AccountRecord, String> {
     let raw_cookie = line[cookie_idx..].trim();
-    let cookie = raw_cookie.split(';').next().unwrap_or(raw_cookie).trim();
+    let Some(cookie) = sanitize_roblosecurity_cookie(raw_cookie) else {
+        return Err("Incomplete .ROBLOSECURITY token".to_owned());
+    };
     if cookie.len() <= ROBLOSECURITY_WARNING_PREFIX.len() {
         return Err("Incomplete .ROBLOSECURITY token".to_owned());
     }
@@ -151,6 +154,40 @@ fn parse_cookie_line(line: &str, cookie_idx: usize) -> Result<AccountRecord, Str
     }
 
     Ok(record)
+}
+
+/// Cleans a pasted `.ROBLOSECURITY` snippet (handles `Cookie:`, `ROBLOSECURITY=`, quotes, `; Path=/`, and `%7C` URL escapes).
+pub fn sanitize_roblosecurity_cookie(raw: &str) -> Option<String> {
+    let mut s = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_owned();
+    let upper = s.to_ascii_uppercase();
+    if let Some(pos) = upper.find(".ROBLOSECURITY=") {
+        s = s[pos + ".ROBLOSECURITY=".len()..].to_owned();
+    } else if let Some(pos) = upper.find("ROBLOSECURITY=") {
+        s = s[pos + "ROBLOSECURITY=".len()..].to_owned();
+    }
+    let first = s.split(';').next().unwrap_or(&s).trim();
+    let unquoted = first.trim_matches(|c| c == '"' || c == '\'').trim();
+    let decoded = decode_cookie_url_escapes(unquoted);
+    let cleaned = decoded.trim();
+    if cleaned.len() < 12 || cleaned.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
+fn decode_cookie_url_escapes(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+    input
+        .replace("%7C", "|")
+        .replace("%7c", "|")
+        .replace("%2D", "-")
+        .replace("%2d", "-")
+        .replace("%5F", "_")
+        .replace("%5f", "_")
+        .replace("%2E", ".")
+        .replace("%2e", ".")
 }
 
 fn strip_cookie_key_prefix(line: &str) -> Option<&str> {

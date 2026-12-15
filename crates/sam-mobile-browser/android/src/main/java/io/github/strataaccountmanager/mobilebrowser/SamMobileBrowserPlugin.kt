@@ -1,5 +1,6 @@
-// @version 1.0.2
+// @version 1.0.3
 // Changelog:
+// - 1.0.3 (2026-12-15): Clear WebStorage on fresh logins, inject HBA P-256 seed script on onPageStarted, seed existing companion cookies, and return captured companionCookies.
 // - 1.0.2 (2026-12-15): Guard parseArgs with try/catch, apply fitsSystemWindows for Android 15 edge-to-edge cutout clearance, and report cookie capture only when token is fresh.
 // - 1.0.1 (2026-12-14): Use React-safe native HTMLInputElement value setter + _valueTracker sync + SPA retry interval so clicking Log In never clears prefilled credentials.
 // - 1.0.0 (2026-12-14): Initial native Android WebView modal sheet with CookieManager .ROBLOSECURITY capture, automatic dismissal, and immediate WebView memory cleanup.
@@ -9,12 +10,14 @@ package io.github.strataaccountmanager.mobilebrowser
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -26,6 +29,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONArray
 import org.json.JSONObject
 
 @InvokeArg
@@ -33,6 +37,8 @@ class OpenBrowserArgs {
     var url: String = "https://www.roblox.com/login"
     var accountTitle: String = "SAM Browser"
     var existingCookie: String? = null
+    var companionCookies: List<String>? = null
+    var hbaSeedScript: String? = null
     var prefillUsername: String? = null
     var prefillPassword: String? = null
     var captureAndClose: Boolean = true
@@ -54,11 +60,22 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             cookieManager.setAcceptCookie(true)
             cookieManager.removeAllCookies {
                 val existing = args.existingCookie?.trim()
-                if (!existing.isNullOrEmpty()) {
+                if (existing.isNullOrEmpty()) {
+                    WebStorage.getInstance().deleteAllData()
+                } else {
                     cookieManager.setCookie(
                         "https://www.roblox.com",
                         ".ROBLOSECURITY=$existing; Domain=.roblox.com; Path=/; Secure; HttpOnly"
                     )
+                    args.companionCookies?.forEach { pair ->
+                        val cleaned = pair.trim()
+                        if (cleaned.contains("=") && !cleaned.startsWith(".ROBLOSECURITY=", ignoreCase = true)) {
+                            cookieManager.setCookie(
+                                "https://www.roblox.com",
+                                "$cleaned; Domain=.roblox.com; Path=/; Secure"
+                            )
+                        }
+                    }
                     cookieManager.flush()
                 }
                 presentBrowserDialog(args, invoke, cookieManager)
@@ -133,11 +150,19 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             return null
         }
 
+        fun extractCompanionCookies(): List<String> {
+            val raw = cookieManager.getCookie("https://www.roblox.com") ?: return emptyList()
+            return raw.split(";")
+                .map { it.trim() }
+                .filter { it.contains("=") && !it.startsWith(".ROBLOSECURITY=", ignoreCase = true) }
+        }
+
         lateinit var pollRunnable: Runnable
 
         fun finishAndRelease(captured: Boolean, token: String?) {
             if (completed) return
             completed = true
+            val companions = if (captured) extractCompanionCookies() else emptyList()
             handler.removeCallbacks(pollRunnable)
             cookieManager.removeAllCookies(null)
             cookieManager.flush()
@@ -153,6 +178,9 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
             ret.put("captured", captured)
             ret.put("closed", true)
             if (token != null) ret.put("cookie", token)
+            val compArr = JSONArray()
+            companions.forEach { compArr.put(it) }
+            ret.put("companionCookies", compArr)
             invoke.resolve(ret)
         }
 
@@ -179,6 +207,14 @@ class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) 
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                val seed = args.hbaSeedScript
+                if (!seed.isNullOrEmpty() && url?.lowercase()?.contains("roblox.com") == true) {
+                    view?.evaluateJavascript(seed, null)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val found = extractRoblosecurity()

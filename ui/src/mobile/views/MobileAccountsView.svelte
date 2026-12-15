@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
   inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-15): Display HBA Bound vs Raw Cookie badges, add 1-tap Re-bind HBA button, and add Exclude from Auto Refresh toggle in mobile Edit Account drawer.
   - 1.0.4 (2026-12-15): Add optional Update Password and Update TOTP Secret inputs in the mobile Edit Account drawer.
   - 1.0.3 (2026-12-15): Unlock per-card Copy Pass & User:Pass on expired UserPass accounts, require confirmation before Delete Selected, and add content-visibility: auto on account cards for smooth mobile scrolling.
   - 1.0.2 (2026-12-14): Add unlocked Open Browser button (native iOS/Android WebView auto-capture + RAM cleanup), unlock multi-account Check Live across all account states, and add batch User:Pass / Full Credentials copy buttons.
@@ -24,6 +25,7 @@
   let editAlias = $state('');
   let editGroup = $state('');
   let editDesc = $state('');
+  let editNoRefresh = $state(false);
   let editPassword = $state('');
   let editTotpSecret = $state('');
 
@@ -49,6 +51,7 @@
     editAlias = acc.alias;
     editGroup = acc.group;
     editDesc = acc.description;
+    editNoRefresh = acc.no_cookie_refresh;
     editPassword = '';
     editTotpSecret = '';
   }
@@ -60,6 +63,7 @@
       alias: editAlias,
       group: editGroup,
       description: editDesc,
+      no_cookie_refresh: editNoRefresh,
       password: editPassword ? editPassword : undefined,
       totp_secret: editTotpSecret.trim() ? editTotpSecret.trim() : undefined,
     });
@@ -228,6 +232,10 @@
         data-no-persist="true"
         placeholder="Update 2FA TOTP Secret (optional — blank keeps current)"
       />
+      <label class="no-ref-row">
+        <input type="checkbox" bind:checked={editNoRefresh} />
+        <span>Exclude from &gt;20d Auto Cookie Refresh</span>
+      </label>
       <button type="button" class="act primary" onclick={saveEdit}>Save Changes</button>
     </div>
   {/if}
@@ -267,6 +275,11 @@
             <span>{acc.display_group}</span>
             <span>{acc.login_source}</span>
             <span>R$ {acc.robux_balance ?? '—'}</span>
+            {#if live && acc.has_hba_key}
+              <span class="hba-tag">HBA Bound</span>
+            {:else if live}
+              <span class="raw-tag">Raw Cookie{acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}</span>
+            {/if}
             {#if !live}
               <span class="lock-tag">Locked (No Live Cookie)</span>
             {/if}
@@ -285,6 +298,15 @@
             >
               Open Browser
             </button>
+            {#if live && !acc.has_hba_key}
+              <button
+                type="button"
+                class="mini hba-rebind"
+                onclick={() => appStore.openAccountBrowser(acc.account_id, acc.username || acc.account_id.slice(0, 8), undefined, undefined, undefined, true)}
+              >
+                Re-bind HBA
+              </button>
+            {/if}
             <button type="button" class="mini" onclick={() => appStore.copyPasswordWithGuard(acc.account_id)}>
               Copy Pass
             </button>
@@ -432,7 +454,10 @@
 
   .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .tags span { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.05); color: var(--sam-muted); }
+  .tags .hba-tag { background: rgba(48, 209, 88, 0.16); color: var(--sam-green); font-weight: 600; }
+  .tags .raw-tag { background: rgba(255, 159, 10, 0.16); color: var(--sam-amber); font-weight: 600; }
   .tags .lock-tag { background: rgba(255, 69, 58, 0.15); color: var(--sam-red); font-weight: 600; }
+  .no-ref-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sam-muted); padding: 2px 0; }
 
   .note { margin: 0; font-size: 12px; color: var(--sam-dim); word-break: break-word; }
   .card-btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -449,6 +474,7 @@
   }
   .mini:disabled { opacity: 0.4; }
   .mini.browser-rescue { border-color: rgba(127, 178, 255, 0.55); background: rgba(127, 178, 255, 0.16); color: var(--sam-blue); }
+  .mini.hba-rebind { border-color: rgba(255, 159, 10, 0.5); background: rgba(255, 159, 10, 0.14); color: var(--sam-amber); }
 
   .field-in {
     width: 100%;

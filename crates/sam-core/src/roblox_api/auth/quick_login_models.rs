@@ -1,7 +1,8 @@
 //! Data models and JSON response DTOs for two-way Roblox Quick Login.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add RedeemedQuickLogin session bundle carrying cookie, optional HBA P-256 key, and companion cookies.
 //! - 1.0.2 (2026-12-14): Preserve non-secret session cookies and unique session_key across Quick Login create/status/redeem calls.
 //! - 1.0.1 (2026-12-14): Capture optional rotated_security_token directly from /login/status Set-Cookie when validated.
 //! - 1.0.0 (2026-12-14): Extract Quick Login session and status DTOs from quick_login.rs.
@@ -39,6 +40,17 @@ pub struct InboundQuickLoginStatus {
     /// Optional `.ROBLOSECURITY` cookie if Roblox attached `Set-Cookie` directly on `/login/status`.
     #[serde(skip)]
     pub rotated_security_token: Option<SecretString>,
+}
+
+/// Redeemed inbound Quick Login session bundle containing `.ROBLOSECURITY`, optional HBA key, and companion cookies.
+#[derive(Debug, Clone)]
+pub struct RedeemedQuickLogin {
+    /// Newly issued `.ROBLOSECURITY` session cookie.
+    pub cookie: SecretString,
+    /// Optional ECDSA P-256 PKCS#8 Base64 HBA private key bound via `secureAuthenticationIntent`.
+    pub hba_private_key: Option<SecretString>,
+    /// Non-secret companion cookies returned by Roblox during redemption.
+    pub companion_cookies: Vec<String>,
 }
 
 /// Device metadata displayed to the user before confirming an outbound Quick Login approval.

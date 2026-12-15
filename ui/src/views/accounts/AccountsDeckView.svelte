@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.10
+  @version 1.0.11
   Changelog:
+  - 1.0.11 (2026-12-15): Display HBA Bound vs Raw Cookie badges and add 1-click Re-bind HBA action button on account cards.
   - 1.0.10 (2026-12-15): Add optional Update Password and Update TOTP Secret fields to the inline Account Editor drawer.
   - 1.0.9 (2026-12-15): Surface launcher and delete error toasts cleanly and replace hardcoded dark launch-dock background with theme-aware surface variable.
   - 1.0.8 (2026-12-15): Require native confirmation modal before Delete Selected and optimize large account lists with content-visibility: auto.
@@ -73,8 +74,15 @@
     }
   }
 
-  async function openIsolatedBrowser(acc: AccountViewDto) {
-    await appStore.openAccountBrowser(acc.account_id, acc.username || acc.account_id.slice(0, 8));
+  async function openIsolatedBrowser(acc: AccountViewDto, rebindHba = false) {
+    await appStore.openAccountBrowser(
+      acc.account_id,
+      acc.username || acc.account_id.slice(0, 8),
+      undefined,
+      undefined,
+      undefined,
+      rebindHba,
+    );
   }
 
   async function launchSelected() {
@@ -327,6 +335,11 @@
               <span class="meta-tag">{acc.login_source}</span>
               <span class="meta-tag">R$ {acc.robux_balance ?? '—'}</span>
               {#if acc.has_totp}<span class="meta-tag accent">2FA</span>{/if}
+              {#if ready && acc.has_hba_key}
+                <span class="meta-tag hba-bound" title="ECDSA P-256 Hardware-Backed session — survives VPN switches and PC/Mobile 4G sync">HBA Bound</span>
+              {:else if ready}
+                <span class="meta-tag raw-cookie" title="Imported raw cookie (origin: {acc.session_ip_country ?? 'unknown'}). Protected by >20d RAM longevity & VPN-Jump Guard; click Re-bind HBA for full VPN immunity">Raw Cookie{acc.session_ip_country ? ` · ${acc.session_ip_country}` : ''}</span>
+              {/if}
               {#if acc.saved_place_id}<span class="meta-tag">Place {acc.saved_place_id}</span>{/if}
               {#if !ready}<span class="meta-tag locked-tag">Locked (No Live Cookie)</span>{/if}
             </div>
@@ -341,10 +354,20 @@
                 class="mini-btn"
                 class:browser-rescue={!ready}
                 title={ready ? 'Open isolated native browser' : 'Open isolated browser to sign in or solve CAPTCHA and auto-capture cookie'}
-                onclick={() => openIsolatedBrowser(acc)}
+                onclick={() => openIsolatedBrowser(acc, false)}
               >
                 {EN.accounts.openBrowser}
               </button>
+              {#if ready && !acc.has_hba_key}
+                <button
+                  type="button"
+                  class="mini-btn hba-rebind"
+                  title="Sign in once via isolated browser to bind an ECDSA P-256 HBA keypair so this session survives VPN & 4G IP changes"
+                  onclick={() => openIsolatedBrowser(acc, true)}
+                >
+                  Re-bind HBA
+                </button>
+              {/if}
               <button
                 type="button"
                 class="mini-btn"
@@ -484,6 +507,8 @@
   .acc-meta { display: flex; flex-wrap: wrap; gap: 6px; }
   .meta-tag { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: var(--sam-muted); }
   .meta-tag.accent { color: var(--sam-purple); background: rgba(199, 184, 255, 0.12); }
+  .meta-tag.hba-bound { color: var(--sam-green); background: rgba(48, 209, 88, 0.14); font-weight: 600; }
+  .meta-tag.raw-cookie { color: var(--sam-amber); background: rgba(255, 159, 10, 0.14); font-weight: 600; }
   .acc-note { margin: 0; font-size: 12px; color: var(--sam-dim); }
   .acc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -499,6 +524,7 @@
   }
   .mini-btn:hover { background: var(--sam-surface-hover); }
   .mini-btn.browser-rescue { border-color: rgba(127, 178, 255, 0.55); background: rgba(127, 178, 255, 0.14); color: var(--sam-blue); font-weight: 600; }
+  .mini-btn.hba-rebind { border-color: rgba(255, 159, 10, 0.45); background: rgba(255, 159, 10, 0.12); color: var(--sam-amber); font-weight: 600; }
 
   .launch-dock {
     display: flex;

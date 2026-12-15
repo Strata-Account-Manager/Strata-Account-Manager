@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Document HBA Bound vs Raw Cookie session protection and 1-click Re-bind HBA workflow in Cookie Login notice.
   - 1.0.7 (2026-12-15): Surface instant 1-click Open Browser (Auto-Capture) recovery card when Roblox /v2/login requests Proof-of-Work or CAPTCHA, and auto-open 2FA queue on real 2SV challenges.
   - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode credential & bulk triggers across all 5 OSes with automatic app reload, wrap credential login in Enter-submittable form, prevent localStorage draft leakage on sensitive fields, hide desktop-only external Chromium card on native mobile, and use theme-aware backgrounds.
   - 1.0.5 (2026-12-14): Bind Quick Login to persistent appStore controller (survives tab/app switches with auto-refresh & retry), unlock Browser account selector for all account states, and document 4-column user:pass:totp:cookie import.
@@ -439,8 +440,9 @@
           </button>
         </div>
         <aside class="info-col warn">
-          <h3>Cookie Login Notice</h3>
-          <p>Accounts signed in with a Cookie do not have a stored password. Password-dependent tools (Copy Password, Copy User:Pass, Change Password) will log a WARN entry and show a reminder popup if invoked on this account.</p>
+          <h3>Cookie Login &amp; HBA Session Notice</h3>
+          <p>Pasted external cookies work reliably on a stable IP (protected by SAM's &gt;20d idle refresh and VPN-Jump Guard). For full VPN-switch and PC/Mobile 4G sync immunity, use <strong>Open Browser</strong>, <strong>Username + Password</strong>, or <strong>Quick Login</strong> — or click <strong>Re-bind HBA</strong> on the account card afterwards.</p>
+          <p>Password-dependent tools (Copy Password, Copy User:Pass, Change Password) require a stored password and will log a WARN popup on Cookie-only accounts.</p>
         </aside>
       </div>
 

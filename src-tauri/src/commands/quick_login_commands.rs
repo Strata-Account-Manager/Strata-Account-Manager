@@ -1,7 +1,8 @@
 //! Typed Tauri commands for real two-way Roblox Quick Login (QR PNG, live status polling, cookie redemption, outbound approval).
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Redeem Quick Login via redeem_inbound_session to persist HBA P-256 key, companion cookies, cookie_updated_utc, session_ip_country, and register pipeline session hooks.
 //! - 1.0.5 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.4 (2026-12-14): Keep Quick Login session alive across transient redemption errors, deduplicate existing vault accounts by user_id/username, mark newly redeemed cookies Valid even if profile check hiccups, and emit sam://vault-updated.
 //! - 1.0.3 (2026-12-14): Enforce require_authenticated_live on outbound Quick Login approval.
@@ -16,7 +17,7 @@ use chrono::Utc;
 use sam_core::account::{AccountHealthStatus, AccountLoginSource, AccountRecord};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
-use sam_core::region::ContinueAnywayOnceToken;
+use sam_core::region::{ContinueAnywayOnceToken, ProbeTransport};
 use sam_core::roblox_api::auth::{AccountHealthEvaluator, QuickLoginService};
 use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
@@ -153,12 +154,11 @@ pub async fn auth_poll_quick_login(
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
     let _ = override_token_id;
-    let cookie = match polled.rotated_security_token {
-        Some(direct) => direct,
-        None => match svc.redeem_inbound_cookie(&state.pipeline, &session, None).await {
-            Ok(c) => c,
+    let (cookie, hba_key, companion_cookies) = match polled.rotated_security_token {
+        Some(direct) => (direct, None, session.session_cookies.clone()),
+        None => match svc.redeem_inbound_session(&state.pipeline, &session, None).await {
+            Ok(res) => (res.cookie, res.hba_private_key, res.companion_cookies),
             Err(err) => {
-                // Only clear session on terminal non-retryable rejection; preserve on transient network errors.
                 if !err.code().is_retryable() {
                     *state.inbound_quick_login.write().await = None;
                 }
@@ -176,14 +176,14 @@ pub async fn auth_poll_quick_login(
 
     *state.inbound_quick_login.write().await = None;
 
+    let ip_country = state.vietnam_guard.current_country_code(&ProbeTransport::Direct).await;
     let mut rec = AccountRecord::new(
         polled.account_name.clone().unwrap_or_default(),
         AccountLoginSource::QuickLogin,
     );
-    rec.security_token = Some(cookie);
+    rec.apply_fresh_cookie(cookie, hba_key, &companion_cookies, ip_country);
     rec.status = AccountHealthStatus::Valid;
-    rec.last_used_utc = Some(Utc::now());
-    rec.last_checked_utc = Some(Utc::now());
+    state.pipeline.session_hooks().register_account(&rec);
     if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
         rec.group = grp.trim().to_owned();
     }
@@ -217,6 +217,14 @@ pub async fn auth_poll_quick_login(
         })
     {
         existing.security_token = rec.security_token.clone();
+        if rec.hba_private_key_pkcs8.is_some() {
+            existing.hba_private_key_pkcs8 = rec.hba_private_key_pkcs8.clone();
+        }
+        existing.merge_companion_cookies(&rec.companion_cookies);
+        if rec.session_ip_country.is_some() {
+            existing.session_ip_country = rec.session_ip_country.clone();
+        }
+        existing.cookie_updated_utc = rec.cookie_updated_utc;
         existing.status = rec.status;
         existing.status_detail = rec.status_detail.clone();
         existing.user_id = rec.user_id.or(existing.user_id);
@@ -226,6 +234,7 @@ pub async fn auth_poll_quick_login(
         existing.last_checked_utc = rec.last_checked_utc;
         rec = existing;
     }
+    state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);
     if let Err(err) = store.upsert_atomic(rec).await { return Ok(SamCommandResponse::failure(err)); }

@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.10
+ * @version 1.0.11
  * Changelog:
+ * - 1.0.11 (2026-12-15): Forward optional rebindHba parameter through openAccountBrowser and VietnamLoginGuard retry callbacks.
  * - 1.0.10 (2026-12-15): Add forceRecheck option to refreshRegionStatus() so tapping the region chip busts the Geo-IP cache and reports live exit country.
  * - 1.0.9 (2026-12-15): Add zero-flash persisted Debug Mode boot hint, cross-OS triggerDebugModeReload() with fullscreen transition overlay, and sam://debug-mode-reload listener.
  * - 1.0.8 (2026-12-15): Add native ConfirmActionModal state, opt-in Debug Lab state & event log, disconnectedPeerCount badge tracking, non-blocking startup Geo-IP check, mobile-optimized hydrateAll, and disconnected_by_peer / challenge-queue-updated listeners.
@@ -512,8 +513,15 @@ class SamAppStore {
     targetUrl?: string,
     proxyId?: string,
     overrideTokenId?: string,
+    rebindHba?: boolean,
   ): Promise<void> {
-    const res = await samApi.authOpenIsolatedWebview(accountId, targetUrl, proxyId, overrideTokenId);
+    const res = await samApi.authOpenIsolatedWebview(
+      accountId,
+      targetUrl,
+      proxyId,
+      overrideTokenId,
+      rebindHba,
+    );
     if (!res.ok) {
       this.pushToast('error', res.error?.message ?? 'Failed opening isolated browser.');
       return;
@@ -527,7 +535,7 @@ class SamAppStore {
     if (payload?.status === 'vietnam_warning' && payload.advisory) {
       this.vietnamAdvisory = payload.advisory;
       this.vietnamPendingCallback = async (tok?: string) =>
-        this.openAccountBrowser(accountId, label, targetUrl, proxyId, tok);
+        this.openAccountBrowser(accountId, label, targetUrl, proxyId, tok, rebindHba);
       return;
     }
     if (payload?.status === 'mobile_captured') {

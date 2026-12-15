@@ -1,11 +1,12 @@
 //! Deterministic vault merge engine for Two-Way and One-Way multi-device synchronization.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Protect fresher valid cookie + HBA key bundles via cookie_updated_utc so a stale peer's 401 health check never overwrites a newly authenticated session.
 //! - 1.0.1 (2026-12-14): Add Roblox `user_id`/lowercase `username` identity deduplication fallback during Two-Way union merges and verify 3+3=6 account union in unit tests.
 //! - 1.0.0 (2026-12-14): Initial VaultSyncMerger implementing TwoWay LWW merge, OneWayLocalToPeer, OneWayPeerToLocal, Paused, and tombstone handling.
 
-use crate::account::AccountRecord;
+use crate::account::{AccountHealthStatus, AccountRecord};
 use crate::remote::device_sync_models::SyncMode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -137,14 +138,14 @@ fn merge_incoming(
                 local_modified = true;
             }
             Some(existing_key) => {
-                let is_newer = map
-                    .get(&existing_key)
-                    .is_some_and(|local| remote_ts > record_freshness(local));
-                if is_newer {
-                    map.remove(&existing_key);
-                    map.insert(remote.account_id, remote.clone());
-                    stats.updated_locally += 1;
-                    local_modified = true;
+                if let Some(local) = map.get(&existing_key).cloned() {
+                    let merged = merge_account_pair(&local, remote);
+                    if merged != local {
+                        map.remove(&existing_key);
+                        map.insert(merged.account_id, merged);
+                        stats.updated_locally += 1;
+                        local_modified = true;
+                    }
                 }
             }
         }
@@ -181,12 +182,48 @@ fn find_same_identity_key(map: &HashMap<Uuid, AccountRecord>, remote: &AccountRe
     })
 }
 
+/// Merges two records for the same account while strictly preserving the fresher valid
+/// credential bundle (`.ROBLOSECURITY` + HBA P-256 key + companion cookies) against stale 401 checks.
+fn merge_account_pair(local: &AccountRecord, remote: &AccountRecord) -> AccountRecord {
+    let remote_newer = record_freshness(remote) > record_freshness(local);
+    let mut winner = if remote_newer { remote.clone() } else { local.clone() };
+    let other = if remote_newer { local } else { remote };
+
+    let winner_cookie_ts = winner.cookie_updated_utc;
+    let other_cookie_ts = other.cookie_updated_utc;
+    let other_has_fresher_live_cookie = other.status == AccountHealthStatus::Valid
+        && other.security_token.is_some()
+        && match (other_cookie_ts, winner_cookie_ts) {
+            (Some(ot), Some(wt)) => ot > wt,
+            (Some(_), None) => winner.status != AccountHealthStatus::Valid,
+            _ => false,
+        };
+
+    if other_has_fresher_live_cookie {
+        winner.security_token = other.security_token.clone();
+        winner.hba_private_key_pkcs8 = other.hba_private_key_pkcs8.clone();
+        winner.companion_cookies = other.companion_cookies.clone();
+        winner.session_ip_country = other.session_ip_country.clone();
+        winner.cookie_updated_utc = other.cookie_updated_utc;
+        winner.status = AccountHealthStatus::Valid;
+        winner.status_detail = other.status_detail.clone();
+    } else if winner.hba_private_key_pkcs8.is_none()
+        && other.hba_private_key_pkcs8.is_some()
+        && winner.security_token == other.security_token
+    {
+        winner.hba_private_key_pkcs8 = other.hba_private_key_pkcs8.clone();
+        winner.merge_companion_cookies(&other.companion_cookies);
+    }
+    winner
+}
+
 /// Computes the most recent modification/activity timestamp of an `AccountRecord`.
 pub fn record_freshness(rec: &AccountRecord) -> DateTime<Utc> {
     rec.last_checked_utc
         .into_iter()
         .chain(rec.last_used_utc)
         .chain(rec.last_refresh_attempt_utc)
+        .chain(rec.cookie_updated_utc)
         .chain(std::iter::once(rec.created_at_utc))
         .max()
         .unwrap_or(rec.created_at_utc)
@@ -281,5 +318,33 @@ mod tests {
         let a_res = VaultSyncMerger::merge(&dev_a, &[], &b_res.merged_accounts, &[], SyncMode::TwoWay);
         assert!(a_res.local_modified);
         assert_eq!(a_res.merged_accounts.len(), 6);
+    }
+
+    #[test]
+    fn stale_peer_401_check_never_overwrites_fresher_valid_cookie_and_hba_key() {
+        use crate::security::SecretString;
+        let now = Utc::now();
+
+        let mut pc_fresh = AccountRecord::new("hero_acc", AccountLoginSource::BrowserInteractive);
+        pc_fresh.user_id = Some(42);
+        pc_fresh.status = AccountHealthStatus::Valid;
+        pc_fresh.security_token = Some(SecretString::new("FRESH_LIVE_COOKIE"));
+        pc_fresh.hba_private_key_pkcs8 = Some(SecretString::new("FRESH_HBA_KEY"));
+        pc_fresh.cookie_updated_utc = Some(now - Duration::seconds(60));
+        pc_fresh.last_checked_utc = Some(now - Duration::seconds(60));
+
+        // Mobile checked an older dead cookie 30 seconds AFTER PC logged in.
+        let mut mobile_stale_401 = pc_fresh.clone();
+        mobile_stale_401.status = AccountHealthStatus::InvalidCredentials;
+        mobile_stale_401.security_token = Some(SecretString::new("OLD_DEAD_COOKIE"));
+        mobile_stale_401.hba_private_key_pkcs8 = None;
+        mobile_stale_401.cookie_updated_utc = Some(now - Duration::hours(2));
+        mobile_stale_401.last_checked_utc = Some(now - Duration::seconds(30));
+
+        let merged = VaultSyncMerger::merge(&[pc_fresh], &[], &[mobile_stale_401], &[], SyncMode::TwoWay);
+        let acc = &merged.merged_accounts[0];
+        assert_eq!(acc.status, AccountHealthStatus::Valid);
+        assert_eq!(acc.security_token.as_ref().map(SecretString::expose_secret), Some("FRESH_LIVE_COOKIE"));
+        assert_eq!(acc.hba_private_key_pkcs8.as_ref().map(SecretString::expose_secret), Some("FRESH_HBA_KEY"));
     }
 }

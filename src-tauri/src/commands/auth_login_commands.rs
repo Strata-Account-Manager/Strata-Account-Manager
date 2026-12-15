@@ -1,7 +1,8 @@
 //! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Use shared sanitize_roblosecurity_cookie, deduplicate existing vault accounts on cookie/password login, stamp cookie_updated_utc + last_used_utc + session_ip_country, pass apis_url for HBA SAI login, and register accounts in pipeline session hooks.
 //! - 1.0.6 (2026-12-15): Compact config URL lookup and login challenge queue handoff to stay cleanly under 300 lines.
 //! - 1.0.5 (2026-12-15): Queue real 2SV challenges from direct credential login with their pinned live session and clear non-2SV signals cleanly so UI offers 1-click Open Browser recovery.
 //! - 1.0.4 (2026-12-15): Intercept !debugmode activemode/deactivemode credential trigger before vault or Roblox API access and emit sam://debug-mode-reload across all 5 OSes.
@@ -17,10 +18,10 @@ use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::tool_executor::ToolEndpoints;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
-use sam_core::account::{AccountHealthStatus, AccountLoginSource, AccountRecord};
+use sam_core::account::{AccountHealthStatus, AccountLoginSource, AccountRecord, sanitize_roblosecurity_cookie};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
-use sam_core::region::ContinueAnywayOnceToken;
+use sam_core::region::{ContinueAnywayOnceToken, ProbeTransport};
 use sam_core::roblox_api::auth::SessionAuthenticator;
 use sam_core::roblox_api::pipeline::ChallengeKind;
 use sam_core::security::SecretString;
@@ -74,11 +75,12 @@ pub async fn auth_login_credentials(
         )));
     }
 
-    let (auth_url, users_url) = {
+    let (auth_url, users_url, apis_url) = {
         let cfg = state.config.read().await;
         (
             cfg.get_str("roblox.auth_base_url").unwrap_or("https://auth.roblox.com").to_owned(),
             cfg.get_str("roblox.users_base_url").unwrap_or("https://users.roblox.com").to_owned(),
+            cfg.get_str("roblox.apis_base_url").unwrap_or("https://apis.roblox.com").to_owned(),
         )
     };
     let mut rec = AccountRecord::new(username.trim(), AccountLoginSource::UserPass);
@@ -86,13 +88,17 @@ pub async fn auth_login_credentials(
     if let Some(totp) = totp_secret.filter(|t| !t.trim().is_empty()) { rec.totp_secret = Some(SecretString::new(totp.trim())); }
     if let Some(grp) = group.filter(|g| !g.trim().is_empty()) { rec.group = grp.trim().to_owned(); }
 
-    let authenticator = SessionAuthenticator::new(auth_url, users_url);
+    let authenticator = SessionAuthenticator::new(auth_url, users_url).with_apis_base_url(apis_url);
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
     let report = match authenticator.login_with_password(&state.pipeline, &mut rec, token).await {
         Ok(r) => r,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
     if !save_password.unwrap_or(true) { rec.password = None; }
+    if rec.status == AccountHealthStatus::Valid {
+        rec.session_ip_country = state.vietnam_guard.current_country_code(&ProbeTransport::Direct).await;
+    }
+    state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);
     if let Err(err) = store.upsert_atomic(rec.clone()).await { return Ok(SamCommandResponse::failure(err)); }
@@ -140,49 +146,52 @@ pub async fn auth_login_cookie(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let trimmed = cookie
-        .trim()
-        .trim_start_matches(".ROBLOSECURITY=")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim();
-    if trimmed.len() < 12 {
+    let Some(trimmed) = sanitize_roblosecurity_cookie(&cookie) else {
         return Ok(SamCommandResponse::failure(SamError::invalid_input(
             "Provide a valid .ROBLOSECURITY cookie value",
         )));
-    }
+    };
 
     let (auth_url, users_url) = {
         let cfg = state.config.read().await;
         (
-            cfg.get_str("roblox.auth_base_url")
-                .unwrap_or("https://auth.roblox.com")
-                .to_owned(),
-            cfg.get_str("roblox.users_base_url")
-                .unwrap_or("https://users.roblox.com")
-                .to_owned(),
+            cfg.get_str("roblox.auth_base_url").unwrap_or("https://auth.roblox.com").to_owned(),
+            cfg.get_str("roblox.users_base_url").unwrap_or("https://users.roblox.com").to_owned(),
         )
     };
 
+    let ip_country = state.vietnam_guard.current_country_code(&ProbeTransport::Direct).await;
     let mut rec = AccountRecord::new(String::new(), AccountLoginSource::Cookie);
-    rec.security_token = Some(SecretString::new(trimmed));
-    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
-        rec.group = grp.trim().to_owned();
-    }
-    if let Some(al) = alias.filter(|a| !a.trim().is_empty()) {
-        rec.alias = al.chars().take(50).collect();
-    }
+    rec.apply_fresh_cookie(SecretString::new(trimmed), None, &[], ip_country);
+    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) { rec.group = grp.trim().to_owned(); }
+    if let Some(al) = alias.filter(|a| !a.trim().is_empty()) { rec.alias = al.chars().take(50).collect(); }
 
     let authenticator = SessionAuthenticator::new(auth_url, users_url);
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
-    let report = match authenticator
-        .verify_or_relogin(&state.pipeline, &mut rec, false, token)
-        .await
-    {
+    let report = match authenticator.verify_or_relogin(&state.pipeline, &mut rec, false, token).await {
         Ok(r) => r,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
+    if let Ok(all) = store.list().await
+        && let Some(mut matched) = all.into_iter().find(|a| {
+            (rec.user_id.is_some() && a.user_id == rec.user_id)
+                || (!rec.username.is_empty() && a.username.eq_ignore_ascii_case(&rec.username))
+        })
+    {
+        matched.security_token = rec.security_token.clone();
+        matched.hba_private_key_pkcs8 = None; // Freshly pasted external cookie is unbound until re-bound.
+        matched.session_ip_country = rec.session_ip_country.clone().or(matched.session_ip_country);
+        matched.cookie_updated_utc = rec.cookie_updated_utc;
+        matched.last_used_utc = rec.last_used_utc;
+        matched.last_checked_utc = rec.last_checked_utc;
+        matched.status = rec.status;
+        matched.status_detail = rec.status_detail.clone();
+        matched.user_id = rec.user_id.or(matched.user_id);
+        if !rec.username.is_empty() { matched.username = rec.username.clone(); }
+        if rec.display_name.is_some() { matched.display_name = rec.display_name.clone(); }
+        rec = matched;
+    }
+    state.pipeline.session_hooks().register_account(&rec);
 
     let dto = AccountViewDto::from(&rec);
     if let Err(err) = store.upsert_atomic(rec).await {

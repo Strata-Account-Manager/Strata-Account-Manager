@@ -1,7 +1,8 @@
 //! Portable account transfer data schema and record conversion helpers.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Preserve optional HBA private key and companion session cookies in JSON/ZIP/TAR.GZ/ZSTD backups when include_cookies is enabled.
 //! - 1.0.2 (2026-12-14): Move JSON and TSV codecs into tsv_json_codec.rs to stay strictly under 300 lines.
 //! - 1.0.1 (2026-12-14): Align robux_balance type to Option<u64> matching AccountRecord.
 //! - 1.0.0 (2026-12-14): Initial AccountTransferFormat, PortableAccountRow, TSV codec, and JSON codec.
@@ -118,6 +119,12 @@ pub struct PortableAccountRow {
     /// Freeform account description/note.
     #[serde(default)]
     pub description: String,
+    /// Optional Base64 PKCS#8 HBA private key (exported strictly when `include_cookies` is enabled).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hba_private_key: String,
+    /// Optional non-secret companion session cookies (exported strictly when `include_cookies` is enabled).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_cookies: Vec<String>,
 }
 
 impl PortableAccountRow {
@@ -160,6 +167,11 @@ impl PortableAccountRow {
             String::new()
         };
 
+        let hba_private_key = if include_cookies {
+            rec.hba_private_key_pkcs8.as_ref().map(|k| k.expose_secret().to_owned()).unwrap_or_default()
+        } else { String::new() };
+        let companion_cookies = if include_cookies { rec.companion_cookies.clone() } else { Vec::new() };
+
         Self {
             username: rec.username.clone(),
             user_id: rec.user_id,
@@ -174,6 +186,8 @@ impl PortableAccountRow {
             saved_place_id: rec.saved_place_id,
             saved_job_id: rec.saved_job_id.clone(),
             description: rec.description.clone(),
+            hba_private_key,
+            companion_cookies,
         }
     }
 
@@ -203,6 +217,12 @@ impl PortableAccountRow {
         }
         if !self.cookie.trim().is_empty() {
             rec.security_token = Some(SecretString::new(self.cookie.trim()));
+        }
+        if !self.hba_private_key.trim().is_empty() {
+            rec.hba_private_key_pkcs8 = Some(SecretString::new(self.hba_private_key.trim()));
+        }
+        if !self.companion_cookies.is_empty() {
+            rec.merge_companion_cookies(&self.companion_cookies);
         }
         if !self.totp_secret.trim().is_empty() {
             rec.totp_secret = Some(SecretString::new(self.totp_secret.trim()));
@@ -250,6 +270,8 @@ impl PortableAccountRow {
             saved_place_id: get(10).trim().parse::<u64>().ok(),
             saved_job_id: opt_non_empty(get(11)),
             description: get(12),
+            hba_private_key: String::new(),
+            companion_cookies: Vec::new(),
         };
         if row.username.trim().is_empty() && row.cookie.trim().is_empty() {
             None

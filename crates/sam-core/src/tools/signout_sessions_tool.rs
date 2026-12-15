@@ -1,7 +1,8 @@
-//! `SignOutOtherSessionsTool`: invalidates all other sessions and persists the re-issued cookie.
+//! `SignOutOtherSessionsTool`: invalidates all other external sessions and persists the re-issued cookie.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Populate requests via with_account() for x-bound-auth-token + companion cookies, update cookie_updated_utc via apply_fresh_cookie, and clarify Refresh Cookie & Sign Out Other Sessions description.
 //! - 1.0.2 (2026-12-15): Add Origin/Referer headers, fallback to www.roblox.com/authentication/signoutfromallsessionsandreauthenticate, extract Roblox error details, and update last_used_utc on rotation.
 //! - 1.0.1 (2026-12-14): Propagate InteractiveChallengeRequired with Roblox security fallback URL.
 //! - 1.0.0 (2026-12-13): Initial SignOutOtherSessionsTool capturing rotated .ROBLOSECURITY into VaultRepository.
@@ -17,15 +18,14 @@ use crate::storage::VaultRepository;
 use crate::tools::{
     CredentialRequirement, ToolCategory, ToolMetadata, ToolOutcome, enforce_credential_requirement,
 };
-use chrono::Utc;
 use reqwest::Method;
 use serde_json::json;
 
 /// Static metadata for `SignOutOtherSessionsTool`.
 pub const SIGNOUT_OTHER_SESSIONS_META: ToolMetadata = ToolMetadata {
     id: "signout_other_sessions",
-    name: "Sign Out Other Sessions",
-    description: "Invalidates all other active Roblox sessions and updates the vault with the refreshed cookie.",
+    name: "Refresh Cookie & Sign Out Other Sessions",
+    description: "Rotates the .ROBLOSECURITY cookie and signs out other external browser/app sessions while keeping SAM PC & synced Mobile signed in.",
     category: ToolCategory::AccountSecurity,
     supports_batch: true,
     credential_requirement: CredentialRequirement::RequiresCookie,
@@ -64,11 +64,8 @@ impl SignOutOtherSessionsTool {
                 "{}/v1/logoutfromallsessionsandreauthenticate",
                 self.auth_base_url
             ),
-        );
-        req.account_id = Some(account.account_id);
-        req.user_id = account.user_id;
-        req.security_token = account.security_token.clone();
-        req.totp_secret = account.totp_secret.clone();
+        )
+        .with_account(account);
         req.extra_headers
             .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
         req.extra_headers.push((
@@ -97,11 +94,8 @@ impl SignOutOtherSessionsTool {
             let mut www_req = PipelineRequest::new(
                 Method::POST,
                 "https://www.roblox.com/authentication/signoutfromallsessionsandreauthenticate",
-            );
-            www_req.account_id = Some(account.account_id);
-            www_req.user_id = account.user_id;
-            www_req.security_token = account.security_token.clone();
-            www_req.totp_secret = account.totp_secret.clone();
+            )
+            .with_account(account);
             www_req
                 .extra_headers
                 .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
@@ -125,8 +119,8 @@ impl SignOutOtherSessionsTool {
 
         let cookie_rotated = resp.rotated_security_token.is_some();
         if let Some(fresh_cookie) = resp.rotated_security_token {
-            account.security_token = Some(fresh_cookie);
-            account.last_used_utc = Some(Utc::now());
+            account.apply_fresh_cookie(fresh_cookie, None, &resp.response_cookies, None);
+            pipeline.session_hooks().register_account(account);
         }
 
         if let Some(store) = vault

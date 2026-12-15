@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.16
+ * @version 1.0.17
  * Changelog:
+ * - 1.0.17 (2026-12-15): Expose has_hba_key and session_ip_country on AccountViewDto and add optional rebindHba flag on authOpenIsolatedWebview.
  * - 1.0.16 (2026-12-15): Add live_session_connected, live_transport_label, challenge_kind to PendingChallengeDto, add challengeRefresh IPC binding, and allow optional password/totp_secret in vaultUpdateAccountMeta.
  * - 1.0.15 (2026-12-15): Add vaultImportAccountsBytes IPC binding for native iOS/Android 6-format account import.
  * - 1.0.14 (2026-12-15): Add PeerConnectionStatus, RevokedPeerNotice, syncConfirmPeerDisconnect, syncDismissDisconnectNotice, Debug Lab IPC bindings, and lightweight opt-in IPC latency telemetry.
@@ -65,6 +66,8 @@ export interface AccountViewDto {
   has_password: boolean;
   has_cookie: boolean;
   has_totp: boolean;
+  has_hba_key: boolean;
+  session_ip_country: string | null;
   status: AccountHealthStatus;
   status_detail: string;
   robux_balance: number | null;
@@ -565,12 +568,14 @@ export const samApi = {
     targetUrl?: string,
     proxyId?: string,
     overrideTokenId?: string,
+    rebindHba?: boolean,
   ) =>
     callCommand<unknown>('auth_open_isolated_webview', {
       accountId,
       targetUrl: targetUrl ?? null,
       proxyId: proxyId ?? null,
       overrideTokenId: overrideTokenId ?? null,
+      rebindHba: rebindHba ?? null,
     }),
   authStartQuickLogin: (overrideTokenId?: string) =>
     callCommand<QuickLoginStartDto>('auth_start_quick_login', {

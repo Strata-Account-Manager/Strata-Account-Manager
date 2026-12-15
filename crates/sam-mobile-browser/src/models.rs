@@ -1,7 +1,8 @@
 //! Request and response models for the native mobile in-app browser plugin.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add optional hba_seed_script and companion_cookies fields for cross-platform Mobile HBA WebView seeding and session cookie capture.
 //! - 1.0.0 (2026-12-14): Initial OpenMobileBrowserRequest and MobileBrowserOutcome DTOs.
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,12 @@ pub struct OpenMobileBrowserRequest {
     pub account_title: String,
     /// Optional existing `.ROBLOSECURITY` cookie to inject in browse mode.
     pub existing_cookie: Option<String>,
+    /// Optional non-secret companion cookies (`name=value`) to inject alongside `existing_cookie`.
+    #[serde(default)]
+    pub companion_cookies: Vec<String>,
+    /// Optional ephemeral `document_start` JS bootstrap seeding SAM's ECDSA P-256 HBA keypair.
+    #[serde(default)]
+    pub hba_seed_script: Option<String>,
     /// Optional username prefill for login/recovery mode.
     pub prefill_username: Option<String>,
     /// Optional password prefill for login/recovery mode.
@@ -34,6 +41,9 @@ pub struct MobileBrowserOutcome {
     /// Captured `.ROBLOSECURITY` cookie token if present.
     #[serde(default)]
     pub cookie: Option<String>,
+    /// Captured non-secret Roblox companion cookies (`name=value`).
+    #[serde(default)]
+    pub companion_cookies: Vec<String>,
     /// True once the native browser sheet was dismissed and memory cleared.
     #[serde(default)]
     pub closed: bool,

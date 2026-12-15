@@ -1,7 +1,8 @@
-//! Two-phase session authenticator supporting cookie verification and automatic credential re-login.
+//! Two-phase session authenticator supporting HBA-bound login, cookie verification, and optional re-login.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Generate/reuse ECDSA P-256 HBA keypair and best-effort attach secureAuthenticationIntent during /v2/login, and persist fresh cookie + HBA key + companion cookies atomically.
 //! - 1.0.3 (2026-12-15): Add Origin header on password login and initialize/stamp last_used_utc on fresh authentication.
 //! - 1.0.2 (2026-12-14): Keep read-only cookie health checks unblocked by VietnamLoginGuard, reserve PasswordLogin guard for actual re-login, and always apply initial expired status to account before re-login errors.
 //! - 1.0.1 (2026-12-14): Add Referer header and parse Roblox login errors[0].code on HTTP 400/403 responses.
@@ -11,7 +12,8 @@ use crate::account::{AccountHealthStatus, AccountLoginSource, AccountRecord};
 use crate::error::{ErrorCode, SamError, SamResult};
 use crate::region::{ContinueAnywayOnceToken, LoginTouchpoint, RegionLoginGate};
 use crate::roblox_api::auth::{AccountHealthEvaluator, AccountHealthReport};
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::roblox_api::pipeline::{BoundAuthTokenSigner, PipelineRequest, RobloxHttpPipeline};
+use crate::security::HbaKeyPair;
 use chrono::Utc;
 use reqwest::Method;
 use serde::Deserialize;
@@ -47,6 +49,7 @@ struct LoginErrorItem {
 /// Manages authenticated login and two-phase expired-cookie recovery through [`RobloxHttpPipeline`].
 pub struct SessionAuthenticator {
     auth_base_url: String,
+    apis_base_url: String,
     health_evaluator: AccountHealthEvaluator,
 }
 
@@ -55,8 +58,15 @@ impl SessionAuthenticator {
     pub fn new(auth_base_url: impl Into<String>, users_base_url: impl Into<String>) -> Self {
         Self {
             auth_base_url: auth_base_url.into().trim_end_matches('/').to_owned(),
+            apis_base_url: "https://apis.roblox.com".to_owned(),
             health_evaluator: AccountHealthEvaluator::new(users_base_url),
         }
+    }
+
+    /// Overrides the `apis.roblox.com` base URL used to fetch HBA `getServerNonce`.
+    pub fn with_apis_base_url(mut self, apis_base_url: impl Into<String>) -> Self {
+        self.apis_base_url = apis_base_url.into().trim_end_matches('/').to_owned();
+        self
     }
 
     /// Signs in using `account.username` and `account.password` (with automatic TOTP challenge support),
@@ -76,21 +86,49 @@ impl SessionAuthenticator {
             ));
         }
 
+        let hba_kp = account
+            .hba_private_key_pkcs8
+            .as_ref()
+            .and_then(|k| HbaKeyPair::from_pkcs8_base64(k).ok())
+            .or_else(|| HbaKeyPair::generate().ok());
+        let sai_opt = if let Some(ref kp) = hba_kp
+            && !cfg!(test)
+        {
+            BoundAuthTokenSigner::fetch_and_build_intent(
+                pipeline,
+                &self.apis_base_url,
+                Some(account.account_id),
+                kp,
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+
         let mut req = PipelineRequest::new(Method::POST, format!("{}/v2/login", self.auth_base_url));
         req.account_id = Some(account.account_id);
         req.user_id = account.user_id;
         req.totp_secret = account.totp_secret.clone();
+        req.hba_private_key = hba_kp.as_ref().map(HbaKeyPair::to_pkcs8_base64);
         req.login_touchpoint = Some(LoginTouchpoint::PasswordLogin);
         req.vietnam_override = vn_override;
         req.extra_headers
             .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
         req.extra_headers
             .push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
-        req.json_body = Some(json!({
+        let mut body = json!({
             "ctype": "Username",
             "cvalue": account.username,
             "password": password.expose_secret(),
-        }));
+        });
+        if let Some(sai) = sai_opt
+            && let Ok(sai_val) = serde_json::to_value(sai)
+            && let Some(obj) = body.as_object_mut()
+        {
+            obj.insert("secureAuthenticationIntent".to_owned(), sai_val);
+        }
+        req.json_body = Some(body);
 
         let resp = match pipeline.execute(&req).await {
             Ok(r) => r,
@@ -158,9 +196,13 @@ impl SessionAuthenticator {
         let fresh_cookie = resp.rotated_security_token.ok_or_else(|| {
             SamError::roblox_api("Password login returned HTTP 200 without Set-Cookie .ROBLOSECURITY")
         })?;
-        account.security_token = Some(fresh_cookie);
+        account.apply_fresh_cookie(
+            fresh_cookie,
+            hba_kp.as_ref().map(HbaKeyPair::to_pkcs8_base64),
+            &resp.response_cookies,
+            None,
+        );
         account.login_source = AccountLoginSource::UserPass;
-        account.last_used_utc = Some(Utc::now());
 
         if let Ok(env) = serde_json::from_str::<LoginUserEnvelope>(&resp.body)
             && let Some(user) = env.user
