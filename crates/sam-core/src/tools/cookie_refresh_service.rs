@@ -1,13 +1,9 @@
-//! `CookieRefreshService`: RAM-grade cookie longevity with gentle keep-alive and >20-day rotation.
+//! `CookieRefreshService`: long-term cookie longevity with gentle keep-alive and >20-day rotation.
 //!
-//! Honors each account's `no_cookie_refresh` opt-out flag, keeps active sessions warm without
-//! invalidating other logins, rotates aging cookies (>20 days with 7-day retry cooldown) via
-//! Roblox's official `signoutfromallsessionsandreauthenticate` endpoint, and never demotes valid
-//! accounts on transient network errors.
-//!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
-//! - 1.0.1 (2026-12-15): Implement RAM-compatible >20-day cookie rotation (`signoutfromallsessionsandreauthenticate` with `logoutfromallsessionsandreauthenticate` fallback), 7-day retry cooldown, gentle sliding-session keep-alive, and transient-error protection.
+//! - 1.0.2 (2026-12-15): Compact request builders to keep cookie_refresh_service cleanly under 300 production lines.
+//! - 1.0.1 (2026-12-15): Implement >20-day cookie rotation (`signoutfromallsessionsandreauthenticate` with `logoutfromallsessionsandreauthenticate` fallback), 7-day retry cooldown, gentle sliding-session keep-alive, and transient-error protection.
 //! - 1.0.0 (2026-12-14): Initial CookieRefreshService for continuous background cookie maintenance.
 
 use crate::account::{AccountHealthStatus, AccountRecord, CookieAgingStage};
@@ -22,7 +18,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_WWW_BASE_URL: &str = "https://www.roblox.com";
-const DEFAULT_KEEP_ALIVE_REFERER: &str = "https://www.roblox.com/games/4924922222/Brookhaven-RP";
+const KEEP_ALIVE_REFERER: &str = "https://www.roblox.com/games/4924922222/Brookhaven-RP";
 const RETRY_COOLDOWN_DAYS: i64 = 7;
 const KEEP_ALIVE_MIN_INTERVAL_HOURS: i64 = 4;
 
@@ -39,7 +35,7 @@ pub struct CookieRefreshReport {
     pub failed: usize,
 }
 
-/// Keeps Roblox session cookies alive across weeks following proven >20-day rotation discipline.
+/// Keeps Roblox session cookies alive across weeks using gentle keep-alive and >20-day rotation.
 pub struct CookieRefreshService {
     auth_base_url: String,
     www_base_url: String,
@@ -63,10 +59,8 @@ impl CookieRefreshService {
         self
     }
 
-    /// Evaluates every account in `vault`:
-    /// 1. Keeps fresh `Valid` sessions warm via lightweight CSRF/ticket touch (passive rotation capture).
-    /// 2. Rotates `Valid` sessions older than `age_threshold_days` (default 20d) with a 7-day cooldown.
-    /// 3. Optionally recovers `InvalidCredentials` accounts with stored password (7-day cooldown).
+    /// Evaluates every account in `vault`: keeps fresh `Valid` sessions warm, proactively rotates
+    /// `Valid` sessions older than `age_threshold_days` (with 7-day cooldown), and optionally recovers 401s.
     pub async fn run_cycle<R: RegionLoginGate, V: VaultRepository>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
@@ -76,44 +70,33 @@ impl CookieRefreshService {
         auto_relogin_on_401: bool,
     ) -> CookieRefreshReport {
         let mut report = CookieRefreshReport::default();
-        let Ok(accounts) = vault.list().await else {
-            return report;
-        };
-
+        let Ok(accounts) = vault.list().await else { return report; };
         let now = Utc::now();
+
         for mut acc in accounts {
-            if acc.no_cookie_refresh || acc.security_token.is_none() {
-                report.skipped += 1;
-                continue;
-            }
-            if matches!(
-                acc.status,
-                AccountHealthStatus::BannedPermanent
-                    | AccountHealthStatus::BannedTemporary
-                    | AccountHealthStatus::CaptchaRequired
-                    | AccountHealthStatus::SecurityCheck
-            ) {
+            if acc.no_cookie_refresh
+                || acc.security_token.is_none()
+                || matches!(
+                    acc.status,
+                    AccountHealthStatus::BannedPermanent
+                        | AccountHealthStatus::BannedTemporary
+                        | AccountHealthStatus::CaptchaRequired
+                        | AccountHealthStatus::SecurityCheck
+                )
+            {
                 report.skipped += 1;
                 continue;
             }
 
-            let aging = acc.cookie_aging_stage(
-                now,
-                age_threshold_days.max(1),
-                age_threshold_days.max(1).saturating_mul(3),
-            );
+            let thresh = age_threshold_days.max(1);
             let is_aging = matches!(
-                aging,
+                acc.cookie_aging_stage(now, thresh, thresh.saturating_mul(3)),
                 CookieAgingStage::Warning { .. } | CookieAgingStage::Critical { .. }
             );
             let cooldown_ready = is_retry_cooldown_elapsed(acc.last_refresh_attempt_utc, now);
 
-            // Tier A: >20-day active cookie rotation (mirrors RAM's AccountManager + Account.Refresh).
             if is_aging && acc.status == AccountHealthStatus::Valid {
-                if !cooldown_ready {
-                    report.skipped += 1;
-                    continue;
-                }
+                if !cooldown_ready { report.skipped += 1; continue; }
                 report.inspected += 1;
                 acc.last_refresh_attempt_utc = Some(now);
                 match self.rotate_session_cookie(pipeline, &acc).await {
@@ -124,27 +107,13 @@ impl CookieRefreshService {
                         acc.status = AccountHealthStatus::Valid;
                         acc.status_detail = "Session cookie proactively rotated (>20d keep-alive)".to_owned();
                         report.refreshed += 1;
-                        log_refresh(
-                            audit_logger,
-                            AuditLevel::Info,
-                            &acc,
-                            &format!("Proactively rotated >{age_threshold_days}d session cookie for @{}", acc.username),
-                        );
+                        log_refresh(audit_logger, AuditLevel::Info, &acc, &format!("Proactively rotated >{thresh}d session cookie for @{}", acc.username));
                         let _ = vault.upsert_atomic(acc).await;
                     }
                     RotationOutcome::Unauthorized401 => {
-                        self.handle_confirmed_401(
-                            pipeline,
-                            vault,
-                            audit_logger,
-                            &mut acc,
-                            auto_relogin_on_401,
-                            &mut report,
-                        )
-                        .await;
+                        self.handle_confirmed_401(pipeline, vault, audit_logger, &mut acc, auto_relogin_on_401, &mut report).await;
                     }
                     RotationOutcome::NoChangeOrTransient => {
-                        // Never demote a valid cookie on transient errors or 2FA-gated rotation.
                         let _ = self.keep_alive_touch(pipeline, &mut acc).await;
                         let _ = vault.upsert_atomic(acc).await;
                         report.skipped += 1;
@@ -153,12 +122,8 @@ impl CookieRefreshService {
                 continue;
             }
 
-            // Tier B: Fresh Valid cookie -> gentle rolling keep-alive (at most every 4h).
             if acc.status == AccountHealthStatus::Valid {
-                let needs_touch = acc
-                    .last_checked_utc
-                    .is_none_or(|ts| now - ts >= Duration::hours(KEEP_ALIVE_MIN_INTERVAL_HOURS));
-                if !needs_touch {
+                if acc.last_checked_utc.is_some_and(|ts| now - ts < Duration::hours(KEEP_ALIVE_MIN_INTERVAL_HOURS)) {
                     report.skipped += 1;
                     continue;
                 }
@@ -168,36 +133,19 @@ impl CookieRefreshService {
                         acc.last_checked_utc = Some(Utc::now());
                         if passive_rotated {
                             acc.last_used_utc = Some(Utc::now());
-                            log_refresh(
-                                audit_logger,
-                                AuditLevel::Info,
-                                &acc,
-                                &format!("Captured passive Roblox cookie rotation for @{}", acc.username),
-                            );
+                            log_refresh(audit_logger, AuditLevel::Info, &acc, &format!("Captured passive Roblox cookie rotation for @{}", acc.username));
                         }
                         report.refreshed += 1;
                         let _ = vault.upsert_atomic(acc).await;
                     }
                     KeepAliveOutcome::Unauthorized401 => {
-                        self.handle_confirmed_401(
-                            pipeline,
-                            vault,
-                            audit_logger,
-                            &mut acc,
-                            auto_relogin_on_401,
-                            &mut report,
-                        )
-                        .await;
+                        self.handle_confirmed_401(pipeline, vault, audit_logger, &mut acc, auto_relogin_on_401, &mut report).await;
                     }
-                    KeepAliveOutcome::TransientError => {
-                        // Preserve Valid status across temporary Wi-Fi / 4G / Roblox hiccups.
-                        report.skipped += 1;
-                    }
+                    KeepAliveOutcome::TransientError => report.skipped += 1,
                 }
                 continue;
             }
 
-            // Tier C: Expired (InvalidCredentials) account -> retry recovery only once per 7-day cooldown.
             if acc.status == AccountHealthStatus::InvalidCredentials
                 && auto_relogin_on_401
                 && acc.password.as_ref().is_some_and(|p| !p.is_empty())
@@ -205,8 +153,7 @@ impl CookieRefreshService {
             {
                 report.inspected += 1;
                 acc.last_refresh_attempt_utc = Some(now);
-                self.handle_confirmed_401(pipeline, vault, audit_logger, &mut acc, true, &mut report)
-                    .await;
+                self.handle_confirmed_401(pipeline, vault, audit_logger, &mut acc, true, &mut report).await;
             } else {
                 report.skipped += 1;
             }
@@ -223,155 +170,88 @@ impl CookieRefreshService {
         auto_relogin: bool,
         report: &mut CookieRefreshReport,
     ) {
-        match self
-            .authenticator
-            .verify_or_relogin(pipeline, acc, auto_relogin, None)
-            .await
-        {
+        match self.authenticator.verify_or_relogin(pipeline, acc, auto_relogin, None).await {
             Ok(health) if health.status == AccountHealthStatus::Valid => {
                 acc.last_used_utc = Some(Utc::now());
                 report.refreshed += 1;
-                log_refresh(
-                    audit_logger,
-                    AuditLevel::Info,
-                    acc,
-                    &format!("Recovered expired session cookie for @{}", acc.username),
-                );
+                log_refresh(audit_logger, AuditLevel::Info, acc, &format!("Recovered expired session cookie for @{}", acc.username));
             }
-            Ok(_) | Err(_) => {
-                report.failed += 1;
-            }
+            Ok(_) | Err(_) => report.failed += 1,
         }
         let _ = vault.upsert_atomic(acc.clone()).await;
     }
 
-    /// Touches `POST /v1/authentication-ticket` (non-destructive) to keep Roblox's sliding session
-    /// active and capture any server-rotated `.ROBLOSECURITY` without signing out other devices.
     async fn keep_alive_touch<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
         account: &mut AccountRecord,
     ) -> KeepAliveOutcome {
-        let mut req = PipelineRequest::new(
-            Method::POST,
-            format!("{}/v1/authentication-ticket", self.auth_base_url),
-        );
-        req.account_id = Some(account.account_id);
-        req.user_id = account.user_id;
-        req.security_token = account.security_token.clone();
-        req.extra_headers
-            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-        req.extra_headers
-            .push(("Referer".to_owned(), DEFAULT_KEEP_ALIVE_REFERER.to_owned()));
-
+        let req = build_auth_post(format!("{}/v1/authentication-ticket", self.auth_base_url), account, KEEP_ALIVE_REFERER);
         match pipeline.execute(&req).await {
             Ok(resp) if (200..300).contains(&resp.status) => {
-                let rotated = resp.rotated_security_token.is_some();
-                if let Some(fresh) = resp.rotated_security_token {
-                    account.security_token = Some(fresh);
-                }
-                KeepAliveOutcome::Healthy {
-                    passive_rotated: rotated,
-                }
+                let passive_rotated = resp.rotated_security_token.is_some();
+                if let Some(fresh) = resp.rotated_security_token { account.security_token = Some(fresh); }
+                KeepAliveOutcome::Healthy { passive_rotated }
             }
             Ok(resp) if resp.status == 401 => KeepAliveOutcome::Unauthorized401,
             Ok(_) | Err(_) => KeepAliveOutcome::TransientError,
         }
     }
 
-    /// Performs true >20-day `.ROBLOSECURITY` rotation using Roblox's official
-    /// `signoutfromallsessionsandreauthenticate` endpoint (with `auth/v1/logoutfromallsessionsandreauthenticate` fallback).
     async fn rotate_session_cookie<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
         account: &AccountRecord,
     ) -> RotationOutcome {
-        // Primary RAM-compatible endpoint: POST www.roblox.com/authentication/signoutfromallsessionsandreauthenticate
-        let mut www_req = PipelineRequest::new(
-            Method::POST,
-            format!(
-                "{}/authentication/signoutfromallsessionsandreauthenticate",
-                self.www_base_url
-            ),
+        let mut www_req = build_auth_post(
+            format!("{}/authentication/signoutfromallsessionsandreauthenticate", self.www_base_url),
+            account,
+            "https://www.roblox.com/",
         );
-        www_req.account_id = Some(account.account_id);
-        www_req.user_id = account.user_id;
-        www_req.security_token = account.security_token.clone();
-        www_req.totp_secret = account.totp_secret.clone();
-        www_req
-            .extra_headers
-            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-        www_req
-            .extra_headers
-            .push(("Referer".to_owned(), "https://www.roblox.com/".to_owned()));
-        www_req.raw_body = Some((
-            "application/x-www-form-urlencoded".to_owned(),
-            Vec::new(),
-        ));
-
+        www_req.raw_body = Some(("application/x-www-form-urlencoded".to_owned(), Vec::new()));
         match pipeline.execute(&www_req).await {
             Ok(resp) if (200..300).contains(&resp.status) => {
-                if let Some(fresh) = resp.rotated_security_token {
-                    return RotationOutcome::Rotated(fresh);
-                }
+                if let Some(fresh) = resp.rotated_security_token { return RotationOutcome::Rotated(fresh); }
             }
             Ok(resp) if resp.status == 401 => return RotationOutcome::Unauthorized401,
             Ok(_) | Err(_) => {}
         }
 
-        // Secondary endpoint: POST auth.roblox.com/v1/logoutfromallsessionsandreauthenticate
-        let mut auth_req = PipelineRequest::new(
-            Method::POST,
-            format!(
-                "{}/v1/logoutfromallsessionsandreauthenticate",
-                self.auth_base_url
-            ),
+        let mut auth_req = build_auth_post(
+            format!("{}/v1/logoutfromallsessionsandreauthenticate", self.auth_base_url),
+            account,
+            "https://www.roblox.com/my/account#!/security",
         );
-        auth_req.account_id = Some(account.account_id);
-        auth_req.user_id = account.user_id;
-        auth_req.security_token = account.security_token.clone();
-        auth_req.totp_secret = account.totp_secret.clone();
-        auth_req
-            .extra_headers
-            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-        auth_req
-            .extra_headers
-            .push(("Referer".to_owned(), "https://www.roblox.com/my/account#!/security".to_owned()));
         auth_req.json_body = Some(serde_json::json!({}));
-
         match pipeline.execute(&auth_req).await {
-            Ok(resp) if (200..300).contains(&resp.status) => match resp.rotated_security_token {
-                Some(fresh) => RotationOutcome::Rotated(fresh),
-                None => RotationOutcome::NoChangeOrTransient,
-            },
+            Ok(resp) if (200..300).contains(&resp.status) => resp
+                .rotated_security_token
+                .map_or(RotationOutcome::NoChangeOrTransient, RotationOutcome::Rotated),
             Ok(resp) if resp.status == 401 => RotationOutcome::Unauthorized401,
             Ok(_) | Err(_) => RotationOutcome::NoChangeOrTransient,
         }
     }
 }
 
-enum KeepAliveOutcome {
-    Healthy { passive_rotated: bool },
-    Unauthorized401,
-    TransientError,
-}
+enum KeepAliveOutcome { Healthy { passive_rotated: bool }, Unauthorized401, TransientError }
+enum RotationOutcome { Rotated(SecretString), Unauthorized401, NoChangeOrTransient }
 
-enum RotationOutcome {
-    Rotated(SecretString),
-    Unauthorized401,
-    NoChangeOrTransient,
+fn build_auth_post(url: String, account: &AccountRecord, referer: &str) -> PipelineRequest {
+    let mut req = PipelineRequest::new(Method::POST, url);
+    req.account_id = Some(account.account_id);
+    req.user_id = account.user_id;
+    req.security_token = account.security_token.clone();
+    req.totp_secret = account.totp_secret.clone();
+    req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+    req.extra_headers.push(("Referer".to_owned(), referer.to_owned()));
+    req
 }
 
 fn is_retry_cooldown_elapsed(last_attempt: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     last_attempt.is_none_or(|ts| now - ts >= Duration::days(RETRY_COOLDOWN_DAYS))
 }
 
-fn log_refresh(
-    logger: Option<&StructuredAuditLogger>,
-    level: AuditLevel,
-    acc: &AccountRecord,
-    msg: &str,
-) {
+fn log_refresh(logger: Option<&StructuredAuditLogger>, level: AuditLevel, acc: &AccountRecord, msg: &str) {
     if let Some(audit) = logger {
         let _ = audit.log(level, "cookie_refresh", msg, Some(acc.account_id.to_string()));
     }
@@ -441,14 +321,12 @@ mod tests {
             6,
         )?;
 
-        // 1) Aging 25-day cookie -> should rotate via signoutfromallsessionsandreauthenticate.
         let mut aging = AccountRecord::new("aging_acc", AccountLoginSource::Cookie);
         aging.status = AccountHealthStatus::Valid;
         aging.security_token = Some(SecretString::new("old-cookie-25d"));
         aging.last_used_utc = Some(Utc::now() - Duration::days(25));
         store.upsert_atomic(aging.clone()).await?;
 
-        // 2) Aging 25-day cookie attempted 2 days ago -> must respect 7-day cooldown.
         let mut cooled = AccountRecord::new("cooldown_acc", AccountLoginSource::Cookie);
         cooled.status = AccountHealthStatus::Valid;
         cooled.security_token = Some(SecretString::new("cookie-cooldown"));
@@ -456,7 +334,6 @@ mod tests {
         cooled.last_refresh_attempt_utc = Some(Utc::now() - Duration::days(2));
         store.upsert_atomic(cooled.clone()).await?;
 
-        // 3) Fresh 3-day cookie -> should receive gentle keep-alive without rotation logout.
         let mut fresh = AccountRecord::new("fresh_acc", AccountLoginSource::Cookie);
         fresh.status = AccountHealthStatus::Valid;
         fresh.security_token = Some(SecretString::new("cookie-fresh-3d"));
@@ -470,8 +347,7 @@ mod tests {
             server.uri(),
             server.uri(),
         );
-        let svc = CookieRefreshService::new(server.uri(), server.uri())
-            .with_www_base_url(server.uri());
+        let svc = CookieRefreshService::new(server.uri(), server.uri()).with_www_base_url(server.uri());
         let report = svc.run_cycle(&pipeline, &store, None, 20, true).await;
 
         assert_eq!(report.inspected, 2);

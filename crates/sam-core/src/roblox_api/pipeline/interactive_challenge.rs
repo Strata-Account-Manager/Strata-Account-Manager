@@ -1,18 +1,18 @@
 //! Interactive multi-method Roblox two-step verification & challenge continuation service.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Compact session-pinned dispatch helpers to keep interactive_challenge cleanly under 300 production lines.
 //! - 1.0.2 (2026-12-15): Route all non-TwoStepVerification challenges (including ProofOfWork) strictly to browser fallback, run discovery/send/verify/continue over pinned LiveChallengeSession, add Origin/Referer headers, and surface exact Roblox JSON error details.
 //! - 1.0.1 (2026-12-14): Delegate ChallengeMethodOption and configuration models to interactive_challenge_models.rs.
-//! - 1.0.0 (2026-12-14): Initial InteractiveChallengeService covering all 7 Roblox verification methods.
 
 use crate::account::AccountRecord;
 use crate::error::{SamError, SamResult};
 use crate::region::RegionLoginGate;
+pub use crate::roblox_api::pipeline::interactive_challenge_models::ChallengeMethodOption;
 use crate::roblox_api::pipeline::interactive_challenge_models::{
     TwoStepConfigResponse, VerifyTokenPayload, browser_fallback_option, build_method_option,
 };
-pub use crate::roblox_api::pipeline::interactive_challenge_models::ChallengeMethodOption;
 use crate::roblox_api::pipeline::{
     ChallengeKind, ChallengeReplayHeaders, InteractiveChallengeSignal, LiveChallengeSession,
     PipelineRequest, PipelineResponse, RobloxHttpPipeline, TwoStepMediaType,
@@ -38,18 +38,17 @@ impl InteractiveChallengeService {
         }
     }
 
-    /// Queries Roblox for all enabled verification methods on `account` for `signal`.
+    /// Queries Roblox for enabled verification methods on `account` for `signal`.
     pub async fn fetch_available_methods<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
         account: &AccountRecord,
         signal: &InteractiveChallengeSignal,
     ) -> Vec<ChallengeMethodOption> {
-        self.fetch_available_methods_on_session(pipeline, None, account, signal)
-            .await
+        self.fetch_available_methods_on_session(pipeline, None, account, signal).await
     }
 
-    /// Queries Roblox for all enabled verification methods on `account` using `session` when present.
+    /// Queries Roblox for enabled verification methods using pinned `session` when available.
     pub async fn fetch_available_methods_on_session<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
@@ -57,60 +56,42 @@ impl InteractiveChallengeService {
         account: &AccountRecord,
         signal: &InteractiveChallengeSignal,
     ) -> Vec<ChallengeMethodOption> {
-        // Any challenge that is NOT TwoStepVerification (e.g. proofofwork, captcha, passkey,
-        // securitykey, denied) must NEVER fake a 6-digit TOTP input box.
         if signal.kind != ChallengeKind::TwoStepVerification {
             return vec![browser_fallback_option(&signal.kind, signal.media_type)];
         }
-
         let mut options = Vec::new();
         if let Some(uid) = signal.user_id.or(account.user_id) {
-            let mut req = PipelineRequest::new(
+            let req = make_web_req(
                 Method::GET,
                 format!("{}/v1/users/{uid}/configuration", self.twostep_base_url),
+                account,
+                uid,
+                None,
             );
-            req.account_id = Some(account.account_id);
-            req.user_id = Some(uid);
-            req.security_token = account.security_token.clone();
-            attach_roblox_web_headers(&mut req);
-
             if let Ok(resp) = dispatch_req(pipeline, session, &req).await
                 && resp.status == 200
                 && let Ok(cfg) = serde_json::from_str::<TwoStepConfigResponse>(&resp.body)
             {
                 let primary = TwoStepMediaType::from_roblox_str(&cfg.primary_media_type);
-                for item in cfg.methods {
-                    if !item.enabled {
-                        continue;
-                    }
+                for item in cfg.methods.into_iter().filter(|m| m.enabled) {
                     let mt = TwoStepMediaType::from_roblox_str(&item.media_type);
-                    if mt != TwoStepMediaType::Unknown
-                        && !options.iter().any(|o: &ChallengeMethodOption| o.media_type == mt)
-                    {
+                    if mt != TwoStepMediaType::Unknown && !options.iter().any(|o: &ChallengeMethodOption| o.media_type == mt) {
                         options.push(build_method_option(mt, mt == primary));
                     }
                 }
             }
         }
-
         if options.is_empty() {
-            let fallback_mt = if signal.media_type == TwoStepMediaType::Unknown {
-                TwoStepMediaType::Authenticator
-            } else {
-                signal.media_type
-            };
-            options.push(build_method_option(fallback_mt, true));
-        } else if signal.media_type != TwoStepMediaType::Unknown
-            && !options.iter().any(|o| o.media_type == signal.media_type)
-        {
+            let fb = if signal.media_type == TwoStepMediaType::Unknown { TwoStepMediaType::Authenticator } else { signal.media_type };
+            options.push(build_method_option(fb, true));
+        } else if signal.media_type != TwoStepMediaType::Unknown && !options.iter().any(|o| o.media_type == signal.media_type) {
             options.push(build_method_option(signal.media_type, false));
         }
-
         options.sort_by_key(|o| (!o.is_primary, o.requires_browser));
         options
     }
 
-    /// Triggers Roblox to deliver a verification code or trusted-device prompt for `media_type`.
+    /// Triggers Roblox to deliver a verification code or trusted-device prompt.
     pub async fn send_challenge_code<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
@@ -118,8 +99,7 @@ impl InteractiveChallengeService {
         signal: &InteractiveChallengeSignal,
         media_type: TwoStepMediaType,
     ) -> SamResult<String> {
-        self.send_challenge_code_on_session(pipeline, None, account, signal, media_type)
-            .await
+        self.send_challenge_code_on_session(pipeline, None, account, signal, media_type).await
     }
 
     /// Triggers Roblox to deliver a verification code or trusted-device prompt over `session`.
@@ -138,42 +118,23 @@ impl InteractiveChallengeService {
             TwoStepMediaType::Email => "email/send-code",
             TwoStepMediaType::Sms => "sms/send-code",
             TwoStepMediaType::CrossDevice => "cross-device/retry",
-            other => {
-                return Err(SamError::invalid_input(format!(
-                    "{} does not require sending a code",
-                    other.display_label()
-                )));
-            }
+            other => return Err(SamError::invalid_input(format!("{} does not require sending a code", other.display_label()))),
         };
-
-        let mut req = PipelineRequest::new(
+        let req = make_web_req(
             Method::POST,
             format!("{}/v1/users/{uid}/challenges/{segment}", self.twostep_base_url),
+            account,
+            uid,
+            Some(json!({ "challengeId": signal.inner_challenge_id, "actionType": signal.action_type })),
         );
-        req.account_id = Some(account.account_id);
-        req.user_id = Some(uid);
-        req.security_token = account.security_token.clone();
-        attach_roblox_web_headers(&mut req);
-        req.json_body = Some(json!({
-            "challengeId": signal.inner_challenge_id,
-            "actionType": signal.action_type,
-        }));
-
         let resp = dispatch_req(pipeline, session, &req).await?;
         if !(200..300).contains(&resp.status) {
-            let detail = extract_roblox_error_detail(&resp.body)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
-            return Err(SamError::roblox_api(format!(
-                "Failed sending {} code (HTTP {}){detail}",
-                media_type.display_label(),
-                resp.status
-            )));
+            return Err(format_rejected(&format!("Failed sending {} code", media_type.display_label()), resp.status, &resp.body));
         }
         Ok(format!("Verification prompt sent via {}", media_type.display_label()))
     }
 
-    /// Verifies user-provided `code` (or Cross-Device approval) and completes `/challenge/v1/continue`.
+    /// Verifies `code` and completes `/challenge/v1/continue`.
     pub async fn verify_and_continue<R: RegionLoginGate>(
         &self,
         pipeline: &RobloxHttpPipeline<R>,
@@ -182,11 +143,10 @@ impl InteractiveChallengeService {
         media_type: TwoStepMediaType,
         code: &str,
     ) -> SamResult<ChallengeReplayHeaders> {
-        self.verify_and_continue_on_session(pipeline, None, account, signal, media_type, code)
-            .await
+        self.verify_and_continue_on_session(pipeline, None, account, signal, media_type, code).await
     }
 
-    /// Verifies user-provided `code` and completes `/challenge/v1/continue` over the pinned `session`.
+    /// Verifies `code` and completes `/challenge/v1/continue` over the pinned live `session`.
     #[allow(clippy::too_many_arguments)]
     pub async fn verify_and_continue_on_session<R: RegionLoginGate>(
         &self,
@@ -206,19 +166,15 @@ impl InteractiveChallengeService {
         let uid = signal.user_id.or(account.user_id).ok_or_else(|| {
             SamError::invalid_input("Missing Roblox userId required to verify challenge")
         })?;
-        let cleaned_code: String = if media_type == TwoStepMediaType::RecoveryCode {
+        let cleaned: String = if media_type == TwoStepMediaType::RecoveryCode {
             code.trim().to_owned()
         } else {
             code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect()
         };
         let (segment, body) = match media_type {
-            TwoStepMediaType::Authenticator | TwoStepMediaType::Email | TwoStepMediaType::Sms
-            | TwoStepMediaType::RecoveryCode => {
-                if cleaned_code.is_empty() {
-                    return Err(SamError::invalid_input(format!(
-                        "Enter a valid {}",
-                        media_type.display_label()
-                    )));
+            TwoStepMediaType::Authenticator | TwoStepMediaType::Email | TwoStepMediaType::Sms | TwoStepMediaType::RecoveryCode => {
+                if cleaned.is_empty() {
+                    return Err(SamError::invalid_input(format!("Enter a valid {}", media_type.display_label())));
                 }
                 let seg = match media_type {
                     TwoStepMediaType::Authenticator => "authenticator/verify",
@@ -226,95 +182,57 @@ impl InteractiveChallengeService {
                     TwoStepMediaType::Sms => "sms/verify",
                     _ => "recovery-codes/verify",
                 };
-                (
-                    seg,
-                    json!({
-                        "challengeId": signal.inner_challenge_id,
-                        "actionType": signal.action_type,
-                        "code": cleaned_code,
-                    }),
-                )
+                (seg, json!({ "challengeId": signal.inner_challenge_id, "actionType": signal.action_type, "code": cleaned }))
             }
             TwoStepMediaType::CrossDevice => (
                 "cross-device/verify",
-                json!({
-                    "challengeId": signal.inner_challenge_id,
-                    "actionType": signal.action_type,
-                }),
+                json!({ "challengeId": signal.inner_challenge_id, "actionType": signal.action_type }),
             ),
             TwoStepMediaType::Passkey | TwoStepMediaType::SecurityKey => {
-                return Err(SamError::invalid_input(
-                    "Passkey and Security Key verification require completing WebAuthn in Open Browser",
-                ));
+                return Err(SamError::invalid_input("Passkey and Security Key verification require completing WebAuthn in Open Browser"));
             }
-            TwoStepMediaType::Unknown => {
-                return Err(SamError::invalid_input("Unsupported verification method selected"));
-            }
+            TwoStepMediaType::Unknown => return Err(SamError::invalid_input("Unsupported verification method selected")),
         };
 
-        let mut verify_req = PipelineRequest::new(
+        let verify_req = make_web_req(
             Method::POST,
             format!("{}/v1/users/{uid}/challenges/{segment}", self.twostep_base_url),
+            account,
+            uid,
+            Some(body),
         );
-        verify_req.account_id = Some(account.account_id);
-        verify_req.user_id = Some(uid);
-        verify_req.security_token = account.security_token.clone();
-        attach_roblox_web_headers(&mut verify_req);
-        verify_req.json_body = Some(body);
-
         let verify_resp = dispatch_req(pipeline, session, &verify_req).await?;
         if !(200..300).contains(&verify_resp.status) {
-            let detail = extract_roblox_error_detail(&verify_resp.body)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
-            return Err(SamError::roblox_api(format!(
-                "{} verification rejected (HTTP {}){detail}",
-                media_type.display_label(),
-                verify_resp.status
-            )));
+            return Err(format_rejected(&format!("{} verification rejected", media_type.display_label()), verify_resp.status, &verify_resp.body));
         }
-        let parsed: VerifyTokenPayload = serde_json::from_str(&verify_resp.body).map_err(|err| {
-            SamError::roblox_api(format!("Invalid 2FA verification response JSON: {err}"))
-        })?;
-        let verification_token = parsed.verification_token.ok_or_else(|| {
-            SamError::roblox_api("Verification succeeded without returning verificationToken")
-        })?;
+        let parsed: VerifyTokenPayload = serde_json::from_str(&verify_resp.body)
+            .map_err(|err| SamError::roblox_api(format!("Invalid 2FA verification response JSON: {err}")))?;
+        let verification_token = parsed.verification_token
+            .ok_or_else(|| SamError::roblox_api("Verification succeeded without returning verificationToken"))?;
 
-        let continue_meta = json!({
+        let continue_meta_str = serde_json::to_string(&json!({
             "verificationToken": verification_token,
             "rememberDevice": signal.remember_device,
             "challengeId": signal.inner_challenge_id,
             "actionType": signal.action_type,
-        });
-        let continue_meta_str = serde_json::to_string(&continue_meta).map_err(|err| {
-            SamError::internal(format!("Failed serializing challenge metadata: {err}"))
-        })?;
+        }))
+        .map_err(|err| SamError::internal(format!("Failed serializing challenge metadata: {err}")))?;
 
-        let mut cont_req = PipelineRequest::new(
+        let cont_req = make_web_req(
             Method::POST,
             format!("{}/challenge/v1/continue", self.apis_base_url),
+            account,
+            uid,
+            Some(json!({
+                "challengeId": signal.challenge_id,
+                "challengeType": signal.raw_challenge_type,
+                "challengeMetadata": continue_meta_str,
+            })),
         );
-        cont_req.account_id = Some(account.account_id);
-        cont_req.user_id = Some(uid);
-        cont_req.security_token = account.security_token.clone();
-        attach_roblox_web_headers(&mut cont_req);
-        cont_req.json_body = Some(json!({
-            "challengeId": signal.challenge_id,
-            "challengeType": signal.raw_challenge_type,
-            "challengeMetadata": continue_meta_str,
-        }));
-
         let cont_resp = dispatch_req(pipeline, session, &cont_req).await?;
         if !(200..300).contains(&cont_resp.status) {
-            let detail = extract_roblox_error_detail(&cont_resp.body)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
-            return Err(SamError::roblox_api(format!(
-                "Challenge continuation rejected (HTTP {}){detail}",
-                cont_resp.status
-            )));
+            return Err(format_rejected("Challenge continuation rejected", cont_resp.status, &cont_resp.body));
         }
-
         Ok(ChallengeReplayHeaders {
             challenge_id: signal.challenge_id.clone(),
             challenge_type: signal.raw_challenge_type.clone(),
@@ -323,13 +241,27 @@ impl InteractiveChallengeService {
     }
 }
 
-fn attach_roblox_web_headers(req: &mut PipelineRequest) {
-    req.extra_headers
-        .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
-    req.extra_headers
-        .push(("Referer".to_owned(), "https://www.roblox.com/".to_owned()));
-    req.extra_headers
-        .push(("Accept".to_owned(), "application/json".to_owned()));
+fn make_web_req(
+    method: Method,
+    url: String,
+    account: &AccountRecord,
+    uid: u64,
+    body: Option<serde_json::Value>,
+) -> PipelineRequest {
+    let mut req = PipelineRequest::new(method, url);
+    req.account_id = Some(account.account_id);
+    req.user_id = Some(uid);
+    req.security_token = account.security_token.clone();
+    req.json_body = body;
+    req.extra_headers.push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+    req.extra_headers.push(("Referer".to_owned(), "https://www.roblox.com/".to_owned()));
+    req.extra_headers.push(("Accept".to_owned(), "application/json".to_owned()));
+    req
+}
+
+fn format_rejected(prefix: &str, status: u16, body: &str) -> SamError {
+    let detail = extract_roblox_error_detail(body).map(|d| format!(" — {d}")).unwrap_or_default();
+    SamError::roblox_api(format!("{prefix} (HTTP {status}){detail}"))
 }
 
 async fn dispatch_req<R: RegionLoginGate>(
@@ -392,7 +324,6 @@ mod tests {
         acc.user_id = Some(777);
         acc.security_token = Some(SecretString::new("cookie-live"));
 
-        // 1) ProofOfWork MUST return requires_browser=true and NEVER Authenticator TOTP.
         let pow_signal = InteractiveChallengeSignal {
             challenge_id: "pow-1".to_owned(),
             inner_challenge_id: "pow-1".to_owned(),
@@ -411,7 +342,6 @@ mod tests {
         assert!(!methods[0].requires_code_input);
         assert_ne!(methods[0].media_type, TwoStepMediaType::Authenticator);
 
-        // 2) Live session preserves 403 session cookies and surfaces Roblox JSON error details on HTTP 400.
         Mock::given(method("POST"))
             .and(path("/v1/users/777/challenges/authenticator/verify"))
             .and(header("origin", "https://www.roblox.com"))

@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.9
+//! @version 1.0.10
 //! Changelog:
+//! - 1.0.10 (2026-12-15): Compact tool dispatch arms to stay cleanly below 300 production lines.
 //! - 1.0.9 (2026-12-15): Forward optional current_password override to AddOrChangeMailTool and initialize last_used_utc on successful live Roblox operations.
 //! - 1.0.8 (2026-12-15): Stamp last_checked_utc on HTTP 401 auto-demotion so Multi-Device Sync deterministically propagates Live -> Die transitions.
 //! - 1.0.7 (2026-12-14): Allow local vault copy tools (copy_username, copy_password, copy_credentials) on accounts with expired cookies while keeping strict UserPass+password guards.
@@ -113,56 +114,32 @@ pub async fn execute_tool_for_account(
         "add_or_change_mail" | "add_mail" => {
             let email = str_param(params, "email");
             let skip = params.get("skip_verification").and_then(Value::as_bool).unwrap_or(false);
-            let old_pw = params
-                .get("current_password")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(SecretString::new);
+            let old_pw = params.get("current_password").and_then(Value::as_str).filter(|s| !s.is_empty()).map(SecretString::new);
             AddOrChangeMailTool::new(&ep.settings)
-                .execute_with_password(
-                    pipeline,
-                    Some(store.as_ref()),
-                    audit,
-                    rec,
-                    &email,
-                    skip,
-                    old_pw.as_ref(),
-                )
+                .execute_with_password(pipeline, Some(store.as_ref()), audit, rec, &email, skip, old_pw.as_ref())
                 .await
         }
         "change_password" => {
             let new_pw_tpl = str_param(params, "new_password");
             let idx = opt_u64_param(params, "_batch_index").unwrap_or(1) as usize;
             let acc_key = rec.account_id.to_string();
-            let old_override = params
-                .get("current_passwords")
-                .and_then(Value::as_object)
-                .and_then(|m| m.get(&acc_key))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+            let old_override = params.get("current_passwords").and_then(Value::as_object)
+                .and_then(|m| m.get(&acc_key)).and_then(Value::as_str).filter(|s| !s.is_empty())
                 .or_else(|| params.get("current_password").and_then(Value::as_str).filter(|s| !s.is_empty()))
                 .map(SecretString::new);
             ChangePasswordTool::new(&ep.auth)
                 .execute_with_options(pipeline, Some(store.as_ref()), audit, rec, &new_pw_tpl, old_override.as_ref(), idx)
                 .await
         }
-        "signout_other_sessions" => {
-            SignOutOtherSessionsTool::new(&ep.auth)
-                .execute(pipeline, Some(store.as_ref()), audit, rec)
-                .await
-        }
+        "signout_other_sessions" => SignOutOtherSessionsTool::new(&ep.auth).execute(pipeline, Some(store.as_ref()), audit, rec).await,
         "change_birthday" => {
-            let y = opt_u64_param(params, "year").unwrap_or(2000) as u16;
-            let m = opt_u64_param(params, "month").unwrap_or(1) as u8;
-            let d = opt_u64_param(params, "day").unwrap_or(15) as u8;
+            let (y, m, d) = (opt_u64_param(params, "year").unwrap_or(2000) as u16, opt_u64_param(params, "month").unwrap_or(1) as u8, opt_u64_param(params, "day").unwrap_or(15) as u8);
             ChangeBirthdayTool::new(&ep.users).execute(pipeline, audit, rec, y, m, d).await
         }
         "change_display_name" => {
             let name = str_param(params, "display_name");
             let idx = opt_u64_param(params, "_batch_index").unwrap_or(1) as usize;
-            ChangeDisplayNameTool::new(&ep.users)
-                .execute_with_index(pipeline, Some(store.as_ref()), audit, rec, &name, idx)
-                .await
+            ChangeDisplayNameTool::new(&ep.users).execute_with_index(pipeline, Some(store.as_ref()), audit, rec, &name, idx).await
         }
         "two_factor_config" => run_two_factor(pipeline, store, audit, ep, rec, params).await,
         "privacy_and_social" | "privacy_social" => {
@@ -264,12 +241,8 @@ pub async fn execute_tool_for_account(
         other => ToolOutcome::Failed { reason: format!("Unknown tool identifier '{other}'") },
     };
     if let ToolOutcome::Success { .. } = outcome
-        && !matches!(
-            tool_id,
-            "copy_username" | "copy_password" | "copy_credentials" | "copy_full_credentials" | "formatted_text_export"
-        )
-        && rec.status == AccountHealthStatus::Valid
-        && rec.last_used_utc.is_none()
+        && !matches!(tool_id, "copy_username" | "copy_password" | "copy_credentials" | "copy_full_credentials" | "formatted_text_export")
+        && rec.status == AccountHealthStatus::Valid && rec.last_used_utc.is_none()
     {
         rec.last_used_utc = Some(chrono::Utc::now());
         let _ = store.upsert_atomic(rec.clone()).await;

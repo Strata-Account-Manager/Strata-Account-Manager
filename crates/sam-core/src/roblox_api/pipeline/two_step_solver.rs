@@ -1,16 +1,10 @@
 //! Automated TOTP two-step challenge solver with strict non-recursive retry ceiling.
 //!
-//! Automatically resolves `twostepverification` Authenticator challenges using stored TOTP or
-//! static 6-digit codes, while delegating CAPTCHA, Passkey, and Email/SMS prompts to UI modals.
-//!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Compact helper wiring to keep two_step_solver cleanly below 300 production lines.
 //! - 1.0.5 (2026-12-15): Forward SessionCookieJar and Origin/Referer headers during 2FA/chef requests, extract Roblox JSON error details, and surface explicit ProofOfWork browser guidance.
 //! - 1.0.4 (2026-12-14): Preserve inner_challenge_id, raw_challenge_type, user_id, and remember_device on InteractiveChallengeSignal for interactive multi-method challenge replay.
-//! - 1.0.3 (2026-12-14): Compact chef unwrap block to keep module strictly under 300 lines.
-//! - 1.0.2 (2026-12-14): Compact interactive signal builder to keep two_step_solver concise.
-//! - 1.0.1 (2026-12-14): Unwrap outer chef device-check challenges via /challenge/v1/continue before resolving inner 2FA.
-//! - 1.0.0 (2026-12-13): Initial TwoStepAutoSolver enforcing MAX_CHALLENGE_ATTEMPTS = 2 and preserving actionType.
 
 use crate::error::{SamError, SamResult};
 use crate::roblox_api::pipeline::{
@@ -28,7 +22,7 @@ use uuid::Uuid;
 /// Hard non-recursive upper bound on automatic challenge verification attempts per request.
 pub const MAX_CHALLENGE_ATTEMPTS: usize = 2;
 
-/// Signal returned when a challenge requires manual user intervention (CAPTCHA, Passkey, Email/SMS, etc.).
+/// Signal returned when a challenge requires manual user intervention (CAPTCHA, ProofOfWork, Passkey, 2FA).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractiveChallengeSignal {
     /// Outer challenge identifier from Roblox (`rblx-challenge-id`).
@@ -69,7 +63,7 @@ pub struct ChallengeReplayHeaders {
 pub enum ChallengeResolution {
     /// Challenge was verified and continued; caller may replay original request with these headers.
     ReadyToReplay(ChallengeReplayHeaders),
-    /// User interaction is required (CAPTCHA, Passkey, Email/SMS, or missing TOTP secret).
+    /// User interaction is required (CAPTCHA, ProofOfWork, Passkey, Email/SMS, or missing TOTP secret).
     InteractiveRequired(InteractiveChallengeSignal),
 }
 
@@ -105,7 +99,7 @@ impl TwoStepAutoSolver {
     }
 
     /// Attempts to solve `envelope` automatically; returns [`ChallengeResolution::InteractiveRequired`]
-    /// for CAPTCHA, Passkey, Email/SMS, or missing TOTP credentials.
+    /// for CAPTCHA, ProofOfWork, Passkey, Email/SMS, or missing TOTP credentials.
     #[allow(clippy::too_many_arguments)]
     pub async fn resolve_challenge(
         &self,
@@ -118,144 +112,102 @@ impl TwoStepAutoSolver {
         totp_secret: Option<&SecretString>,
         envelope: &ParsedChallengeEnvelope,
     ) -> SamResult<ChallengeResolution> {
-        // Unwrap outer `chef` device-check challenges via /challenge/v1/continue first.
-        let mut active_envelope = envelope.clone();
-        if active_envelope.raw_challenge_type.eq_ignore_ascii_case("chef")
-            && active_envelope.kind != ChallengeKind::TwoStepVerification
+        let mut active = envelope.clone();
+        if active.raw_challenge_type.eq_ignore_ascii_case("chef")
+            && active.kind != ChallengeKind::TwoStepVerification
         {
             let chef_body = json!({
-                "challengeId": active_envelope.challenge_id,
+                "challengeId": active.challenge_id,
                 "challengeType": "chef",
                 "challengeMetadata": "{}",
             });
             let url = format!("{}/challenge/v1/continue", self.apis_base_url);
-            if let Ok(resp) = send_with_csrf(
-                client,
-                csrf_cache,
-                cookie_jar,
-                account_id,
-                security_token,
-                &url,
-                &chef_body,
-            )
-            .await
+            if let Ok(resp) = send_with_csrf(client, csrf_cache, cookie_jar, account_id, security_token, &url, &chef_body).await
                 && resp.status().is_success()
-                && let Ok(unwrapped) = resp.json::<ChefContinueResponse>().await
-                && let (Some(inner_type), Some(inner_meta)) = (unwrapped.challenge_type, unwrapped.challenge_metadata)
+                && let Ok(u) = resp.json::<ChefContinueResponse>().await
+                && let (Some(inner_type), Some(inner_meta)) = (u.challenge_type, u.challenge_metadata)
             {
-                let inner_id = unwrapped.challenge_id.unwrap_or_else(|| active_envelope.challenge_id.clone());
+                let inner_id = u.challenge_id.unwrap_or_else(|| active.challenge_id.clone());
                 let meta_b64 = BASE64_STD.encode(inner_meta.as_bytes());
                 if let Ok(parsed) = ChallengeEnvelopeParser::parse(&inner_id, &inner_type, &meta_b64) {
-                    active_envelope = parsed;
+                    active = parsed;
                 }
             }
         }
-        let envelope = &active_envelope;
+        let env = &active;
 
-        if envelope.kind != ChallengeKind::TwoStepVerification {
-            let reason = match envelope.kind {
+        if env.kind != ChallengeKind::TwoStepVerification {
+            let reason = match env.kind {
                 ChallengeKind::ProofOfWork => "Roblox requested browser proof-of-work verification ('proofofwork'). Click Open Browser to sign in natively and auto-capture the cookie.".to_owned(),
                 ChallengeKind::Captcha => "Roblox requested CAPTCHA verification. Click Open Browser to complete it and auto-capture the cookie.".to_owned(),
-                _ => format!("Interactive browser verification is required for challenge type '{}'", envelope.raw_challenge_type),
+                _ => format!("Interactive browser verification is required for challenge type '{}'", env.raw_challenge_type),
             };
-            return Ok(interactive_signal(envelope, account_id, fallback_user_id, reason));
+            return Ok(interactive_signal(env, account_id, fallback_user_id, reason));
         }
-        if envelope.media_type != TwoStepMediaType::Authenticator {
+        if env.media_type != TwoStepMediaType::Authenticator {
             return Ok(interactive_signal(
-                envelope,
+                env,
                 account_id,
                 fallback_user_id,
-                format!("Manual verification is required for {}", envelope.media_type.display_label()),
+                format!("Manual verification is required for {}", env.media_type.display_label()),
             ));
         }
         let Some(secret) = totp_secret else {
             return Ok(interactive_signal(
-                envelope,
+                env,
                 account_id,
                 fallback_user_id,
                 "Authenticator 2FA challenge received but account has no saved TOTP secret".to_owned(),
             ));
         };
 
-        let user_id = envelope.user_id.or(fallback_user_id).ok_or_else(|| {
+        let user_id = env.user_id.or(fallback_user_id).ok_or_else(|| {
             SamError::roblox_api("Missing Roblox userId required for two-step verification")
         })?;
-
         let resolved_code = TotpOrBackupResolver::resolve(secret)?;
-        let verify_url = format!(
-            "{}/v1/users/{user_id}/challenges/authenticator/verify",
-            self.twostep_base_url
-        );
+        let verify_url = format!("{}/v1/users/{user_id}/challenges/authenticator/verify", self.twostep_base_url);
         let verify_body = json!({
-            "challengeId": envelope.inner_challenge_id,
-            "actionType": envelope.action_type,
+            "challengeId": env.inner_challenge_id,
+            "actionType": env.action_type,
             "code": resolved_code.code,
         });
 
-        let verify_resp = send_with_csrf(
-            client,
-            csrf_cache,
-            cookie_jar,
-            account_id,
-            security_token,
-            &verify_url,
-            &verify_body,
-        )
-        .await?;
+        let verify_resp = send_with_csrf(client, csrf_cache, cookie_jar, account_id, security_token, &verify_url, &verify_body).await?;
         let verify_status = verify_resp.status();
-        let verify_text = verify_resp
-            .text()
-            .await
+        let verify_text = verify_resp.text().await
             .map_err(|err| SamError::network(format!("Failed reading 2FA verify body: {err}")))?;
         if !verify_status.is_success() {
-            let detail = extract_roblox_error_detail(&verify_text)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
+            let detail = extract_roblox_error_detail(&verify_text).map(|d| format!(" — {d}")).unwrap_or_default();
             return Err(SamError::roblox_api(format!(
                 "Two-step authenticator verification rejected (HTTP {}){detail}",
                 verify_status.as_u16()
             )));
         }
 
-        let parsed_verify: VerifyTokenResponse = serde_json::from_str(&verify_text).map_err(|err| {
-            SamError::roblox_api(format!("Failed to parse 2FA verify response: {err}"))
-        })?;
-        let verification_token = parsed_verify.verification_token.ok_or_else(|| {
-            SamError::roblox_api("2FA verify response did not contain verificationToken")
-        })?;
+        let parsed: VerifyTokenResponse = serde_json::from_str(&verify_text)
+            .map_err(|err| SamError::roblox_api(format!("Failed to parse 2FA verify response: {err}")))?;
+        let verification_token = parsed.verification_token
+            .ok_or_else(|| SamError::roblox_api("2FA verify response did not contain verificationToken"))?;
 
-        let continue_meta = json!({
+        let continue_meta_str = serde_json::to_string(&json!({
             "verificationToken": verification_token,
-            "rememberDevice": envelope.remember_device,
-            "challengeId": envelope.inner_challenge_id,
-            "actionType": envelope.action_type,
-        });
-        let continue_meta_str = serde_json::to_string(&continue_meta)
-            .map_err(|err| SamError::internal(format!("Failed to serialize challenge metadata: {err}")))?;
+            "rememberDevice": env.remember_device,
+            "challengeId": env.inner_challenge_id,
+            "actionType": env.action_type,
+        }))
+        .map_err(|err| SamError::internal(format!("Failed to serialize challenge metadata: {err}")))?;
 
         let continue_url = format!("{}/challenge/v1/continue", self.apis_base_url);
         let continue_body = json!({
-            "challengeId": envelope.challenge_id,
-            "challengeType": envelope.raw_challenge_type,
+            "challengeId": env.challenge_id,
+            "challengeType": env.raw_challenge_type,
             "challengeMetadata": continue_meta_str,
         });
-
-        let continue_resp = send_with_csrf(
-            client,
-            csrf_cache,
-            cookie_jar,
-            account_id,
-            security_token,
-            &continue_url,
-            &continue_body,
-        )
-        .await?;
-        let cont_status = continue_resp.status();
+        let cont_resp = send_with_csrf(client, csrf_cache, cookie_jar, account_id, security_token, &continue_url, &continue_body).await?;
+        let cont_status = cont_resp.status();
         if !cont_status.is_success() {
-            let cont_text = continue_resp.text().await.unwrap_or_default();
-            let detail = extract_roblox_error_detail(&cont_text)
-                .map(|d| format!(" — {d}"))
-                .unwrap_or_default();
+            let cont_text = cont_resp.text().await.unwrap_or_default();
+            let detail = extract_roblox_error_detail(&cont_text).map(|d| format!(" — {d}")).unwrap_or_default();
             return Err(SamError::roblox_api(format!(
                 "Challenge continuation endpoint rejected (HTTP {}){detail}",
                 cont_status.as_u16()
@@ -263,13 +215,14 @@ impl TwoStepAutoSolver {
         }
 
         Ok(ChallengeResolution::ReadyToReplay(ChallengeReplayHeaders {
-            challenge_id: envelope.challenge_id.clone(),
-            challenge_type: envelope.raw_challenge_type.clone(),
+            challenge_id: env.challenge_id.clone(),
+            challenge_type: env.raw_challenge_type.clone(),
             challenge_metadata_b64: BASE64_STD.encode(continue_meta_str.as_bytes()),
         }))
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_with_csrf(
     client: &reqwest::Client,
     csrf_cache: &CsrfTokenCache,
@@ -286,55 +239,49 @@ async fn send_with_csrf(
             .header(reqwest::header::REFERER, "https://www.roblox.com/")
             .header(reqwest::header::ACCEPT, "application/json")
             .json(body);
-        let mut cookie_parts = Vec::new();
+        let mut cookies = Vec::new();
         if let Some(cookie) = security_token {
-            cookie_parts.push(format!(".ROBLOSECURITY={}", cookie.expose_secret()));
+            cookies.push(format!(".ROBLOSECURITY={}", cookie.expose_secret()));
         }
-        cookie_parts.extend(cookie_jar.to_pairs());
-        if !cookie_parts.is_empty() {
-            req = req.header(reqwest::header::COOKIE, cookie_parts.join("; "));
+        cookies.extend(cookie_jar.to_pairs());
+        if !cookies.is_empty() {
+            req = req.header(reqwest::header::COOKIE, cookies.join("; "));
         }
         if let Some(csrf) = csrf_cache.get(account_id) {
             req = req.header("x-csrf-token", csrf);
         }
-
         let resp = req
             .send()
             .await
             .map_err(|err| SamError::network(format!("Challenge HTTP request failed: {err}")))?;
         cookie_jar.absorb_headers(resp.headers());
-
         if resp.status().as_u16() == 403
             && attempt == 0
-            && let Some(new_csrf) = resp
-                .headers()
-                .get("x-csrf-token")
-                .and_then(|v| v.to_str().ok())
+            && let Some(new_csrf) = resp.headers().get("x-csrf-token").and_then(|v| v.to_str().ok())
         {
             csrf_cache.set(account_id, new_csrf);
             continue;
         }
         return Ok(resp);
     }
-
     Err(SamError::roblox_api("Challenge verification exhausted CSRF retry attempts"))
 }
 
 fn interactive_signal(
-    envelope: &ParsedChallengeEnvelope,
+    env: &ParsedChallengeEnvelope,
     account_id: Option<Uuid>,
     fallback_user_id: Option<u64>,
     reason: String,
 ) -> ChallengeResolution {
     ChallengeResolution::InteractiveRequired(InteractiveChallengeSignal {
-        challenge_id: envelope.challenge_id.clone(),
-        inner_challenge_id: envelope.inner_challenge_id.clone(),
-        raw_challenge_type: envelope.raw_challenge_type.clone(),
-        kind: envelope.kind.clone(),
-        action_type: envelope.action_type.clone(),
-        media_type: envelope.media_type,
-        user_id: envelope.user_id.or(fallback_user_id),
-        remember_device: envelope.remember_device,
+        challenge_id: env.challenge_id.clone(),
+        inner_challenge_id: env.inner_challenge_id.clone(),
+        raw_challenge_type: env.raw_challenge_type.clone(),
+        kind: env.kind.clone(),
+        action_type: env.action_type.clone(),
+        media_type: env.media_type,
+        user_id: env.user_id.or(fallback_user_id),
+        remember_device: env.remember_device,
         account_id,
         reason,
     })

@@ -4,15 +4,18 @@
 //! alive across the full `403 challenge -> send code -> verify -> /challenge/v1/continue -> replay`
 //! lifecycle until verification completes or the user closes the verification modal.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add PipelineSessionStore managing per-account cookie jars, staged replay headers, and pinned live challenge sessions.
 //! - 1.0.0 (2026-12-15): Initial LiveChallengeSession, SessionCookieJar, and Roblox API error extractor.
 
+use crate::roblox_api::pipeline::{ChallengeReplayHeaders, InteractiveChallengeSignal};
 use chrono::{DateTime, Utc};
 use reqwest::header::{HeaderMap, SET_COOKIE};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use uuid::Uuid;
 
 /// Thread-safe per-account / per-challenge jar storing strictly non-secret Roblox session cookies.
 ///
@@ -195,6 +198,69 @@ pub fn extract_roblox_error_detail(body: &str) -> Option<String> {
         return Some(parsed.error.trim().to_owned());
     }
     None
+}
+
+/// Thread-safe registry of per-account cookie jars, staged replay headers, and live 2FA sessions.
+#[derive(Debug, Default)]
+pub(crate) struct PipelineSessionStore {
+    last_signals: RwLock<HashMap<Uuid, InteractiveChallengeSignal>>,
+    last_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
+    staged_replays: RwLock<HashMap<Uuid, ChallengeReplayHeaders>>,
+    staged_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
+    cookie_jars: RwLock<HashMap<Uuid, Arc<SessionCookieJar>>>,
+}
+
+impl PipelineSessionStore {
+    pub(crate) fn stage_replay(&self, account_id: Uuid, headers: ChallengeReplayHeaders) {
+        if let Ok(mut map) = self.staged_replays.write() { map.insert(account_id, headers); }
+    }
+
+    pub(crate) fn stage_session(&self, account_id: Uuid, session: Arc<LiveChallengeSession>) {
+        if let Ok(mut map) = self.staged_sessions.write() { map.insert(account_id, session); }
+    }
+
+    pub(crate) fn take_last_signal(&self, account_id: Option<Uuid>) -> Option<InteractiveChallengeSignal> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        self.last_signals.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    pub(crate) fn take_last_session(&self, account_id: Option<Uuid>) -> Option<Arc<LiveChallengeSession>> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        self.last_sessions.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    pub(crate) fn take_staged_replay(&self, account_id: Option<Uuid>) -> Option<ChallengeReplayHeaders> {
+        let key = account_id?;
+        self.staged_replays.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    pub(crate) fn take_staged_session(&self, account_id: Option<Uuid>) -> Option<Arc<LiveChallengeSession>> {
+        let key = account_id?;
+        self.staged_sessions.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    pub(crate) fn cookie_jar_for(&self, account_id: Option<Uuid>) -> Arc<SessionCookieJar> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        if let Ok(map) = self.cookie_jars.read()
+            && let Some(jar) = map.get(&key)
+        {
+            return Arc::clone(jar);
+        }
+        let fresh = Arc::new(SessionCookieJar::new());
+        if let Ok(mut map) = self.cookie_jars.write() { map.insert(key, Arc::clone(&fresh)); }
+        fresh
+    }
+
+    pub(crate) fn record_challenge(
+        &self,
+        account_id: Option<Uuid>,
+        signal: InteractiveChallengeSignal,
+        session: Arc<LiveChallengeSession>,
+    ) {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        if let Ok(mut map) = self.last_signals.write() { map.insert(key, signal); }
+        if let Ok(mut map) = self.last_sessions.write() { map.insert(key, session); }
+    }
 }
 
 #[cfg(test)]

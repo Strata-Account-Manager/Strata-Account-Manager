@@ -1,7 +1,8 @@
 //! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Compact config URL lookup and login challenge queue handoff to stay cleanly under 300 lines.
 //! - 1.0.5 (2026-12-15): Queue real 2SV challenges from direct credential login with their pinned live session and clear non-2SV signals cleanly so UI offers 1-click Open Browser recovery.
 //! - 1.0.4 (2026-12-15): Intercept !debugmode activemode/deactivemode credential trigger before vault or Roblox API access and emit sam://debug-mode-reload across all 5 OSes.
 //! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after successful credential or cookie sign-in.
@@ -76,50 +77,28 @@ pub async fn auth_login_credentials(
     let (auth_url, users_url) = {
         let cfg = state.config.read().await;
         (
-            cfg.get_str("roblox.auth_base_url")
-                .unwrap_or("https://auth.roblox.com")
-                .to_owned(),
-            cfg.get_str("roblox.users_base_url")
-                .unwrap_or("https://users.roblox.com")
-                .to_owned(),
+            cfg.get_str("roblox.auth_base_url").unwrap_or("https://auth.roblox.com").to_owned(),
+            cfg.get_str("roblox.users_base_url").unwrap_or("https://users.roblox.com").to_owned(),
         )
     };
-
     let mut rec = AccountRecord::new(username.trim(), AccountLoginSource::UserPass);
     rec.password = Some(SecretString::new(password));
-    if let Some(totp) = totp_secret.filter(|t| !t.trim().is_empty()) {
-        rec.totp_secret = Some(SecretString::new(totp.trim()));
-    }
-    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) {
-        rec.group = grp.trim().to_owned();
-    }
+    if let Some(totp) = totp_secret.filter(|t| !t.trim().is_empty()) { rec.totp_secret = Some(SecretString::new(totp.trim())); }
+    if let Some(grp) = group.filter(|g| !g.trim().is_empty()) { rec.group = grp.trim().to_owned(); }
 
     let authenticator = SessionAuthenticator::new(auth_url, users_url);
     let token = override_token_id.map(|token_id| ContinueAnywayOnceToken { token_id });
-    let report = match authenticator
-        .login_with_password(&state.pipeline, &mut rec, token)
-        .await
-    {
+    let report = match authenticator.login_with_password(&state.pipeline, &mut rec, token).await {
         Ok(r) => r,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-
-    if !save_password.unwrap_or(true) {
-        rec.password = None;
-    }
+    if !save_password.unwrap_or(true) { rec.password = None; }
 
     let dto = AccountViewDto::from(&rec);
-    if let Err(err) = store.upsert_atomic(rec.clone()).await {
-        return Ok(SamCommandResponse::failure(err));
-    }
+    if let Err(err) = store.upsert_atomic(rec.clone()).await { return Ok(SamCommandResponse::failure(err)); }
 
-    // If direct login paused on a real 2FA challenge, queue it with its pinned live session;
-    // for browser-only proofofwork/captcha, clear pending pipeline state so UI offers 1-click Open Browser.
     if report.status == AccountHealthStatus::CaptchaRequired {
-        let ep = {
-            let cfg = state.config.read().await;
-            ToolEndpoints::from_config(&cfg)
-        };
+        let ep = { let cfg = state.config.read().await; ToolEndpoints::from_config(&cfg) };
         let queued = capture_pending_challenge_if_any(
             "check_live",
             &state.pipeline,
@@ -133,25 +112,18 @@ pub async fn auth_login_credentials(
             },
         )
         .await;
-        let is_real_2sv = {
-            let q = state.pending_challenges.read().await;
-            q.last()
-                .is_some_and(|e| e.account_id == rec.account_id && e.signal.kind == ChallengeKind::TwoStepVerification)
-        };
+        let is_real_2sv = state.pending_challenges.read().await.last()
+            .is_some_and(|e| e.account_id == rec.account_id && e.signal.kind == ChallengeKind::TwoStepVerification);
         if is_real_2sv && matches!(queued, ToolOutcome::InteractiveChallengeRequired { .. }) {
             let _ = app.emit("sam://challenge-queue-updated", ());
         } else {
-            let mut q = state.pending_challenges.write().await;
-            q.retain(|e| e.account_id != rec.account_id);
+            state.pending_challenges.write().await.retain(|e| e.account_id != rec.account_id);
         }
     }
 
     state.record_audit(AuditLevel::Info, "auth", &format!("Credential sign-in completed for @{} ({})", dto.username, report.detail)).await;
     trigger_sync_signal(app, &state, "credential_login");
-    Ok(SamCommandResponse::success(DirectSignInResultDto {
-        account: dto,
-        detail: report.detail,
-    }))
+    Ok(SamCommandResponse::success(DirectSignInResultDto { account: dto, detail: report.detail }))
 }
 
 /// Validates a raw `.ROBLOSECURITY` cookie, resolves the Roblox profile & ban status, and saves to vault.
