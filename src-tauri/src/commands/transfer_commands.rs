@@ -1,7 +1,8 @@
 //! Typed Tauri IPC commands for 6-format portable account export & import with 5-OS native Save/Open dialogs.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Gate PathBuf import behind mobile cfg for zero desktop unused-import warnings.
 //! - 1.0.5 (2026-12-15): Delegate vault_export_accounts_with_dialog to unified 5-OS file_export_dialog::save_bytes_with_os_picker so iOS and Android open native OS save location pickers alongside Desktop.
 //! - 1.0.4 (2026-12-15): Add vault_import_accounts_bytes (32 MiB cap) so iOS and Android can import all 6 portable formats via native mobile file pickers.
 //! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after account export and import.
@@ -18,6 +19,7 @@ use sam_core::error::SamError;
 use sam_core::importers::{AccountTransferCodec, AccountTransferFormat};
 use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
 

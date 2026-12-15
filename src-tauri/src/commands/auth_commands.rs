@@ -4,8 +4,9 @@
 //! operators can sign in, re-bind HBA sessions, solve CAPTCHAs, and automatically capture fresh
 //! `.ROBLOSECURITY` + HBA P-256 + detected login method + companion cookies across all 5 OSes.
 //!
-//! @version 1.0.10
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-15): Use .and_then(AccountLoginSource::parse_loose) matching Option return type.
 //! - 1.0.10 (2026-12-15): Reuse shared prepare_account_hba_assets helper and keep module compact below 270 lines.
 //! - 1.0.9 (2026-12-15): Suppress login prefill when opening live authenticated accounts, attach login_method_observer script across Desktop and Mobile, and accept optional expected_login_source (e.g. Passkey launch).
 //! - 1.0.8 (2026-12-15): Pre-seed ECDSA P-256 HBA keypair in Desktop & Mobile WebViews, support rebind_hba mode, inject live cookies on Desktop browse, avoid aggressive pre-open demotion on transient errors, and capture companion cookies + session_ip_country.
@@ -115,7 +116,7 @@ pub async fn auth_open_isolated_webview(
     let companion_cookies = existing_rec.as_ref().map(|r| r.companion_cookies.clone()).unwrap_or_default();
     let prefill_username = if is_live { None } else { existing_rec.as_ref().map(|r| r.username.clone()).filter(|u| !u.trim().is_empty()) };
     let prefill_password = if is_live { None } else { existing_rec.as_ref().and_then(|r| r.password.as_ref()).map(|p| p.expose_secret().to_owned()) };
-    let expected_source = expected_login_source.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(AccountLoginSource::parse_loose);
+    let expected_source = expected_login_source.as_deref().map(str::trim).filter(|s| !s.is_empty()).and_then(AccountLoginSource::parse_loose);
     let observer_script = build_login_method_observer_script();
     let (hba_key_b64, hba_seed_script) = prepare_account_hba_assets(existing_rec.as_ref(), is_live);
 

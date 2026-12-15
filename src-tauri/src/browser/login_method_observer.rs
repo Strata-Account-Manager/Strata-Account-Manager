@@ -4,8 +4,9 @@
 //! authenticated via Passkey/WebAuthn, Email One-Time Code, Quick Login, or Password without
 //! touching or reading any credentials, cookies, or tokens.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Unwrap Option returned by AccountLoginSource::parse_loose cleanly.
 //! - 1.0.0 (2026-12-15): Initial login method observer script and resolution logic across Desktop and Mobile WebViews.
 
 use sam_core::account::AccountLoginSource;
@@ -91,11 +92,11 @@ pub fn resolve_browser_login_source(
     detected_slug: Option<&str>,
     fallback: Option<AccountLoginSource>,
 ) -> AccountLoginSource {
-    if let Some(slug) = detected_slug.map(str::trim).filter(|s| !s.is_empty()) {
-        let parsed = AccountLoginSource::parse_loose(slug);
-        if parsed != AccountLoginSource::BrowserInteractive {
-            return parsed;
-        }
+    if let Some(slug) = detected_slug.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(parsed) = AccountLoginSource::parse_loose(slug)
+        && parsed != AccountLoginSource::BrowserInteractive
+    {
+        return parsed;
     }
     if let Some(exp) = expected {
         return exp;
