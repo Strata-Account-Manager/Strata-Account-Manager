@@ -1,7 +1,8 @@
 //! Typed Tauri IPC commands for promoting profile-installed Chromium extensions and choosing custom browser binaries.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Use ConfigRegistry::set when persisting or clearing browser.external_chromium_path.
 //! - 1.0.0 (2026-12-16): Split profile extension scanning/import and custom Chromium picker from extension_commands.rs.
 
 use crate::browser::DetectedChromiumBrowser;
@@ -101,7 +102,7 @@ pub async fn extensions_pick_custom_browser(
         let detected = ChromiumBrowserDiscovery::inspect_path(&path, true);
         {
             let mut cfg = state.config.write().await;
-            if let Err(err) = cfg.set_value("browser.external_chromium_path", ConfigValue::String(path_str.clone())) {
+            if let Err(err) = cfg.set("browser.external_chromium_path", ConfigValue::String(path_str.clone())) {
                 return Ok(SamCommandResponse::failure(err));
             }
             if let Err(err) = cfg.save_toml_atomic(&state.data_dir.join("config.toml")) {
@@ -127,7 +128,7 @@ pub async fn extensions_clear_custom_browser(
 ) -> Result<SamCommandResponse<ExtensionsStatusDto>, ()> {
     {
         let mut cfg = state.config.write().await;
-        if let Err(err) = cfg.set_value("browser.external_chromium_path", ConfigValue::String(String::new())) {
+        if let Err(err) = cfg.set("browser.external_chromium_path", ConfigValue::String(String::new())) {
             return Ok(SamCommandResponse::failure(err));
         }
         if let Err(err) = cfg.save_toml_atomic(&state.data_dir.join("config.toml")) {

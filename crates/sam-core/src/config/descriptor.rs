@@ -1,7 +1,8 @@
 //! Typed configuration value and descriptor validation rules.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-16): Permit empty values for optional string configuration keys whose default value is empty.
 //! - 1.0.2 (2026-12-13): Normalize documentation comments for public release.
 //! - 1.0.1 (2026-12-13): Extract default_descriptors table into config/defaults.rs.
 //! - 1.0.0 (2026-12-13): Initial ConfigValue, ConfigDescriptor, and canonical SAM defaults.
@@ -111,7 +112,10 @@ impl ConfigDescriptor {
             }
         }
 
+        let allows_empty =
+            matches!(&self.default_value, ConfigValue::String(default) if default.is_empty());
         if let ConfigValue::String(text) = candidate
+            && !allows_empty
             && text.trim().is_empty()
         {
             return Err(SamError::config(format!(
