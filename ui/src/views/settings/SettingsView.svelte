@@ -1,7 +1,8 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.7
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-15): Keep normal Settings clean by showing Debug Lab exit button only while Debug Mode is active (activated via !debugmode activemode or --debug-mode).
   - 1.0.7 (2026-12-15): Hydrate saved Theme Preset on mount, add confirmation modal before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle.
   - 1.0.6 (2026-12-14): Adapt System Integration card cleanly per Desktop OS (Windows Registry & 773-Fix on Windows, native client channels & FLog Watcher on macOS and Linux/Sober).
   - 1.0.5 (2026-12-14): Clamp Settings grid cards and padding below 820px so SettingsView scrolls cleanly with zero horizontal clipping on iOS/Android.
@@ -198,14 +199,16 @@
       {/if}
       <div class="divider"></div>
       <p class="muted">Portable Data Folder: <code>{appStore.runtimeSummary?.data_dir ?? 'SAMData'}</code></p>
-      <div class="divider"></div>
-      <button
-        type="button"
-        class="btn ghost"
-        onclick={() => appStore.setDebugMode(!appStore.debugMode)}
-      >
-        {appStore.debugMode ? 'Disable Debug Lab Mode' : 'Enable Debug Lab Mode (Diagnostic Sandbox)'}
-      </button>
+      {#if appStore.debugMode}
+        <div class="divider"></div>
+        <button
+          type="button"
+          class="btn ghost"
+          onclick={() => appStore.triggerDebugModeReload(false)}
+        >
+          Exit Debug Lab Mode &amp; Reload
+        </button>
+      {/if}
     </article>
 
     <article class="card">

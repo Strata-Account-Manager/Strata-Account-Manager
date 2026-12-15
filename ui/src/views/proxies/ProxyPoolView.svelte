@@ -1,7 +1,8 @@
 <!--
   Per-Account Proxy Pool & Routing view with multi-format import, parallel health probing, and Non-VN filters.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Mark proxy import textarea data-no-persist to prevent credential leakage to localStorage and show toast feedback on proxy deletion.
   - 1.0.1 (2026-12-14): Make ProxyPoolView responsive below 820px with stacked import controls and touch-scrollable proxy table.
   - 1.0.0 (2026-12-13): Initial ProxyPoolView supporting HTTP/HTTPS/SOCKS4/SOCKS5 import, multi-check, and collision-safe assignment.
 -->
@@ -76,6 +77,7 @@
     <textarea
       rows="3"
       bind:value={importText}
+      data-no-persist="true"
       placeholder="Paste proxies (socks5://user:pass@host:port, host:port:user:pass, [::1]:1080) — lines starting with # are ignored…"
     ></textarea>
     <button type="button" class="btn ghost" onclick={importProxies}>{EN.proxies.importButton}</button>
@@ -125,6 +127,7 @@
                 onclick={async () => {
                   await samApi.proxyDelete(p.id);
                   await appStore.refreshProxies();
+                  appStore.pushToast('info', `Removed proxy "${p.name}".`);
                 }}
               >
                 Remove

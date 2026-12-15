@@ -3,8 +3,9 @@
   Provides safe Snapshot/Restore, Account Live <-> Die State Simulator + Round-Trip Invariant
   Verifier, Fast Unpair / Remote Disconnect Simulator, 7-Method 2FA Modal Stress Tester,
   Full Non-Destructive Diagnostics Runner, and Live Viewport / IPC Telemetry.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-15): Reload cleanly to standard mode on Exit Debug Mode and note the cross-OS !debugmode activemode/deactivemode credential trigger.
   - 1.0.0 (2026-12-15): Initial SAM Debug Lab interactive diagnostic view for Desktop, iOS, and Android.
 -->
 <script lang="ts">
@@ -289,8 +290,8 @@
       <button type="button" class="lab-btn amber" disabled={!appStore.debugHasSnapshot} onclick={restoreSnapshot}>
         Restore Snapshot ({appStore.debugSnapshotCount})
       </button>
-      <button type="button" class="lab-btn danger" onclick={() => appStore.setDebugMode(false)}>
-        Exit Debug Mode
+      <button type="button" class="lab-btn danger" onclick={() => appStore.triggerDebugModeReload(false)}>
+        Exit Debug Mode &amp; Reload
       </button>
     </div>
   </header>

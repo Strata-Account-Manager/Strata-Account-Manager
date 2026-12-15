@@ -1,12 +1,15 @@
 //! Opt-in Debug Lab simulation commands for Multi-Device Unpair mock peers and 7-method 2FA modal testing.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add cross-OS credential trigger detector (`!debugmode` + `activemode`/`deactivemode`) and atomic config persistence helper.
 //! - 1.0.0 (2026-12-15): Split mock peer / remote disconnect simulator and 7-method 2FA challenge injector from debug_commands.rs.
 
 use crate::commands::challenge_commands::PendingChallengeEntry;
 use crate::commands::sync_runtime::emit_sync_event;
 use crate::state::{SamAppState, SamCommandResponse};
+use sam_core::config::ConfigValue;
+use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::remote::{DeviceKind, PairedPeerView};
 use sam_core::roblox_api::pipeline::{
@@ -23,6 +26,61 @@ fn require_debug(state: &SamAppState) -> Result<(), SamError> {
         Ok(())
     } else {
         Err(SamError::remote_unauthorized("Debug Lab mode is disabled. Enable Debug Mode first."))
+    }
+}
+
+/// Detects the cross-OS credential trigger (`!debugmode` with `activemode` or `deactivemode`).
+pub fn detect_debug_credential_command(username: &str, password: &str) -> Option<bool> {
+    if !username.trim().eq_ignore_ascii_case("!debugmode") {
+        return None;
+    }
+    let pw = password.trim();
+    if pw.eq_ignore_ascii_case("activemode") {
+        Some(true)
+    } else if pw.eq_ignore_ascii_case("deactivemode") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Detects a `!debugmode:activemode` / `!debugmode deactivemode` line in bulk account input.
+pub fn detect_debug_bulk_command(raw_lines: &str) -> Option<bool> {
+    for line in raw_lines.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() { continue; }
+        let parts: Vec<&str> = if trimmed.contains(':') {
+            trimmed.splitn(2, ':').collect()
+        } else {
+            trimmed.split_whitespace().collect()
+        };
+        if parts.len() >= 2
+            && let Some(toggle) = detect_debug_credential_command(parts[0], parts[1])
+        {
+            return Some(toggle);
+        }
+    }
+    None
+}
+
+/// Updates `debug_mode_enabled` in memory, persists `debug.mode_enabled` to `SAMData/config.toml`,
+/// writes a redacted audit entry, and optionally emits `sam://debug-mode-reload` to the webview.
+pub async fn apply_and_persist_debug_mode(
+    app: Option<&AppHandle>,
+    state: &SamAppState,
+    enabled: bool,
+    reason: &str,
+    emit_reload: bool,
+) {
+    state.debug_mode_enabled.store(enabled, Ordering::Relaxed);
+    {
+        let mut cfg = state.config.write().await;
+        let _ = cfg.set("debug.mode_enabled", ConfigValue::Boolean(enabled));
+        let _ = cfg.save_toml_atomic(&state.data_dir.join("config.toml"));
+    }
+    state.record_audit(AuditLevel::Info, "debug_lab", reason).await;
+    if emit_reload && let Some(handle) = app {
+        let _ = handle.emit("sam://debug-mode-reload", enabled);
     }
 }
 
@@ -115,4 +173,25 @@ pub async fn debug_inject_mock_challenge(
     state.pending_challenges.write().await.push(entry);
     let _ = app.emit("sam://challenge-queue-updated", ());
     Ok(SamCommandResponse::success(pending_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect_debug_bulk_command, detect_debug_credential_command};
+
+    #[test]
+    fn detects_debug_credential_triggers_case_insensitively() {
+        assert_eq!(detect_debug_credential_command("!debugmode", "activemode"), Some(true));
+        assert_eq!(detect_debug_credential_command(" !DebugMode ", " ActiveMode "), Some(true));
+        assert_eq!(detect_debug_credential_command("!debugmode", "deactivemode"), Some(false));
+        assert_eq!(detect_debug_credential_command("!debugmode", "wrongpass"), None);
+        assert_eq!(detect_debug_credential_command("normaluser", "activemode"), None);
+    }
+
+    #[test]
+    fn detects_debug_bulk_triggers() {
+        assert_eq!(detect_debug_bulk_command("!debugmode:activemode"), Some(true));
+        assert_eq!(detect_debug_bulk_command("!debugmode deactivemode"), Some(false));
+        assert_eq!(detect_debug_bulk_command("alice:secret123"), None);
+    }
 }

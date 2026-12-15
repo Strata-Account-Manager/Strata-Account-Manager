@@ -1,8 +1,9 @@
 <!--
   Multi-Device E2E Sync workspace (Phone-PC, Phone-Phone, PC-PC) with same-LAN pairing,
   Two-Way / directional One-Way sync selection, cross-network E2E relay fallback, and unpair controls.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-15): Use cross-platform copyTextToClipboard helper for pairing code JSON copy reliability across all desktop WebViews.
   - 1.0.5 (2026-12-15): Add native confirmation modal for Unpair, Unpair All, and Confirm Peer Disconnect, display dedicated DisconnectedByPeer alert cards with timestamps, and show Recent Disconnects history with Dismiss.
   - 1.0.4 (2026-12-14): Subscribe to live sync events + Host offer auto-refresh so both devices update instantly, auto-extract PIN without manual typing, add symmetric 2-sided direction propagation + Flip button, and display offline sync error badges.
   - 1.0.3 (2026-12-14): Auto-extract 6-digit PIN when pasting a Pairing Offer JSON and explain automatic firewall-proof P2P QUIC pairing fallback.
@@ -19,6 +20,7 @@
     type SyncMode,
   } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
+  import { copyTextToClipboard } from '../../lib/utils/clipboard';
 
   interface Props {
     compact?: boolean;
@@ -114,12 +116,8 @@
 
   async function copyOfferJson() {
     if (!hostOffer) return;
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(hostOffer));
-      appStore.pushToast('info', 'Copied pairing code JSON to clipboard.');
-    } catch {
-      appStore.pushToast('warn', 'Could not write to clipboard.');
-    }
+    const copied = await copyTextToClipboard(JSON.stringify(hostOffer));
+    appStore.pushToast(copied ? 'info' : 'warn', copied ? 'Copied pairing code JSON to clipboard.' : 'Could not write to clipboard.');
   }
 
   function handleOfferPaste() {

@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.8
+ * @version 1.0.9
  * Changelog:
+ * - 1.0.9 (2026-12-15): Add zero-flash persisted Debug Mode boot hint, cross-OS triggerDebugModeReload() with fullscreen transition overlay, and sam://debug-mode-reload listener.
  * - 1.0.8 (2026-12-15): Add native ConfirmActionModal state, opt-in Debug Lab state & event log, disconnectedPeerCount badge tracking, non-blocking startup Geo-IP check, mobile-optimized hydrateAll, and disconnected_by_peer / challenge-queue-updated listeners.
  * - 1.0.7 (2026-12-14): Add vietnamPendingUses counter for bounded single-batch VietnamLoginGuard override grants.
  * - 1.0.6 (2026-12-14): Add persistent Quick Login controller (survives tab/app switches with auto-refresh & retry), global 2FA challengeQueue, unlocked openAccountBrowser helper, multi-account copyBatchWithGuard, and sam://browser-cookie-captured listener.
@@ -162,11 +163,12 @@ class SamAppStore {
   confirmDialog = $state<ConfirmDialogRequest | null>(null);
   private confirmResolver: ((accepted: boolean) => void) | null = null;
 
-  // Opt-in Debug Lab state (OFF by default in standard mode)
-  debugMode = $state(false);
+  // Opt-in Debug Lab state (OFF by default in standard mode; verified against Rust in hydrateAll)
+  debugMode = $state(readUiPref('debugMode', '0') === '1');
   debugHasSnapshot = $state(false);
   debugSnapshotCount = $state(0);
   debugEvents = $state<DebugEventLogEntry[]>([]);
+  reloadingMessage = $state<string | null>(null);
 
   // Persistent Quick Login session state (survives tab/app switches on Desktop & Mobile)
   quickLoginCode = $state('');
@@ -264,6 +266,7 @@ class SamAppStore {
     const res = await samApi.debugGetMode();
     if (res.ok && res.data) {
       this.debugMode = res.data.enabled;
+      writeUiPref('debugMode', res.data.enabled ? '1' : '0');
       this.debugHasSnapshot = res.data.has_vault_snapshot;
       this.debugSnapshotCount = res.data.snapshot_account_count;
       setIpcTelemetryEnabled(res.data.enabled);
@@ -274,6 +277,7 @@ class SamAppStore {
     const res = await samApi.debugSetMode(enabled);
     if (res.ok && res.data) {
       this.debugMode = res.data.enabled;
+      writeUiPref('debugMode', res.data.enabled ? '1' : '0');
       this.debugHasSnapshot = res.data.has_vault_snapshot;
       this.debugSnapshotCount = res.data.snapshot_account_count;
       setIpcTelemetryEnabled(res.data.enabled);
@@ -285,6 +289,24 @@ class SamAppStore {
         if (this.activeTab === 'debug') this.activeTab = 'accounts';
         this.pushToast('info', 'Exited Debug Lab Mode.');
       }
+    }
+  }
+
+  async triggerDebugModeReload(enabled: boolean, skipBackendPersist = false): Promise<void> {
+    if (!skipBackendPersist) {
+      await samApi.debugSetMode(enabled);
+    }
+    this.debugMode = enabled;
+    writeUiPref('debugMode', enabled ? '1' : '0');
+    setIpcTelemetryEnabled(enabled);
+    this.activeTab = enabled ? 'debug' : 'accounts';
+    this.reloadingMessage = enabled
+      ? 'Entering SAM Debug Lab Mode — Reloading application…'
+      : 'Returning to Standard Mode — Reloading application…';
+    if (typeof window !== 'undefined') {
+      setTimeout(() => {
+        window.location.reload();
+      }, 240);
     }
   }
 
@@ -319,9 +341,13 @@ class SamAppStore {
     if (proxiesRes.ok && proxiesRes.data) this.proxies = proxiesRes.data;
     if (dbgRes.ok && dbgRes.data) {
       this.debugMode = dbgRes.data.enabled;
+      writeUiPref('debugMode', dbgRes.data.enabled ? '1' : '0');
       this.debugHasSnapshot = dbgRes.data.has_vault_snapshot;
       this.debugSnapshotCount = dbgRes.data.snapshot_account_count;
       setIpcTelemetryEnabled(dbgRes.data.enabled);
+      if (!dbgRes.data.enabled && this.activeTab === 'debug') {
+        this.activeTab = 'accounts';
+      }
     }
     if (syncRes.ok && syncRes.data) {
       this.disconnectedPeerCount = syncRes.data.peers.filter((p) => p.peer_status === 'disconnected_by_peer').length;
@@ -397,6 +423,12 @@ class SamAppStore {
       await listen('sam://challenge-queue-updated', () => {
         this.recordDebugEvent('sam://challenge-queue-updated', 'Interactive 2FA challenge queued');
         void this.refreshChallengeQueue();
+      });
+      await listen<boolean>('sam://debug-mode-reload', (event) => {
+        const enable = Boolean(event.payload);
+        if (!this.reloadingMessage) {
+          void this.triggerDebugModeReload(enable, true);
+        }
       });
       await listen<{ account_id: string; username: string }>(
         'sam://browser-cookie-captured',

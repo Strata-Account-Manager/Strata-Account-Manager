@@ -1,7 +1,8 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Register debug.mode_enabled boolean key (default false) so Debug Lab state persists cleanly across reloads and restarts on all 5 OSes.
 //! - 1.0.5 (2026-12-14): Register background continuous cookie refresh defaults (6h interval, 20-day threshold, enabled by default).
 //! - 1.0.4 (2026-12-14): Register launch.multi_instance_enabled and launch.cookies_773_lock_enabled for persistent desktop state in SAMData/config.toml.
 //! - 1.0.3 (2026-12-14): Register roblox.inventory_base_url and launcher log-watcher persistence flags.
@@ -281,6 +282,11 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             5_242_880,
             65_536,
             104_857_600,
+        ),
+        bool_desc(
+            "debug.mode_enabled",
+            "Persists opt-in SAM Debug Lab Mode activation across reloads and restarts.",
+            false,
         ),
     ]
 }

@@ -1,8 +1,9 @@
 <!--
   Dedicated Native Mobile Application Shell for iOS (iPhone SE to Pro Max, iPad) and Android (Compact to Tablet).
   Uses a single guaranteed touch-scrollable `<main class="mob-scroll">` container so iOS WKWebView never locks scrolling.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Reload cleanly to standard mode from Mobile Debug Lab top ribbon Exit button.
   - 1.0.2 (2026-12-15): Route opt-in DebugLabView and render distinct amber Debug Lab ribbon on mobile when Debug Mode is active.
   - 1.0.1 (2026-12-14): Auto-hide bottom tab bar when Android soft keyboard opens and add Android Material 3 edge-to-edge padding & 48dp touch target polish (keeping iOS untouched).
   - 1.0.0 (2026-12-14): Initial MobileAppShell isolating mobile navigation, safe-areas, and mobile-native views from Desktop.
@@ -31,7 +32,7 @@
       <span><strong>DEBUG LAB</strong></span>
       <div class="strip-btns">
         <button type="button" onclick={() => (appStore.activeTab = 'debug')}>Open Lab</button>
-        <button type="button" class="exit" onclick={() => appStore.setDebugMode(false)}>Exit</button>
+        <button type="button" class="exit" onclick={() => appStore.triggerDebugModeReload(false)}>Exit</button>
       </div>
     </div>
   {/if}

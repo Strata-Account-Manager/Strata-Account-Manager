@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-15): Show Debug Lab exit button in Mobile Settings only when Debug Mode is active (entered via !debugmode activemode).
   - 1.0.1 (2026-12-15): Hydrate saved Theme Preset on mount, require confirmation before Clean Banned Accounts, and add opt-in Debug Lab Mode toggle for iOS & Android.
   - 1.0.0 (2026-12-14): Initial MobileSettingsView removing Windows/desktop-only settings and adding Android Multi-Instance package slot management.
 -->
@@ -123,9 +124,11 @@
       <button type="button" class="btn ghost" onclick={cleanBannedAccounts}>
         Clean Banned Accounts
       </button>
-      <button type="button" class="btn ghost" onclick={() => appStore.setDebugMode(!appStore.debugMode)}>
-        {appStore.debugMode ? 'Disable Debug Lab Mode' : 'Enable Debug Lab Mode'}
-      </button>
+      {#if appStore.debugMode}
+        <button type="button" class="btn ghost" onclick={() => appStore.triggerDebugModeReload(false)}>
+          Exit Debug Lab Mode &amp; Reload
+        </button>
+      {/if}
     </div>
   </article>
 

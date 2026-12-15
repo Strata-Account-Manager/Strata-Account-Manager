@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode credential & bulk triggers across all 5 OSes with automatic app reload, wrap credential login in Enter-submittable form, prevent localStorage draft leakage on sensitive fields, hide desktop-only external Chromium card on native mobile, and use theme-aware backgrounds.
   - 1.0.5 (2026-12-14): Bind Quick Login to persistent appStore controller (survives tab/app switches with auto-refresh & retry), unlock Browser account selector for all account states, and document 4-column user:pass:totp:cookie import.
   - 1.0.4 (2026-12-14): Collapse multi-column auth grids to single column below 820px for clean mobile usability without horizontal overflow.
   - 1.0.3 (2026-12-14): Filter Outbound Quick Login and Browser account selectors strictly to authenticated live accounts with valid cookies.
@@ -13,6 +14,7 @@
   import { samApi } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { isAccountOperational } from '../../lib/utils/clipboard';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   let liveAccounts = $derived(appStore.accounts.filter(isAccountOperational));
 
@@ -62,7 +64,36 @@
     return false;
   }
 
+  function detectDebugTrigger(user: string, pass: string): boolean | null {
+    if (user.trim().toLowerCase() !== '!debugmode') return null;
+    const p = pass.trim().toLowerCase();
+    if (p === 'activemode') return true;
+    if (p === 'deactivemode') return false;
+    return null;
+  }
+
+  function detectBulkDebugTrigger(raw: string): boolean | null {
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.includes(':') ? trimmed.split(':', 2) : trimmed.split(/\s+/);
+      if (parts.length >= 2) {
+        const res = detectDebugTrigger(parts[0], parts[1]);
+        if (res !== null) return res;
+      }
+    }
+    return null;
+  }
+
   async function submitCredentials(overrideTokenId?: string) {
+    const debugToggle = detectDebugTrigger(username, password);
+    if (debugToggle !== null) {
+      username = '';
+      password = '';
+      totpSecret = '';
+      await appStore.triggerDebugModeReload(debugToggle);
+      return;
+    }
     if (!(await ensureUnlocked())) return;
     if (!username.trim() || !password) {
       appStore.pushToast('warn', 'Enter both username and password.');
@@ -198,8 +229,14 @@
   }
 
   async function importBulk() {
-    if (!(await ensureUnlocked())) return;
     if (!bulkLines.trim()) return;
+    const debugToggle = detectBulkDebugTrigger(bulkLines);
+    if (debugToggle !== null) {
+      bulkLines = '';
+      await appStore.triggerDebugModeReload(debugToggle);
+      return;
+    }
+    if (!(await ensureUnlocked())) return;
     const res = await samApi.vaultAddAccountsBulk(bulkLines, bulkGroup);
     if (res.ok && res.data !== null) {
       bulkLines = '';
@@ -272,21 +309,45 @@
   <div class="workspace-card">
     {#if activeMethod === 'credentials'}
       <div class="panel-grid">
-        <div class="form-col">
+        <form
+          class="form-col"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void submitCredentials();
+          }}
+        >
           <h2>Sign In With Username &amp; Password</h2>
           <p class="sub">Supports automatic RFC 6238 TOTP / static 6-digit 2FA solving and enables password-dependent tools such as Copy Password and Change Password.</p>
           <label class="field-label">
             <span>Username</span>
-            <input class="input" type="text" bind:value={username} placeholder="Roblox username" />
+            <input
+              class="input"
+              type="text"
+              bind:value={username}
+              placeholder="Roblox username"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              data-no-persist="true"
+            />
           </label>
           <label class="field-label">
             <span>Password</span>
-            <input class="input" type="password" bind:value={password} placeholder="Account password" />
+            <input
+              class="input"
+              type="password"
+              bind:value={password}
+              placeholder="Account password"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              data-no-persist="true"
+            />
           </label>
           <div class="two-col">
             <label class="field-label">
               <span>2FA TOTP Secret or 6-Digit Code (Optional)</span>
-              <input class="input" type="text" bind:value={totpSecret} placeholder="JBSW Y3DP… or 123456" />
+              <input class="input" type="text" bind:value={totpSecret} placeholder="JBSW Y3DP… or 123456" data-no-persist="true" />
             </label>
             <label class="field-label">
               <span>Target Group</span>
@@ -297,10 +358,10 @@
             <input type="checkbox" bind:checked={savePassword} />
             <span>Store password inside encrypted vault (required for Copy Password &amp; auto cookie recovery)</span>
           </label>
-          <button type="button" class="btn primary" disabled={busy} onclick={() => submitCredentials()}>
+          <button type="submit" class="btn primary" disabled={busy}>
             {busy ? 'Authenticating…' : 'Sign In & Save to Vault'}
           </button>
-        </div>
+        </form>
         <aside class="info-col">
           <h3>Credential Security</h3>
           <ul>
@@ -318,7 +379,7 @@
           <p class="sub">Instantly verifies user profile and ban status via Roblox API without touching a browser.</p>
           <label class="field-label">
             <span>.ROBLOSECURITY Token</span>
-            <textarea class="area" rows="4" bind:value={rawCookie} placeholder="_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
+            <textarea class="area" rows="4" bind:value={rawCookie} placeholder="_|WARNING:-DO-NOT-SHARE-THIS..." data-no-persist="true"></textarea>
           </label>
           <div class="two-col">
             <label class="field-label">
@@ -416,20 +477,22 @@
           </button>
         </div>
 
-        <div class="sub-card">
-          <h2>External Chromium &amp; CRX2/CRX3 Extension Sync</h2>
-          <p class="sub">Launch Chrome, Edge, or Brave with isolated <code>--user-data-dir</code> and 1-to-1 synced extensions from <code>SAMData/Extensions/</code> (syncs storage safely only after browser exit).</p>
-          <select class="input" bind:value={selectedChromium}>
-            <option value="">Auto-detect installed Chrome / Edge / Brave ({appStore.externalBrowsers.length} found)</option>
-            {#each appStore.externalBrowsers as b}
-              <option value={b}>{b}</option>
-            {/each}
-          </select>
-          <div class="btn-row">
-            <button type="button" class="btn primary" onclick={launchExternalBrowser}>Launch External Browser</button>
-            <button type="button" class="btn ghost" onclick={syncExtensionsNow}>Sync Extensions Folder</button>
+        {#if !deviceProfile.isNativeMobile}
+          <div class="sub-card">
+            <h2>External Chromium &amp; CRX2/CRX3 Extension Sync</h2>
+            <p class="sub">Launch Chrome, Edge, or Brave with isolated <code>--user-data-dir</code> and 1-to-1 synced extensions from <code>SAMData/Extensions/</code> (syncs storage safely only after browser exit).</p>
+            <select class="input" bind:value={selectedChromium}>
+              <option value="">Auto-detect installed Chrome / Edge / Brave ({appStore.externalBrowsers.length} found)</option>
+              {#each appStore.externalBrowsers as b}
+                <option value={b}>{b}</option>
+              {/each}
+            </select>
+            <div class="btn-row">
+              <button type="button" class="btn primary" onclick={launchExternalBrowser}>Launch External Browser</button>
+              <button type="button" class="btn ghost" onclick={syncExtensionsNow}>Sync Extensions Folder</button>
+            </div>
           </div>
-        </div>
+        {/if}
       </div>
 
     {:else}
@@ -438,7 +501,7 @@
           <h2>Multi-Format Bulk Paste</h2>
           <p class="sub">Automatically recognizes <code>user:pass</code>, <code>user:pass:totp</code>, <code>user:pass:totp:cookie</code>, <code>user:pass::cookie</code>, <code>user:cookie</code>, and raw cookies (1 per line).</p>
           <input class="input" type="text" bind:value={bulkGroup} placeholder="Group (e.g. 001 Main)" />
-          <textarea class="area" rows="5" bind:value={bulkLines} placeholder="Paste lines here…"></textarea>
+          <textarea class="area" rows="5" bind:value={bulkLines} placeholder="Paste lines here…" data-no-persist="true"></textarea>
           <button type="button" class="btn primary" onclick={importBulk}>Parse &amp; Save Accounts</button>
         </div>
 
@@ -446,7 +509,7 @@
           <h2>1-Click Legacy Migration</h2>
           <p class="sub">Import <code>AccountData.json</code> (Password SHA-512+Argon2+XSalsa20, Windows DPAPI 56B entropy, or Plain) or JSON bundles.</p>
           <input class="input" type="text" bind:value={ramPath} placeholder="Path to legacy AccountData.json" />
-          <input class="input" type="password" bind:value={ramPassword} placeholder="Legacy password (leave blank for DPAPI / Plain)" />
+          <input class="input" type="password" bind:value={ramPassword} placeholder="Legacy password (leave blank for DPAPI / Plain)" data-no-persist="true" />
           <button type="button" class="btn ghost" onclick={importLegacyRam}>Import Legacy AccountData.json</button>
 
           <div class="divider"></div>
@@ -570,7 +633,7 @@
     padding: 10px 12px;
     border-radius: 12px;
     border: 1px solid var(--sam-border-strong);
-    background: #08090e;
+    background: var(--sam-bg);
     color: var(--sam-ink);
     font-size: 13px;
     outline: none;
@@ -603,7 +666,7 @@
   .code-box {
     padding: 18px;
     border-radius: 14px;
-    background: #08090e;
+    background: var(--sam-bg);
     border: 1px solid rgba(127, 178, 255, 0.35);
     text-align: center;
     display: flex;

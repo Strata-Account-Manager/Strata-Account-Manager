@@ -1,13 +1,15 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode lines in bulk account import so debug triggers reload cleanly and are never stored in vault.samv.
 //! - 1.0.5 (2026-12-14): Trigger instant multi-device sync signals after account bulk-add, metadata edit, delete, and legacy/external imports.
 //! - 1.0.4 (2026-12-14): Record deleted account tombstones in `DeviceSyncEngine` so two-way multi-device sync propagates deletions cleanly.
 //! - 1.0.3 (2026-12-13): Replace deterministic path-hash DEK fallback with random 32-byte CSPRNG DEK sealed via Windows DPAPI (vault.key.dpapi).
 //! - 1.0.2 (2026-12-13): Align AccountInputParser::parse_lines, LegacyRamJsonAndIniImporter::import_account_data, and ExternalJsonBundleImporter::import calls.
 //! - 1.0.0 (2026-12-13): Initial vault_commands exposing secret-free AccountViewDto, bulk parser, and legacy importers.
 
+use crate::commands::debug_sim_commands::{apply_and_persist_debug_mode, detect_debug_bulk_command};
 use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::vault_dto::{
     AccountViewDto, UpdateAccountMetaInput, VaultStatusDto, load_or_create_os_sealed_dek,
@@ -104,6 +106,15 @@ pub async fn vault_add_accounts_bulk(
     raw_lines: String,
     default_group: Option<String>,
 ) -> Result<SamCommandResponse<usize>, ()> {
+    if let Some(enable_debug) = detect_debug_bulk_command(&raw_lines) {
+        let msg = if enable_debug {
+            "Activated SAM Debug Lab Mode via bulk account trigger"
+        } else {
+            "Deactivated SAM Debug Lab Mode via bulk account trigger"
+        };
+        apply_and_persist_debug_mode(Some(&app), &state, enable_debug, msg, true).await;
+        return Ok(SamCommandResponse::success(0));
+    }
     let store = match state.require_vault().await { Ok(s) => s, Err(err) => return Ok(SamCommandResponse::failure(err)) };
     let parsed = AccountInputParser::parse_lines(&raw_lines);
     let mut added = 0usize;

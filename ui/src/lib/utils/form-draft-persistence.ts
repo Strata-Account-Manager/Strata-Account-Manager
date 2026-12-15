@@ -6,8 +6,9 @@
  * Strictly enforces zero-leak hygiene: passwords, .ROBLOSECURITY cookies, TOTP secrets,
  * proxy credentials, pairing JSONs, and one-time PINs are NEVER written to localStorage.
  *
- * @version 1.0.1
+ * @version 1.0.2
  * Changelog:
+ * - 1.0.2 (2026-12-15): Never persist !debugmode commands or proxy/account credential lines into localStorage drafts.
  * - 1.0.1 (2026-12-14): Check `.disabled` on `HTMLSelectElement` separately from `.readOnly` on text inputs/textareas.
  * - 1.0.0 (2026-12-14): Initial cross-OS auto-draft persistence engine with MutationObserver restore and strict secret redaction filter.
  */
@@ -19,7 +20,7 @@ const SENSITIVE_HINT_RE =
   /password|passwd|cookie|roblosecurity|totp|2fa|secret|master|bearer|token|pin|pairing\s*code|user:pass|credentials|recovery|private\s*key/i;
 
 const SECRET_VALUE_RE =
-  /_\|WARNING:-DO-NOT-SHARE-THIS|ROBLOSECURITY|:\/\/[^/\s:@]+:[^/\s@]+@|"host_public_key_b64"|"one_time_pin"/i;
+  /_\|WARNING:-DO-NOT-SHARE-THIS|ROBLOSECURITY|:\/\/[^/\s:@]+:[^/\s@]+@|"host_public_key_b64"|"one_time_pin"|^\s*!debugmode\b/i;
 
 type DraftField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 

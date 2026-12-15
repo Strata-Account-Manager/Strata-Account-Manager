@@ -1,7 +1,8 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-15): Hydrate persisted debug.mode_enabled flag from SAMData/config.toml alongside CLI/env triggers across all 5 OSes.
 //! - 1.0.7 (2026-12-15): Share reusable DeviceSyncClient across commands/runtime and hold opt-in debug_mode_enabled flag + debug_vault_snapshot for Debug Lab.
 //! - 1.0.6 (2026-12-14): Hold global interactive 2FA pending_challenges queue and maintenance_shutdown token in SamAppState.
 //! - 1.0.5 (2026-12-14): Hold `DeviceSyncRuntimeHandles` (LAN server + Iroh P2P QUIC node + cancellation) cleanly in a single field.
@@ -192,9 +193,10 @@ impl SamAppState {
             }
         }
 
-        let debug_env = std::env::var("SAM_DEBUG_MODE")
-            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
-            .unwrap_or(false)
+        let debug_env = config_val.get_bool("debug.mode_enabled").unwrap_or(false)
+            || std::env::var("SAM_DEBUG_MODE")
+                .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+                .unwrap_or(false)
             || std::env::args().any(|a| a == "--debug-mode" || a == "--debug");
 
         Ok(Self {

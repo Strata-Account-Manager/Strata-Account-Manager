@@ -1,7 +1,8 @@
 <!--
   Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Surface SAM Debug Lab navigation & reload-exit entries in Command Palette exclusively when Debug Mode is active.
   - 1.0.2 (2026-12-14): Update Tools Studio description to reflect all 25 built-in account tools.
   - 1.0.1 (2026-12-14): Add Sign In & Import tab and open ToolExecutionModal directly when picking a tool.
   - 1.0.0 (2026-12-13): Initial CommandPalette overlay.
@@ -42,7 +43,13 @@
         close();
       },
     }));
-    const all = [...baseEntries, ...toolEntries];
+    const debugEntries: PaletteEntry[] = appStore.debugMode
+      ? [
+          { id: 'nav-debug', label: 'SAM Debug Lab', detail: 'Open Live <-> Die Simulator, Unpair Lab & Diagnostics', run: () => go('debug') },
+          { id: 'act-debug-exit', label: 'Exit Debug Mode & Reload', detail: 'Return SAM to standard user mode', run: () => { close(); void appStore.triggerDebugModeReload(false); } },
+        ]
+      : [];
+    const all = [...debugEntries, ...baseEntries, ...toolEntries];
     if (!q) return all.slice(0, 12);
     return all
       .filter((e) => e.label.toLowerCase().includes(q) || e.detail.toLowerCase().includes(q))

@@ -4,11 +4,13 @@
 //! All simulation mutations require `debug_mode_enabled == true`, support 1-click vault snapshot &
 //! rollback, and never expose raw `.ROBLOSECURITY` cookies, passwords, or TOTP secrets.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Persist debug.mode_enabled to SAMData/config.toml via apply_and_persist_debug_mode so reloads and restarts stay consistent on all 5 OSes.
 //! - 1.0.1 (2026-12-15): Delegate mock peer & 2FA challenge simulation commands to debug_sim_commands.rs.
 //! - 1.0.0 (2026-12-15): Initial Debug Lab backend commands (mode toggle, vault snapshot/restore, Live <-> Die simulator + round-trip verifier).
 
+use crate::commands::debug_sim_commands::apply_and_persist_debug_mode;
 use crate::commands::sync_runtime::trigger_sync_signal;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
@@ -84,20 +86,14 @@ pub async fn debug_get_mode(
     }))
 }
 
-/// Enables or disables Debug Lab mode at runtime across all 5 OSes.
+/// Enables or disables Debug Lab mode at runtime and persists the flag across all 5 OSes.
 #[tauri::command]
 pub async fn debug_set_mode(
     state: State<'_, SamAppState>,
     enabled: bool,
 ) -> Result<SamCommandResponse<DebugModeStatusDto>, ()> {
-    state.debug_mode_enabled.store(enabled, Ordering::Relaxed);
-    state
-        .record_audit(
-            AuditLevel::Info,
-            "debug_lab",
-            if enabled { "Enabled SAM Debug Lab Mode" } else { "Exited SAM Debug Lab Mode" },
-        )
-        .await;
+    let reason = if enabled { "Enabled SAM Debug Lab Mode" } else { "Exited SAM Debug Lab Mode" };
+    apply_and_persist_debug_mode(None, &state, enabled, reason, false).await;
     debug_get_mode(state).await
 }
 
