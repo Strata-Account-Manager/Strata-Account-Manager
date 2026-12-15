@@ -1,7 +1,8 @@
 //! Two-phase session authenticator supporting cookie verification and automatic credential re-login.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add Origin header on password login and initialize/stamp last_used_utc on fresh authentication.
 //! - 1.0.2 (2026-12-14): Keep read-only cookie health checks unblocked by VietnamLoginGuard, reserve PasswordLogin guard for actual re-login, and always apply initial expired status to account before re-login errors.
 //! - 1.0.1 (2026-12-14): Add Referer header and parse Roblox login errors[0].code on HTTP 400/403 responses.
 //! - 1.0.0 (2026-12-13): Initial SessionAuthenticator preserving login_source and recovering expired cookies via UserPass+TOTP.
@@ -82,6 +83,8 @@ impl SessionAuthenticator {
         req.login_touchpoint = Some(LoginTouchpoint::PasswordLogin);
         req.vietnam_override = vn_override;
         req.extra_headers
+            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+        req.extra_headers
             .push(("Referer".to_owned(), "https://www.roblox.com/login".to_owned()));
         req.json_body = Some(json!({
             "ctype": "Username",
@@ -157,6 +160,7 @@ impl SessionAuthenticator {
         })?;
         account.security_token = Some(fresh_cookie);
         account.login_source = AccountLoginSource::UserPass;
+        account.last_used_utc = Some(Utc::now());
 
         if let Ok(env) = serde_json::from_str::<LoginUserEnvelope>(&resp.body)
             && let Some(user) = env.user
@@ -208,7 +212,11 @@ impl SessionAuthenticator {
 fn apply_health_report(account: &mut AccountRecord, report: &AccountHealthReport) {
     account.status = report.status;
     account.status_detail = report.detail.clone();
-    account.last_checked_utc = Some(Utc::now());
+    let now = Utc::now();
+    account.last_checked_utc = Some(now);
+    if report.status == AccountHealthStatus::Valid && account.last_used_utc.is_none() {
+        account.last_used_utc = Some(now);
+    }
     if let Some(profile) = &report.profile {
         account.user_id = Some(profile.user_id);
         account.username = profile.username.clone();

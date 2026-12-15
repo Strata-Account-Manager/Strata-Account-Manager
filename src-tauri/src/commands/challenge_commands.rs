@@ -1,11 +1,12 @@
-//! Typed Tauri commands for the global interactive 2FA / Challenge Queue & Tool Replay system.
+//! Typed Tauri commands for the global interactive 2FA / Challenge Queue & Live Session Replay.
 //!
-//! Enables ANY tool (Change Password, Buy/Create Gamepass, Add Mail, etc.) to pause on a Roblox
-//! 2SV/challenge, display the exact methods enabled on that account (`@username` + `display_name`),
-//! verify user input, call `/challenge/v1/continue`, and automatically replay the original tool.
+//! Keeps a dedicated live HTTP session (`LiveChallengeSession`: keep-alive connection pool,
+//! accumulated Roblox session/WAF cookies, and resolved proxy transport) pinned to each open
+//! challenge prompt until verification succeeds or the user dismisses the modal.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Pin LiveChallengeSession inside PendingChallengeEntry across send_code, verify_and_continue, and tool replay; keep session open on code retry; queue chained 2nd challenges; expose challenge_refresh and live connection metadata.
 //! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.0 (2026-12-14): Initial challenge_commands exposing list, send_code, submit_and_replay, and dismiss.
 
@@ -15,13 +16,14 @@ use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::roblox_api::pipeline::{
-    ChallengeMethodOption, InteractiveChallengeService, InteractiveChallengeSignal,
-    TwoStepMediaType,
+    ChallengeKind, ChallengeMethodOption, InteractiveChallengeService, InteractiveChallengeSignal,
+    LiveChallengeSession, TwoStepMediaType,
 };
 use sam_core::storage::VaultRepository;
 use sam_core::tools::ToolOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
@@ -42,7 +44,9 @@ pub struct PendingChallengeEntry {
     pub tool_params: Value,
     /// Raw challenge signal captured from `RobloxHttpPipeline`.
     pub signal: InteractiveChallengeSignal,
-    /// Optional fallback Roblox web URL (for browser-only Passkey/SecurityKey/CAPTCHA).
+    /// Live keep-alive Roblox HTTP session + 403 cookie jar kept open until verified or dismissed.
+    pub live_session: Option<Arc<LiveChallengeSession>>,
+    /// Optional fallback Roblox web URL (for browser-only ProofOfWork/CAPTCHA/Passkey/SecurityKey).
     pub fallback_url: Option<String>,
     /// Verified list of methods supported by this specific account.
     pub available_methods: Vec<ChallengeMethodOption>,
@@ -63,8 +67,14 @@ pub struct PendingChallengeDto {
     pub tool_id: String,
     /// Human-readable English explanation.
     pub reason: String,
+    /// Classified Roblox challenge kind (`two_step_verification`, `proof_of_work`, `captcha`, etc.).
+    pub challenge_kind: ChallengeKind,
     /// Roblox `actionType` (e.g., `PasswordChange`, `Generic`).
     pub action_type: String,
+    /// True while a live keep-alive HTTP session to Roblox is pinned for this modal.
+    pub live_session_connected: bool,
+    /// Transport label for the pinned session (`"Direct"` or `"Proxy (...)"`).
+    pub live_transport_label: String,
     /// Optional fallback URL for browser-based verification.
     pub fallback_url: Option<String>,
     /// Enabled verification methods returned by Roblox for this account.
@@ -73,6 +83,10 @@ pub struct PendingChallengeDto {
 
 impl From<&PendingChallengeEntry> for PendingChallengeDto {
     fn from(entry: &PendingChallengeEntry) -> Self {
+        let (live_session_connected, live_transport_label) = match &entry.live_session {
+            Some(sess) => (true, sess.transport_label.clone()),
+            None => (false, "Direct".to_owned()),
+        };
         Self {
             pending_id: entry.pending_id,
             account_id: entry.account_id,
@@ -80,7 +94,10 @@ impl From<&PendingChallengeEntry> for PendingChallengeDto {
             display_name: entry.display_name.clone(),
             tool_id: entry.tool_id.clone(),
             reason: entry.signal.reason.clone(),
+            challenge_kind: entry.signal.kind.clone(),
             action_type: entry.signal.action_type.clone(),
+            live_session_connected,
+            live_transport_label,
             fallback_url: entry.fallback_url.clone(),
             available_methods: entry.available_methods.clone(),
         }
@@ -110,7 +127,7 @@ pub async fn challenge_list_pending(
     Ok(SamCommandResponse::success(list))
 }
 
-/// Sends or resends a verification code / trusted-device prompt for `pending_id`.
+/// Sends or resends a verification code / trusted-device prompt over the pinned live session.
 #[tauri::command]
 pub async fn challenge_send_code(
     state: State<'_, SamAppState>,
@@ -142,12 +159,101 @@ pub async fn challenge_send_code(
     };
     let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
     let res = svc
-        .send_challenge_code(&state.pipeline, &rec, &entry.signal, media_type)
+        .send_challenge_code_on_session(
+            &state.pipeline,
+            entry.live_session.as_deref(),
+            &rec,
+            &entry.signal,
+            media_type,
+        )
         .await;
     Ok(SamCommandResponse::from_result(res))
 }
 
-/// Verifies `code`, completes `/challenge/v1/continue`, and automatically replays the original tool.
+/// Re-triggers the original tool to obtain a fresh Roblox `challengeId` and pinned live session
+/// if the active challenge expired while the verification modal was open.
+#[tauri::command]
+pub async fn challenge_refresh(
+    app: AppHandle,
+    state: State<'_, SamAppState>,
+    pending_id: Uuid,
+) -> Result<SamCommandResponse<PendingChallengeDto>, ()> {
+    let entry = {
+        let queue = state.pending_challenges.read().await;
+        queue.iter().find(|e| e.pending_id == pending_id).cloned()
+    };
+    let Some(entry) = entry else {
+        return Ok(SamCommandResponse::failure(SamError::invalid_input(
+            "Verification prompt is no longer active",
+        )));
+    };
+    let store = match state.require_vault().await {
+        Ok(s) => s,
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let mut rec = match store.get(entry.account_id).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(SamCommandResponse::failure(SamError::invalid_input("Account not found"))),
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
+    };
+    let ep = {
+        let cfg = state.config.read().await;
+        ToolEndpoints::from_config(&cfg)
+    };
+    if let Some(live) = &entry.live_session {
+        state
+            .pipeline
+            .stage_challenge_session(rec.account_id, Arc::clone(live));
+    }
+    let ov = extract_override_token(&entry.tool_params);
+    let _ = execute_tool_for_account(
+        &entry.tool_id,
+        &state.pipeline,
+        &store,
+        Some(state.audit_logger.as_ref()),
+        &ep,
+        &mut rec,
+        &entry.tool_params,
+        ov,
+    )
+    .await;
+
+    let Some(fresh_signal) = state.pipeline.take_last_interactive_challenge(Some(rec.account_id)) else {
+        return Ok(SamCommandResponse::failure(SamError::roblox_api(
+            "Roblox did not issue a fresh challenge; close this prompt and run the tool again.",
+        )));
+    };
+    let fresh_session = state
+        .pipeline
+        .take_last_challenge_session(Some(rec.account_id))
+        .or(entry.live_session.clone());
+    let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
+    let fresh_methods = svc
+        .fetch_available_methods_on_session(&state.pipeline, fresh_session.as_deref(), &rec, &fresh_signal)
+        .await;
+
+    let mut updated_dto = None;
+    {
+        let mut queue = state.pending_challenges.write().await;
+        if let Some(slot) = queue.iter_mut().find(|e| e.pending_id == pending_id) {
+            slot.signal = fresh_signal;
+            slot.live_session = fresh_session;
+            slot.available_methods = fresh_methods;
+            updated_dto = Some(PendingChallengeDto::from(&*slot));
+        }
+    }
+    let _ = app.emit("sam://challenge-queue-updated", ());
+    match updated_dto {
+        Some(dto) => Ok(SamCommandResponse::success(dto)),
+        None => Ok(SamCommandResponse::failure(SamError::invalid_input(
+            "Verification prompt was closed before refresh finished",
+        ))),
+    }
+}
+
+/// Verifies `code` over the pinned live Roblox session, completes `/challenge/v1/continue`, and
+/// replays the original tool over that exact same keep-alive connection. Keeps the live session
+/// open if Roblox rejects the code so the user can retry immediately without losing context.
 #[tauri::command]
 pub async fn challenge_submit_and_replay(
     app: AppHandle,
@@ -181,22 +287,31 @@ pub async fn challenge_submit_and_replay(
     };
     let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
     let replay_headers = match svc
-        .verify_and_continue(&state.pipeline, &rec, &entry.signal, media_type, &code)
+        .verify_and_continue_on_session(
+            &state.pipeline,
+            entry.live_session.as_deref(),
+            &rec,
+            &entry.signal,
+            media_type,
+            &code,
+        )
         .await
     {
         Ok(h) => h,
+        // Keep entry + pinned live_session alive so the user can enter the next 6-digit code cleanly!
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
 
-    // Remove the satisfied challenge from queue and stage replay headers for the immediate re-run.
-    {
-        let mut queue = state.pending_challenges.write().await;
-        queue.retain(|e| e.pending_id != pending_id);
-    }
+    // Stage BOTH replay headers and the live keep-alive session for the immediate tool replay.
     state.pipeline.stage_replay_headers(rec.account_id, replay_headers);
+    if let Some(live) = &entry.live_session {
+        state
+            .pipeline
+            .stage_challenge_session(rec.account_id, Arc::clone(live));
+    }
 
     let ov = extract_override_token(&entry.tool_params);
-    let outcome = execute_tool_for_account(
+    let raw_outcome = execute_tool_for_account(
         &entry.tool_id,
         &state.pipeline,
         &store,
@@ -207,6 +322,25 @@ pub async fn challenge_submit_and_replay(
         ov,
     )
     .await;
+
+    // Remove the completed challenge (releasing its live session) and queue any chained 2nd challenge.
+    {
+        let mut queue = state.pending_challenges.write().await;
+        queue.retain(|e| e.pending_id != pending_id);
+    }
+    let outcome = capture_pending_challenge_if_any(
+        &entry.tool_id,
+        &state.pipeline,
+        &ep,
+        &rec,
+        &entry.tool_params,
+        &state.pending_challenges,
+        raw_outcome,
+    )
+    .await;
+    if matches!(outcome, ToolOutcome::InteractiveChallengeRequired { .. }) {
+        let _ = app.emit("sam://challenge-queue-updated", ());
+    }
 
     state
         .record_audit(
@@ -229,7 +363,7 @@ pub async fn challenge_submit_and_replay(
     }))
 }
 
-/// Removes a pending challenge entry from the queue when the user skips an account.
+/// Removes a pending challenge entry from the queue and drops its pinned live Roblox session.
 #[tauri::command]
 pub async fn challenge_dismiss(
     state: State<'_, SamAppState>,
@@ -241,23 +375,25 @@ pub async fn challenge_dismiss(
     Ok(SamCommandResponse::success(queue.len() < before))
 }
 
-/// Checks whether `pipeline` recorded an interactive challenge for `rec` during the just-executed
-/// tool and queues a [`PendingChallengeEntry`] with account-specific Roblox verification methods.
+/// Captures an interactive challenge + its pinned [`LiveChallengeSession`] for `rec` and queues it.
 #[allow(clippy::too_many_arguments)]
 pub async fn capture_pending_challenge_if_any(
     tool_id: &str,
-    pipeline: &std::sync::Arc<sam_core::roblox_api::pipeline::RobloxHttpPipeline<sam_core::region::VietnamLoginGuard>>,
+    pipeline: &Arc<sam_core::roblox_api::pipeline::RobloxHttpPipeline<sam_core::region::VietnamLoginGuard>>,
     ep: &ToolEndpoints,
     rec: &sam_core::account::AccountRecord,
     params: &Value,
-    pending_queue: &std::sync::Arc<tokio::sync::RwLock<Vec<PendingChallengeEntry>>>,
+    pending_queue: &Arc<tokio::sync::RwLock<Vec<PendingChallengeEntry>>>,
     outcome: ToolOutcome,
 ) -> ToolOutcome {
     let Some(signal) = pipeline.take_last_interactive_challenge(Some(rec.account_id)) else {
         return outcome;
     };
+    let live_session = pipeline.take_last_challenge_session(Some(rec.account_id));
     let svc = InteractiveChallengeService::new(&ep.twostep, &ep.apis);
-    let methods = svc.fetch_available_methods(pipeline, rec, &signal).await;
+    let methods = svc
+        .fetch_available_methods_on_session(pipeline, live_session.as_deref(), rec, &signal)
+        .await;
     let fallback_url = match &outcome {
         ToolOutcome::InteractiveChallengeRequired { fallback_url, .. } => fallback_url.clone(),
         _ => None,
@@ -276,6 +412,7 @@ pub async fn capture_pending_challenge_if_any(
         tool_id: tool_id.to_owned(),
         tool_params: params.clone(),
         signal,
+        live_session,
         fallback_url: fallback_url.clone(),
         available_methods: methods,
     });

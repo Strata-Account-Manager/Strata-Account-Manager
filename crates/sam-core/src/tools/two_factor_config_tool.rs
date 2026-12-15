@@ -1,7 +1,8 @@
 //! `TwoFactorConfigTool`: manages Authenticator TOTP, Email, SMS, and Passkey 2FA configuration.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Propagate InteractiveChallengeRequired on enable-verify and disable_method and surface exact Roblox error details.
 //! - 1.0.1 (2026-12-13): Delegate 2FA metadata and JSON DTO parsing to two_factor_models.
 //! - 1.0.0 (2026-12-13): Initial TwoFactorConfigTool supporting Authenticator enable+verify, disable, and Passkey status check.
 
@@ -9,7 +10,9 @@ use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
 use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::roblox_api::pipeline::{
+    PipelineRequest, RobloxHttpPipeline, extract_roblox_error_detail,
+};
 use crate::security::SecretString;
 use crate::storage::VaultRepository;
 use crate::tools::two_factor_models::{
@@ -133,9 +136,12 @@ impl TwoFactorConfigTool {
             }
         };
         if enable_resp.status != 200 {
+            let detail = extract_roblox_error_detail(&enable_resp.body)
+                .map(|d| format!(" — {d}"))
+                .unwrap_or_default();
             return ToolOutcome::Failed {
                 reason: format!(
-                    "Authenticator enable request rejected with HTTP {}",
+                    "Authenticator enable request rejected (HTTP {}){detail}",
                     enable_resp.status
                 ),
             };
@@ -184,6 +190,12 @@ impl TwoFactorConfigTool {
 
         let verify_resp = match pipeline.execute(&verify_req).await {
             Ok(r) => r,
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                return ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
+                };
+            }
             Err(err) => {
                 return ToolOutcome::Failed {
                     reason: err.message().to_owned(),
@@ -191,9 +203,12 @@ impl TwoFactorConfigTool {
             }
         };
         if verify_resp.status != 200 {
+            let detail = extract_roblox_error_detail(&verify_resp.body)
+                .map(|d| format!(" — {d}"))
+                .unwrap_or_default();
             return ToolOutcome::Failed {
                 reason: format!(
-                    "Authenticator enable-verify rejected with HTTP {}",
+                    "Authenticator enable-verify rejected (HTTP {}){detail}",
                     verify_resp.status
                 ),
             };
@@ -254,9 +269,20 @@ impl TwoFactorConfigTool {
                 summary: format!("Disabled '{method_segment}' two-step verification"),
                 data: Some(json!({ "disabled": method_segment })),
             },
-            Ok(resp) => ToolOutcome::Failed {
-                reason: format!("Disable 2FA returned HTTP {}", resp.status),
-            },
+            Ok(resp) => {
+                let detail = extract_roblox_error_detail(&resp.body)
+                    .map(|d| format!(" — {d}"))
+                    .unwrap_or_default();
+                ToolOutcome::Failed {
+                    reason: format!("Disable 2FA returned HTTP {}{detail}", resp.status),
+                }
+            }
+            Err(err) if err.code() == ErrorCode::InteractiveChallengeRequired => {
+                ToolOutcome::InteractiveChallengeRequired {
+                    reason: err.message().to_owned(),
+                    fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
+                }
+            }
             Err(err) => ToolOutcome::Failed {
                 reason: err.message().to_owned(),
             },

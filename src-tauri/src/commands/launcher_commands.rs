@@ -1,7 +1,8 @@
 //! Typed Tauri commands for client channel discovery, multi-instance, 773-Fix, FastFlags, and launching.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Update last_used_utc atomically on successful game launches to track rolling session activity.
 //! - 1.0.4 (2026-12-14): Block game launching (`launcher_launch_account`) on failed, unverified, or cookie-less accounts via require_authenticated_live.
 //! - 1.0.3 (2026-12-14): Enable cross-platform FastFlags patching on Windows, macOS, and Linux via sam_core::launcher::FastFlagsPatcher.
 //! - 1.0.2 (2026-12-14): Persist Multi-Instance and 773-Fix toggle states atomically to portable SAMData/config.toml.
@@ -208,7 +209,8 @@ pub async fn launcher_launch_account(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let rec = match store.get(account_id).await {
+    #[allow(unused_mut)]
+    let mut rec = match store.get(account_id).await {
         Ok(Some(r)) => r,
         Ok(None) => {
             return Ok(SamCommandResponse::failure(SamError::invalid_input(
@@ -260,6 +262,9 @@ pub async fn launcher_launch_account(
     {
         match state.platform_runtime.launch_session(&req).await {
             Ok(handle) => {
+                rec.last_used_utc = Some(chrono::Utc::now());
+                rec.last_checked_utc = Some(chrono::Utc::now());
+                let _ = store.upsert_atomic(rec.clone()).await;
                 state
                     .record_audit(
                         AuditLevel::Info,

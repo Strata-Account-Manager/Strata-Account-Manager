@@ -1,7 +1,8 @@
 //! Typed Tauri commands for direct credential login, cookie sign-in, and external Chromium + CRX sync.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Queue real 2SV challenges from direct credential login with their pinned live session and clear non-2SV signals cleanly so UI offers 1-click Open Browser recovery.
 //! - 1.0.4 (2026-12-15): Intercept !debugmode activemode/deactivemode credential trigger before vault or Roblox API access and emit sam://debug-mode-reload across all 5 OSes.
 //! - 1.0.3 (2026-12-14): Trigger instant multi-device sync signal after successful credential or cookie sign-in.
 //! - 1.0.2 (2026-12-14): Block launching external Chromium on existing unauthenticated/error vault accounts.
@@ -9,20 +10,25 @@
 //! - 1.0.0 (2026-12-13): Initial auth_login_commands wiring SessionAuthenticator, ExternalChromiumLauncher, and CrxExtensionUnpacker.
 
 use crate::browser::{CrxExtensionUnpacker, ExternalBrowserLaunchOptions, ExternalChromiumLauncher};
+use crate::commands::challenge_commands::capture_pending_challenge_if_any;
 use crate::commands::debug_sim_commands::{apply_and_persist_debug_mode, detect_debug_credential_command};
 use crate::commands::sync_runtime::trigger_sync_signal;
+use crate::commands::tool_executor::ToolEndpoints;
 use crate::commands::vault_dto::AccountViewDto;
 use crate::state::{SamAppState, SamCommandResponse};
-use sam_core::account::{AccountLoginSource, AccountRecord};
+use sam_core::account::{AccountHealthStatus, AccountLoginSource, AccountRecord};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::region::ContinueAnywayOnceToken;
 use sam_core::roblox_api::auth::SessionAuthenticator;
+use sam_core::roblox_api::pipeline::ChallengeKind;
 use sam_core::security::SecretString;
 use sam_core::storage::VaultRepository;
+use sam_core::tools::ToolOutcome;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 /// Outcome of a direct Username+Password or Cookie sign-in flow.
@@ -103,8 +109,41 @@ pub async fn auth_login_credentials(
     }
 
     let dto = AccountViewDto::from(&rec);
-    if let Err(err) = store.upsert_atomic(rec).await {
+    if let Err(err) = store.upsert_atomic(rec.clone()).await {
         return Ok(SamCommandResponse::failure(err));
+    }
+
+    // If direct login paused on a real 2FA challenge, queue it with its pinned live session;
+    // for browser-only proofofwork/captcha, clear pending pipeline state so UI offers 1-click Open Browser.
+    if report.status == AccountHealthStatus::CaptchaRequired {
+        let ep = {
+            let cfg = state.config.read().await;
+            ToolEndpoints::from_config(&cfg)
+        };
+        let queued = capture_pending_challenge_if_any(
+            "check_live",
+            &state.pipeline,
+            &ep,
+            &rec,
+            &json!({}),
+            &state.pending_challenges,
+            ToolOutcome::InteractiveChallengeRequired {
+                reason: report.detail.clone(),
+                fallback_url: Some("https://www.roblox.com/login".to_owned()),
+            },
+        )
+        .await;
+        let is_real_2sv = {
+            let q = state.pending_challenges.read().await;
+            q.last()
+                .is_some_and(|e| e.account_id == rec.account_id && e.signal.kind == ChallengeKind::TwoStepVerification)
+        };
+        if is_real_2sv && matches!(queued, ToolOutcome::InteractiveChallengeRequired { .. }) {
+            let _ = app.emit("sam://challenge-queue-updated", ());
+        } else {
+            let mut q = state.pending_challenges.write().await;
+            q.retain(|e| e.account_id != rec.account_id);
+        }
     }
 
     state.record_audit(AuditLevel::Info, "auth", &format!("Credential sign-in completed for @{} ({})", dto.username, report.detail)).await;

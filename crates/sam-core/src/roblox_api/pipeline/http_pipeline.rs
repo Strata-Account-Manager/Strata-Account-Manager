@@ -1,7 +1,8 @@
 //! Single choke-point Roblox HTTP pipeline enforcing proxy routing, region gate, CSRF, and 2FA replay.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Maintain per-account SessionCookieJar, pin dedicated LiveChallengeSession (keep-alive client + 403 cookies + CSRF) across interactive 2FA verification and replay, and supply default Origin/Referer/Accept headers on mutating Roblox requests.
 //! - 1.0.4 (2026-12-14): Store last InteractiveChallengeSignal and support staged one-shot ChallengeReplayHeaders per account for global interactive 2FA replay, plus forward extra_cookies / capture non-secret response_cookies.
 //! - 1.0.3 (2026-12-14): Reset CSRF retry budget after challenge resolution and add execute_bytes for binary downloads through ProxyRouter.
 //! - 1.0.2 (2026-12-13): Support raw binary/multipart bodies in PipelineRequest::raw_body.
@@ -14,8 +15,8 @@ use crate::region::{RegionLoginGate, RegionVerdict};
 use crate::roblox_api::pipeline::types::{extract_non_secret_cookies, extract_rotated_roblosecurity};
 use crate::roblox_api::pipeline::{
     ChallengeEnvelopeParser, ChallengeReplayHeaders, ChallengeResolution, CsrfTokenCache,
-    InteractiveChallengeSignal, MAX_CHALLENGE_ATTEMPTS, PipelineRequest, PipelineResponse,
-    RateLimitBackoffPolicy, TwoStepAutoSolver,
+    InteractiveChallengeSignal, LiveChallengeSession, MAX_CHALLENGE_ATTEMPTS, PipelineRequest,
+    PipelineResponse, RateLimitBackoffPolicy, SessionCookieJar, TwoStepAutoSolver,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -30,7 +31,10 @@ pub struct RobloxHttpPipeline<R: RegionLoginGate> {
     rate_limit: RateLimitBackoffPolicy,
     two_step_solver: TwoStepAutoSolver,
     last_interactive_challenges: RwLock<HashMap<Uuid, InteractiveChallengeSignal>>,
+    last_challenge_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
     staged_replay_headers: RwLock<HashMap<Uuid, ChallengeReplayHeaders>>,
+    staged_challenge_sessions: RwLock<HashMap<Uuid, Arc<LiveChallengeSession>>>,
+    account_cookie_jars: RwLock<HashMap<Uuid, Arc<SessionCookieJar>>>,
 }
 
 impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
@@ -50,7 +54,10 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             rate_limit: RateLimitBackoffPolicy::default(),
             two_step_solver: TwoStepAutoSolver::new(twostep_base_url, apis_base_url),
             last_interactive_challenges: RwLock::new(HashMap::new()),
+            last_challenge_sessions: RwLock::new(HashMap::new()),
             staged_replay_headers: RwLock::new(HashMap::new()),
+            staged_challenge_sessions: RwLock::new(HashMap::new()),
+            account_cookie_jars: RwLock::new(HashMap::new()),
         }
     }
 
@@ -59,10 +66,24 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         if let Ok(mut map) = self.staged_replay_headers.write() { map.insert(account_id, headers); }
     }
 
+    /// Stages a pinned [`LiveChallengeSession`] so the immediate tool replay reuses the exact
+    /// same keep-alive connection and session cookies used during 2FA verification.
+    pub fn stage_challenge_session(&self, account_id: Uuid, session: Arc<LiveChallengeSession>) {
+        if let Ok(mut map) = self.staged_challenge_sessions.write() {
+            map.insert(account_id, session);
+        }
+    }
+
     /// Pops the latest interactive challenge signal recorded for `account_id`, if any.
     pub fn take_last_interactive_challenge(&self, account_id: Option<Uuid>) -> Option<InteractiveChallengeSignal> {
         let key = account_id.unwrap_or_else(Uuid::nil);
         self.last_interactive_challenges.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    /// Pops the live persistent HTTP challenge session captured for `account_id`, if any.
+    pub fn take_last_challenge_session(&self, account_id: Option<Uuid>) -> Option<Arc<LiveChallengeSession>> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        self.last_challenge_sessions.write().ok().and_then(|mut map| map.remove(&key))
     }
 
     fn take_staged_replay(&self, account_id: Option<Uuid>) -> Option<ChallengeReplayHeaders> {
@@ -70,9 +91,34 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         self.staged_replay_headers.write().ok().and_then(|mut map| map.remove(&key))
     }
 
-    fn record_interactive_challenge(&self, account_id: Option<Uuid>, signal: InteractiveChallengeSignal) {
+    fn take_staged_session(&self, account_id: Option<Uuid>) -> Option<Arc<LiveChallengeSession>> {
+        let key = account_id?;
+        self.staged_challenge_sessions.write().ok().and_then(|mut map| map.remove(&key))
+    }
+
+    fn cookie_jar_for(&self, account_id: Option<Uuid>) -> Arc<SessionCookieJar> {
+        let key = account_id.unwrap_or_else(Uuid::nil);
+        if let Ok(map) = self.account_cookie_jars.read()
+            && let Some(jar) = map.get(&key)
+        {
+            return Arc::clone(jar);
+        }
+        let fresh = Arc::new(SessionCookieJar::new());
+        if let Ok(mut map) = self.account_cookie_jars.write() {
+            map.insert(key, Arc::clone(&fresh));
+        }
+        fresh
+    }
+
+    fn record_interactive_challenge(
+        &self,
+        account_id: Option<Uuid>,
+        signal: InteractiveChallengeSignal,
+        session: Arc<LiveChallengeSession>,
+    ) {
         let key = account_id.unwrap_or_else(Uuid::nil);
         if let Ok(mut map) = self.last_interactive_challenges.write() { map.insert(key, signal); }
+        if let Ok(mut map) = self.last_challenge_sessions.write() { map.insert(key, session); }
     }
 
     /// Overrides the HTTP 429 retry/backoff policy (useful for tuning or fast tests).
@@ -109,10 +155,43 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
             }
         }
 
+        if let Some(staged) = self.take_staged_session(request.account_id) {
+            return self.execute_on_session(&staged, request).await;
+        }
+
         let client = self.transport_factory.client_for(&transport)?;
+        let jar = self.cookie_jar_for(request.account_id);
         if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.acquire_lease(pid); }
-        let result = self.execute_with_client(&client, request, resolved_proxy_id.clone()).await;
+        let result = self
+            .execute_with_client(&client, &jar, Some(&transport), request, resolved_proxy_id.clone())
+            .await;
         if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.release_lease(pid); }
+        self.proxy_router.record_request_dispatched();
+        result
+    }
+
+    /// Executes `request` strictly over an active [`LiveChallengeSession`] (reusing its pinned
+    /// keep-alive connection pool, accumulated session cookies, and resolved proxy lease).
+    pub async fn execute_on_session(
+        &self,
+        session: &LiveChallengeSession,
+        request: &PipelineRequest,
+    ) -> SamResult<PipelineResponse> {
+        if let Some(pid) = session.resolved_proxy_id.as_deref() {
+            self.proxy_router.acquire_lease(pid);
+        }
+        let result = self
+            .execute_with_client(
+                &session.client,
+                &session.cookie_jar,
+                None,
+                request,
+                session.resolved_proxy_id.clone(),
+            )
+            .await;
+        if let Some(pid) = session.resolved_proxy_id.as_deref() {
+            self.proxy_router.release_lease(pid);
+        }
         self.proxy_router.record_request_dispatched();
         result
     }
@@ -122,9 +201,10 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let transport = self.proxy_router.resolve_for_account(request.account_id)?;
         let resolved_proxy_id = transport.proxy_id().map(str::to_owned);
         let client = self.transport_factory.client_for(&transport)?;
+        let jar = self.cookie_jar_for(request.account_id);
         if let Some(pid) = resolved_proxy_id.as_deref() { self.proxy_router.acquire_lease(pid); }
 
-        let res = match self.send_single(&client, request, None).await {
+        let res = match self.send_single(&client, &jar, request, None).await {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 resp.bytes()
@@ -143,6 +223,8 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
     async fn execute_with_client(
         &self,
         client: &reqwest::Client,
+        cookie_jar: &SessionCookieJar,
+        transport: Option<&crate::proxy::ResolvedTransport>,
         request: &PipelineRequest,
         resolved_proxy_id: Option<String>,
     ) -> SamResult<PipelineResponse> {
@@ -154,9 +236,13 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
 
         loop {
             let resp = self
-                .send_single(client, request, replay_headers.as_ref())
+                .send_single(client, cookie_jar, request, replay_headers.as_ref())
                 .await?;
             let status = resp.status().as_u16();
+            cookie_jar.absorb_headers(resp.headers());
+            if let Some(new_csrf) = header_str(resp.headers(), "x-csrf-token") {
+                self.csrf_cache.set(request.account_id, new_csrf);
+            }
 
             if status == 429 {
                 let retry_after = resp
@@ -185,11 +271,26 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
                 challenge_attempts += 1;
 
                 let envelope = ChallengeEnvelopeParser::parse(&cid, &ctype, &cmeta)?;
+                let live_client = match transport {
+                    Some(t) => self
+                        .transport_factory
+                        .build_live_session_client(t)
+                        .unwrap_or_else(|_| client.clone()),
+                    None => client.clone(),
+                };
+                let session_jar = Arc::new(cookie_jar.clone_snapshot());
+                let live_session = Arc::new(LiveChallengeSession::new(
+                    live_client,
+                    Arc::clone(&session_jar),
+                    resolved_proxy_id.clone(),
+                ));
+
                 match self
                     .two_step_solver
                     .resolve_challenge(
-                        client,
+                        &live_session.client,
                         &self.csrf_cache,
+                        &session_jar,
                         request.account_id,
                         request.user_id,
                         request.security_token.as_ref(),
@@ -199,13 +300,18 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
                     .await?
                 {
                     ChallengeResolution::ReadyToReplay(headers) => {
+                        cookie_jar.absorb_pairs(&session_jar.to_pairs());
                         replay_headers = Some(headers);
                         csrf_retried = false;
                         continue;
                     }
                     ChallengeResolution::InteractiveRequired(signal) => {
                         let reason = signal.reason.clone();
-                        self.record_interactive_challenge(request.account_id, signal);
+                        self.record_interactive_challenge(
+                            request.account_id,
+                            signal,
+                            live_session,
+                        );
                         return Err(SamError::interactive_challenge(reason));
                     }
                 }
@@ -213,9 +319,8 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
 
             if status == 403
                 && !csrf_retried
-                && let Some(new_csrf) = header_str(resp.headers(), "x-csrf-token")
+                && header_str(resp.headers(), "x-csrf-token").is_some()
             {
-                self.csrf_cache.set(request.account_id, new_csrf);
                 csrf_retried = true;
                 continue;
             }
@@ -247,6 +352,7 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
     async fn send_single(
         &self,
         client: &reqwest::Client,
+        cookie_jar: &SessionCookieJar,
         request: &PipelineRequest,
         replay: Option<&ChallengeReplayHeaders>,
     ) -> SamResult<reqwest::Response> {
@@ -254,6 +360,16 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
         let mut cookie_parts: Vec<String> = Vec::new();
         if let Some(cookie) = &request.security_token {
             cookie_parts.push(format!(".ROBLOSECURITY={}", cookie.expose_secret()));
+        }
+        for pair in cookie_jar.to_pairs() {
+            let name = pair.split('=').next().unwrap_or("");
+            let overridden = request
+                .extra_cookies
+                .iter()
+                .any(|ex| ex.split('=').next().is_some_and(|en| en.eq_ignore_ascii_case(name)));
+            if !overridden {
+                cookie_parts.push(pair);
+            }
         }
         for extra in &request.extra_cookies {
             if !extra.trim().is_empty() {
@@ -271,6 +387,32 @@ impl<R: RegionLoginGate> RobloxHttpPipeline<R> {
                 .header("rblx-challenge-id", &headers.challenge_id)
                 .header("rblx-challenge-type", &headers.challenge_type)
                 .header("rblx-challenge-metadata", &headers.challenge_metadata_b64);
+        }
+        let has_origin = request
+            .extra_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("origin"));
+        let has_referer = request
+            .extra_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("referer"));
+        let has_accept = request
+            .extra_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("accept"));
+        if !has_accept {
+            builder = builder.header(reqwest::header::ACCEPT, "application/json, text/plain, */*");
+        }
+        if request.method != reqwest::Method::GET
+            && request.method != reqwest::Method::HEAD
+            && request.url.contains(".roblox.com")
+        {
+            if !has_origin {
+                builder = builder.header(reqwest::header::ORIGIN, "https://www.roblox.com");
+            }
+            if !has_referer {
+                builder = builder.header(reqwest::header::REFERER, "https://www.roblox.com/");
+            }
         }
         for (name, value) in &request.extra_headers {
             builder = builder.header(name.as_str(), value.as_str());

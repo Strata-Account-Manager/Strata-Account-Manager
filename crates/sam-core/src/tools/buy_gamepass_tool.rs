@@ -1,8 +1,9 @@
 //! `BuyGamepassTool`: resolves game pass pricing, enforces ownership & self-purchase guards,
 //! propagates 2FA challenges, and verifies `purchased == true` receipts.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Surface exact Roblox JSON error details on non-200 purchase responses.
 //! - 1.0.4 (2026-12-14): Delegate multi-tier metadata, ownership, and receipt helpers to gamepass_purchase_resolver.rs.
 //! - 1.0.3 (2026-12-14): Auto-resolve missing user_id, parse camelCase & PascalCase fields, detect Private universe 404, and add apis/game-passes purchase fallback.
 //! - 1.0.2 (2026-12-14): Mark BuyGamepassTool as single-account only to prevent accidental multi-account Robux spending.
@@ -11,7 +12,9 @@ use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
 use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::roblox_api::pipeline::{
+    PipelineRequest, RobloxHttpPipeline, extract_roblox_error_detail,
+};
 use crate::tools::gamepass_purchase_resolver::{
     check_already_owned, resolve_authenticated_uid, resolve_gamepass_metadata,
 };
@@ -207,8 +210,11 @@ impl BuyGamepassTool {
                 continue;
             }
             if buy_resp.status != 200 {
+                let detail = extract_roblox_error_detail(&buy_resp.body)
+                    .map(|d| format!(" — {d}"))
+                    .unwrap_or_default();
                 return ToolOutcome::Failed {
-                    reason: format!("Gamepass purchase rejected with HTTP {}", buy_resp.status),
+                    reason: format!("Gamepass purchase rejected (HTTP {}){detail}", buy_resp.status),
                 };
             }
 

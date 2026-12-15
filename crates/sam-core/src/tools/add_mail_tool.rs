@@ -1,7 +1,8 @@
 //! `AddOrChangeMailTool`: updates account email with seamless 2FA challenge replay and error mapping.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Add execute_with_password accepting optional current-password override, attach Origin/Referer headers, and extract exact Roblox error details.
 //! - 1.0.2 (2026-12-14): Mark AddOrChangeMailTool as single-account only since email binding requires unique per-account verification.
 //! - 1.0.1 (2026-12-14): Include isAdsAccount=false in email payload and align official Roblox email error code descriptions.
 //! - 1.0.0 (2026-12-13): Initial AddOrChangeMailTool mapping Roblox email API error codes and replaying 2FA via RobloxHttpPipeline.
@@ -10,7 +11,10 @@ use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
 use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::roblox_api::pipeline::{
+    PipelineRequest, RobloxHttpPipeline, extract_roblox_error_detail,
+};
+use crate::security::SecretString;
 use crate::storage::VaultRepository;
 use crate::tools::{
     CredentialRequirement, ToolCategory, ToolMetadata, ToolOutcome, enforce_credential_requirement,
@@ -69,6 +73,30 @@ impl AddOrChangeMailTool {
         new_email: &str,
         skip_verification_email: bool,
     ) -> ToolOutcome {
+        self.execute_with_password(
+            pipeline,
+            vault,
+            audit_logger,
+            account,
+            new_email,
+            skip_verification_email,
+            None,
+        )
+        .await
+    }
+
+    /// Submits `POST /v1/email` with optional `current_password_override` when replacing an existing email.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_password<R: RegionLoginGate, V: VaultRepository>(
+        &self,
+        pipeline: &RobloxHttpPipeline<R>,
+        vault: Option<&V>,
+        audit_logger: Option<&StructuredAuditLogger>,
+        account: &mut AccountRecord,
+        new_email: &str,
+        skip_verification_email: bool,
+        current_password_override: Option<&SecretString>,
+    ) -> ToolOutcome {
         if let Err(popup) = enforce_credential_requirement(&ADD_MAIL_META, account, audit_logger) {
             return ToolOutcome::WarningPopup(popup);
         }
@@ -85,7 +113,10 @@ impl AddOrChangeMailTool {
             "skipVerificationEmail": skip_verification_email,
             "isAdsAccount": false,
         });
-        if let Some(pw) = account.password.as_ref().filter(|p| !p.is_empty()) {
+        let effective_pw = current_password_override
+            .filter(|p| !p.is_empty())
+            .or_else(|| account.password.as_ref().filter(|p| !p.is_empty()));
+        if let Some(pw) = effective_pw {
             payload["password"] = serde_json::Value::String(pw.expose_secret().to_owned());
         }
 
@@ -97,6 +128,12 @@ impl AddOrChangeMailTool {
         req.user_id = account.user_id;
         req.security_token = account.security_token.clone();
         req.totp_secret = account.totp_secret.clone();
+        req.extra_headers
+            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
+        req.extra_headers.push((
+            "Referer".to_owned(),
+            "https://www.roblox.com/my/account#!/info".to_owned(),
+        ));
         req.json_body = Some(payload);
 
         let resp = match pipeline.execute(&req).await {
@@ -154,7 +191,10 @@ fn map_email_error(status: u16, body: &str) -> String {
             Some(err) if !err.message.is_empty() => {
                 format!("Email change rejected (HTTP {status}/{}): {}", err.code, err.message)
             }
-            _ => format!("Email change rejected with HTTP {status}"),
+            _ => match extract_roblox_error_detail(body) {
+                Some(detail) => format!("Email change rejected (HTTP {status}): {detail}"),
+                None => format!("Email change rejected with HTTP {status}"),
+            },
         },
     }
 }

@@ -1,7 +1,8 @@
 <!--
   Centered Tool Configuration, Live Batch Progress, Status Summary, and Result Popup Modal for all 25 SAM tools.
-  @version 1.0.8
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-15): Always allow optional Current Password override on Change Password (even for UserPass accounts with outdated saved passwords) and Add Or Change Mail.
   - 1.0.8 (2026-12-15): Include copy_username, copy_password, copy_credentials, and formatted_text_export as status-agnostic tools, guard double-clicks in executeTool, and mark sensitive password/PIN inputs data-no-persist.
   - 1.0.7 (2026-12-14): Display target @usernames in modal header, add 1-click Open Browser recovery button on HTTP 401/expired/CAPTCHA rows, and pass exact PasswordLogin touchpoint + batch count to VietnamWarningModal.
   - 1.0.6 (2026-12-14): Add batch Change Password variable builder + shared/per-account old-password inputs for cookie accounts, auto-open global 2FA Challenge Queue with live row updates on replay, Check Live status summary/filter chips, 1-line-per-account Copy All for copy/cookies/read_mail tools, and mobile/desktop responsive polish.
@@ -113,13 +114,19 @@
     return firstLive ? [firstLive.account_id] : [];
   });
 
+  let targetAccounts = $derived.by(() => {
+    const set = new Set(targetIds);
+    return appStore.accounts.filter((a) => set.has(a.account_id));
+  });
+
   let accountsNeedingOldPassword = $derived.by(() => {
     if (modal?.tool.id !== 'change_password') return [];
-    const set = new Set(targetIds);
-    return appStore.accounts.filter(
-      (a) => set.has(a.account_id) && a.login_source !== 'user_pass',
-    );
+    return targetAccounts.filter((a) => a.login_source !== 'user_pass' || !a.has_password);
   });
+
+  let passwordMismatchDetected = $derived(
+    rows.some((r) => r.status === 'failed' && r.detail.toLowerCase().includes('current password')),
+  );
 
   let rowStats = $derived.by(() => ({
     all: rows.length,
@@ -269,6 +276,7 @@
       case 'add_or_change_mail':
         p.email = paramText1.trim();
         p.skip_verification = paramBool1;
+        if (paramText2) p.current_password = paramText2;
         break;
       case 'change_password':
         p.new_password = paramText1;
@@ -562,6 +570,16 @@
         <div class="params-grid">
           {#if modal.tool.id === 'add_or_change_mail'}
             <input class="input" bind:value={paramText1} placeholder="New email address" />
+            <input
+              class="input"
+              type="password"
+              bind:value={paramText2}
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              data-no-persist="true"
+              placeholder="Current password (optional — override if saved password is missing/outdated)"
+            />
             <label class="chk"><input type="checkbox" bind:checked={paramBool1} /> Skip verification email</label>
           {:else if modal.tool.id === 'change_password'}
             <div class="rename-builder">
@@ -605,50 +623,58 @@
                 </div>
               {/if}
 
-              {#if accountsNeedingOldPassword.length > 0}
-                <div class="old-pw-box">
-                  <div class="guide-head">
-                    <strong>Current Password Required ({accountsNeedingOldPassword.length} non-password account(s))</strong>
-                    {#if accountsNeedingOldPassword.length > 1}
-                      <button type="button" class="tiny-btn" onclick={() => (showPerAccountOld = !showPerAccountOld)}>
-                        {showPerAccountOld ? 'Hide Per-Account' : 'Per-Account Overrides'}
-                      </button>
+              <div class="old-pw-box" class:highlight-old={passwordMismatchDetected || accountsNeedingOldPassword.length > 0}>
+                <div class="guide-head">
+                  <strong>
+                    {#if accountsNeedingOldPassword.length > 0}
+                      Current Password Required ({accountsNeedingOldPassword.length} account(s) without saved password)
+                    {:else if passwordMismatchDetected}
+                      Current Password Mismatch — Enter Real Current Password Below
+                    {:else}
+                      Current Password Override (Optional — uses saved vault password when blank)
                     {/if}
-                  </div>
-                  <input
-                    class="input"
-                    type="password"
-                    bind:value={sharedOldPassword}
-                    autocapitalize="none"
-                    autocorrect="off"
-                    spellcheck="false"
-                    data-no-persist="true"
-                    placeholder="Shared current password for cookie/session accounts"
-                  />
-                  {#if showPerAccountOld}
-                    <div class="per-acc-old">
-                      {#each accountsNeedingOldPassword as acc (acc.account_id)}
-                        <label class="old-row">
-                          <span class="old-user">@{acc.username}</span>
-                          <input
-                            class="input compact-in"
-                            type="password"
-                            data-no-persist="true"
-                            value={perAccountOldPasswords[acc.account_id] ?? ''}
-                            oninput={(e) => {
-                              perAccountOldPasswords = {
-                                ...perAccountOldPasswords,
-                                [acc.account_id]: (e.currentTarget as HTMLInputElement).value,
-                              };
-                            }}
-                            placeholder="Custom old password (optional)"
-                          />
-                        </label>
-                      {/each}
-                    </div>
+                  </strong>
+                  {#if targetAccounts.length > 1}
+                    <button type="button" class="tiny-btn" onclick={() => (showPerAccountOld = !showPerAccountOld)}>
+                      {showPerAccountOld ? 'Hide Per-Account' : 'Per-Account Overrides'}
+                    </button>
                   {/if}
                 </div>
-              {/if}
+                <input
+                  class="input"
+                  type="password"
+                  bind:value={sharedOldPassword}
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck="false"
+                  data-no-persist="true"
+                  placeholder={accountsNeedingOldPassword.length > 0
+                    ? 'Current password for cookie/session accounts'
+                    : 'Optional: override saved password if outdated'}
+                />
+                {#if showPerAccountOld}
+                  <div class="per-acc-old">
+                    {#each targetAccounts as acc (acc.account_id)}
+                      <label class="old-row">
+                        <span class="old-user">@{acc.username}</span>
+                        <input
+                          class="input compact-in"
+                          type="password"
+                          data-no-persist="true"
+                          value={perAccountOldPasswords[acc.account_id] ?? ''}
+                          oninput={(e) => {
+                            perAccountOldPasswords = {
+                              ...perAccountOldPasswords,
+                              [acc.account_id]: (e.currentTarget as HTMLInputElement).value,
+                            };
+                          }}
+                          placeholder="Custom current password (optional)"
+                        />
+                      </label>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
             </div>
           {:else if modal.tool.id === 'change_display_name'}
             <div class="rename-builder">
@@ -875,7 +901,8 @@
   .params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
   .rename-builder { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
   .var-guide, .old-pw-box { padding: 12px; border-radius: 10px; background: rgba(127, 178, 255, 0.06); border: 1px solid rgba(127, 178, 255, 0.24); display: flex; flex-direction: column; gap: 8px; }
-  .old-pw-box { background: rgba(255, 159, 10, 0.07); border-color: rgba(255, 159, 10, 0.3); }
+  .old-pw-box { background: rgba(255, 159, 10, 0.05); border-color: rgba(255, 159, 10, 0.22); }
+  .old-pw-box.highlight-old { background: rgba(255, 159, 10, 0.12); border-color: rgba(255, 159, 10, 0.55); }
   .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--sam-ink); }
   .tiny-btn { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--sam-border-strong); background: rgba(255, 255, 255, 0.06); color: var(--sam-ink); font-size: 11px; cursor: pointer; }
   .var-chips { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -2,8 +2,9 @@
   Global Multi-Method Interactive 2FA / Challenge Verification Queue Modal (Desktop & Mobile).
   Displays the exact account identity (Display Name + @username) and dynamically lists only the
   verification methods supported by Roblox for that account, then replays the original tool seamlessly.
-  @version 1.0.2
+  @version 1.0.3
   Changelog:
+  - 1.0.3 (2026-12-15): Display Live Roblox Session indicator, separate Browser Verification (ProofOfWork/CAPTCHA) from 2-Step Verification, add Refresh Challenge button on expiry/rejection, and auto-refresh queue for chained challenges.
   - 1.0.2 (2026-12-15): Clean up resend cooldown timer on destroy, snapshot pendingId before await to eliminate queue race, and mark 2FA code input data-no-persist.
   - 1.0.1 (2026-12-14): Full 7-method Roblox 2FA Queue Modal (Authenticator, Email, SMS, RecoveryCode, CrossDevice, Passkey, SecurityKey) with Send/Resend OTP, automatic tool replay, sequential multi-account progress, and responsive Desktop/Mobile optimization.
   - 1.0.0 (2026-12-13): Initial InteractiveChallengeModal component.
@@ -24,11 +25,16 @@
   let codeInput = $state('');
   let submitting = $state(false);
   let sendingCode = $state(false);
+  let refreshingChallenge = $state(false);
   let resendCooldown = $state(0);
   let statusMessage = $state('');
   let errorMessage = $state('');
   let lastPendingId = $state<string | null>(null);
   let cooldownTimer: ReturnType<typeof setInterval> | null = null;
+
+  let isBrowserOnlyChallenge = $derived(
+    Boolean(current && current.challenge_kind !== 'two_step_verification'),
+  );
 
   let activeMethod = $derived<ChallengeMethodOption | null>(
     current?.available_methods.find((m) => m.media_type === selectedMedia) ??
@@ -88,14 +94,38 @@
     }
   }
 
+  async function refreshActiveChallenge() {
+    if (!current || refreshingChallenge || submitting) return;
+    const pendingId = current.pending_id;
+    refreshingChallenge = true;
+    errorMessage = '';
+    statusMessage = 'Requesting fresh challenge session from Roblox…';
+    const res = await samApi.challengeRefresh(pendingId);
+    refreshingChallenge = false;
+    if (res.ok && res.data) {
+      const updated = res.data;
+      appStore.challengeQueue = appStore.challengeQueue.map((c) =>
+        c.pending_id === pendingId ? updated : c,
+      );
+      codeInput = '';
+      statusMessage = 'Fresh Roblox challenge established. Enter a new code to continue.';
+    } else {
+      statusMessage = '';
+      errorMessage = res.error?.message ?? 'Failed refreshing challenge session.';
+    }
+  }
+
   async function submitVerification() {
     if (!current || !activeMethod || submitting) return;
     if (activeMethod.requires_browser) {
+      const pendingId = current.pending_id;
       await appStore.openAccountBrowser(
         current.account_id,
         current.username,
-        current.fallback_url ?? 'https://www.roblox.com/my/account#!/security',
+        current.fallback_url ?? 'https://www.roblox.com/login',
       );
+      await samApi.challengeDismiss(pendingId);
+      appStore.challengeQueue = appStore.challengeQueue.filter((c) => c.pending_id !== pendingId);
       return;
     }
     if (activeMethod.requires_code_input && !codeInput.trim()) {
@@ -106,7 +136,7 @@
     const pendingId = current.pending_id;
     submitting = true;
     errorMessage = '';
-    statusMessage = 'Verifying with Roblox and replaying action…';
+    statusMessage = 'Verifying over live Roblox session and replaying action…';
     const res = await samApi.challengeSubmitAndReplay(
       pendingId,
       activeMethod.media_type,
@@ -126,6 +156,9 @@
     );
     if (appStore.challengeReplayListener) {
       appStore.challengeReplayListener(replay);
+    }
+    if (replay.outcome.kind === 'interactive_challenge_required') {
+      await appStore.refreshPendingChallenges();
     }
     await Promise.all([appStore.refreshAccounts(), appStore.refreshLogs()]);
 
@@ -158,8 +191,15 @@
     <div class="modal-card">
       <header class="top-bar">
         <div class="badges">
-          <span class="chip">2-STEP VERIFICATION</span>
+          <span class="chip" class:browser-chip={isBrowserOnlyChallenge}>
+            {isBrowserOnlyChallenge ? 'BROWSER VERIFICATION' : '2-STEP VERIFICATION'}
+          </span>
           <span class="queue-pill">Remaining: {queueTotal}</span>
+          {#if current.live_session_connected}
+            <span class="live-pill" title="Live keep-alive Roblox session stays open until verification succeeds or you close this window">
+              ● Live Session ({current.live_transport_label})
+            </span>
+          {/if}
         </div>
         <span class="tool-tag">{current.tool_id.replaceAll('_', ' ')}</span>
       </header>
@@ -256,19 +296,30 @@
       {/if}
 
       <footer class="actions">
-        <button type="button" class="btn ghost" disabled={submitting} onclick={skipAccount}>
+        <button type="button" class="btn ghost" disabled={submitting || refreshingChallenge} onclick={skipAccount}>
           {queueTotal > 1 ? 'Skip Account' : 'Cancel'}
         </button>
+        {#if !isBrowserOnlyChallenge}
+          <button
+            type="button"
+            class="btn secondary"
+            disabled={submitting || refreshingChallenge}
+            onclick={refreshActiveChallenge}
+            title="Re-request a fresh Roblox challenge ID on the live session if the previous one expired"
+          >
+            {refreshingChallenge ? 'Refreshing…' : 'Refresh Challenge'}
+          </button>
+        {/if}
         <button
           type="button"
           class="btn primary"
-          disabled={submitting || !activeMethod}
+          disabled={submitting || refreshingChallenge || !activeMethod}
           onclick={submitVerification}
         >
           {#if submitting}
             Verifying…
           {:else if activeMethod?.requires_browser}
-            Open Browser
+            Open Browser (Auto-Capture)
           {:else}
             Verify &amp; Continue
           {/if}
@@ -322,6 +373,19 @@
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.04em;
+  }
+  .chip.browser-chip {
+    background: rgba(255, 159, 10, 0.16);
+    color: var(--sam-amber);
+  }
+  .live-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(48, 209, 88, 0.14);
+    border: 1px solid rgba(48, 209, 88, 0.32);
+    color: var(--sam-green);
+    font-size: 11px;
+    font-weight: 600;
   }
   .queue-pill {
     padding: 4px 10px;

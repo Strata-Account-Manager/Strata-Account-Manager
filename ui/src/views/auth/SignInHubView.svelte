@@ -1,7 +1,8 @@
 <!--
   Dedicated Sign In & Import workspace tab redesigned from scratch with 5 clean authentication and migration flows.
-  @version 1.0.6
+  @version 1.0.7
   Changelog:
+  - 1.0.7 (2026-12-15): Surface instant 1-click Open Browser (Auto-Capture) recovery card when Roblox /v2/login requests Proof-of-Work or CAPTCHA, and auto-open 2FA queue on real 2SV challenges.
   - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode credential & bulk triggers across all 5 OSes with automatic app reload, wrap credential login in Enter-submittable form, prevent localStorage draft leakage on sensitive fields, hide desktop-only external Chromium card on native mobile, and use theme-aware backgrounds.
   - 1.0.5 (2026-12-14): Bind Quick Login to persistent appStore controller (survives tab/app switches with auto-refresh & retry), unlock Browser account selector for all account states, and document 4-column user:pass:totp:cookie import.
   - 1.0.4 (2026-12-14): Collapse multi-column auth grids to single column below 820px for clean mobile usability without horizontal overflow.
@@ -28,6 +29,7 @@
   let credGroup = $state('001 Main');
   let savePassword = $state(true);
   let busy = $state(false);
+  let browserRecovery = $state<{ accountId: string; username: string; detail: string } | null>(null);
 
   // Cookie form
   let rawCookie = $state('');
@@ -125,7 +127,26 @@
     password = '';
     totpSecret = '';
     await appStore.refreshAccounts();
-    appStore.pushToast('success', `Signed in @${res.data?.account.username} (${res.data?.detail}).`);
+    const saved = res.data?.account;
+    const detail = res.data?.detail ?? '';
+    if (saved && saved.status === 'captcha_required') {
+      await appStore.refreshPendingChallenges();
+      if (appStore.challengeQueue.length === 0) {
+        browserRecovery = {
+          accountId: saved.account_id,
+          username: saved.username,
+          detail,
+        };
+        appStore.pushToast(
+          'warn',
+          `@${saved.username}: Roblox requires browser verification. Click Open Browser below to auto-capture the cookie.`,
+        );
+        return;
+      }
+    } else {
+      browserRecovery = null;
+    }
+    appStore.pushToast('success', `Signed in @${saved?.username} (${detail}).`);
   }
 
   async function submitCookie(overrideTokenId?: string) {
@@ -361,6 +382,28 @@
           <button type="submit" class="btn primary" disabled={busy}>
             {busy ? 'Authenticating…' : 'Sign In & Save to Vault'}
           </button>
+          {#if browserRecovery}
+            <div class="recovery-box">
+              <strong>Browser Verification Required for @{browserRecovery.username}</strong>
+              <p>{browserRecovery.detail}</p>
+              <button
+                type="button"
+                class="btn primary"
+                onclick={async () => {
+                  if (!browserRecovery) return;
+                  const target = browserRecovery;
+                  browserRecovery = null;
+                  await appStore.openAccountBrowser(
+                    target.accountId,
+                    target.username,
+                    'https://www.roblox.com/login',
+                  );
+                }}
+              >
+                Open Isolated Browser (Auto-Capture &amp; Close)
+              </button>
+            </div>
+          {/if}
         </form>
         <aside class="info-col">
           <h3>Credential Security</h3>
@@ -678,6 +721,18 @@
   .exp { font-size: 11.5px; color: var(--sam-dim); }
   .err-box { border-color: rgba(255, 69, 58, 0.45); background: rgba(255, 69, 58, 0.08); }
   .err-txt { color: var(--sam-red); }
+  .recovery-box {
+    margin-top: 4px;
+    padding: 14px;
+    border-radius: 14px;
+    background: rgba(255, 159, 10, 0.1);
+    border: 1px solid rgba(255, 159, 10, 0.4);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .recovery-box strong { font-size: 13px; color: var(--sam-amber); }
+  .recovery-box p { margin: 0; font-size: 12px; color: var(--sam-muted); line-height: 1.45; }
 
   .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
   .divider { height: 1px; background: var(--sam-border); margin: 4px 0; }

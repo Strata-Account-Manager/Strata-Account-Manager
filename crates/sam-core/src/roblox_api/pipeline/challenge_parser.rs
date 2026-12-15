@@ -3,8 +3,9 @@
 //! Handles `challengeMetadata` encoded either as a JSON object or as a nested JSON string,
 //! unwraps `chef` generic challenge wrappers, and preserves the original `actionType`.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Classify ProofOfWork explicitly, avoid defaulting non-2SV challenges to Authenticator, and support twoStepVerificationChallengeId / shouldShowRememberDeviceCheckbox metadata keys.
 //! - 1.0.1 (2026-12-14): Expand TwoStepMediaType and ChallengeKind to cover all 7 Roblox verification methods (Authenticator, Email, SMS, RecoveryCodes, CrossDevice, Passkey, SecurityKey) plus Reauthentication and AccountPin.
 //! - 1.0.0 (2026-12-13): Initial ChallengeEnvelopeParser supporting string/object metadata and chef unwrapping.
 
@@ -22,6 +23,8 @@ pub enum ChallengeKind {
     TwoStepVerification,
     /// Arkose / FunCaptcha interactive verification.
     Captcha,
+    /// Roblox browser Proof-of-Work anti-automation challenge (must be completed in browser).
+    ProofOfWork,
     /// Hardware or biometric passkey verification.
     Passkey,
     /// FIDO2 hardware security key verification.
@@ -121,16 +124,22 @@ impl ChallengeEnvelopeParser {
         let (effective_type, meta_obj) = unwrap_chef_envelope(challenge_type, normalized)?;
 
         let kind = classify_challenge_type(&effective_type);
-        let inner_challenge_id = meta_obj
-            .get("challengeId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(challenge_id)
+        let inner_challenge_id = ["challengeId", "twoStepVerificationChallengeId", "genericChallengeId"]
+            .iter()
+            .find_map(|key| {
+                meta_obj
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or(challenge_id.trim())
             .to_owned();
 
         let action_type = meta_obj
             .get("actionType")
             .and_then(Value::as_str)
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Generic")
             .to_owned();
@@ -140,9 +149,16 @@ impl ChallengeEnvelopeParser {
             .get("mediaType")
             .and_then(Value::as_str)
             .map(parse_media_type)
-            .unwrap_or(TwoStepMediaType::Authenticator);
+            .unwrap_or_else(|| {
+                if kind == ChallengeKind::TwoStepVerification {
+                    TwoStepMediaType::Authenticator
+                } else {
+                    TwoStepMediaType::Unknown
+                }
+            });
         let remember_device = meta_obj
             .get("rememberDevice")
+            .or_else(|| meta_obj.get("shouldShowRememberDeviceCheckbox"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
@@ -188,6 +204,7 @@ fn classify_challenge_type(raw: &str) -> ChallengeKind {
     match raw.trim().to_ascii_lowercase().as_str() {
         "twostepverification" => ChallengeKind::TwoStepVerification,
         "captcha" | "arkose" => ChallengeKind::Captcha,
+        "proofofwork" | "proof_of_work" | "pow" => ChallengeKind::ProofOfWork,
         "passkey" => ChallengeKind::Passkey,
         "securitykey" | "security_key" => ChallengeKind::SecurityKey,
         "securityquestions" | "security_questions" => ChallengeKind::SecurityQuestions,
@@ -244,6 +261,12 @@ mod tests {
         assert_eq!(parsed_chef.kind, ChallengeKind::TwoStepVerification);
         assert_eq!(parsed_chef.action_type, "PasswordChange");
         assert_eq!(parsed_chef.user_id, Some(123_456));
+
+        // Case 3: Proof-of-Work challenge must NEVER default to Authenticator TOTP.
+        let pow_b64 = BASE64_STD.encode(r#"{"sessionId":"pow-sess-1","artifacts":"{}"}"#);
+        let parsed_pow = ChallengeEnvelopeParser::parse("outer-pow", "proofofwork", &pow_b64)?;
+        assert_eq!(parsed_pow.kind, ChallengeKind::ProofOfWork);
+        assert_eq!(parsed_pow.media_type, TwoStepMediaType::Unknown);
         Ok(())
     }
 }

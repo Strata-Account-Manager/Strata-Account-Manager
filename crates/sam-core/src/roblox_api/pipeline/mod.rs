@@ -1,12 +1,14 @@
 //! Unified Roblox HTTP pipeline module exports (CSRF, rate limit, challenge solver, pipeline).
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Export LiveChallengeSession, SessionCookieJar, and extract_roblox_error_detail from challenge_session.rs.
 //! - 1.0.2 (2026-12-14): Wire interactive_challenge module and re-export InteractiveChallengeService & ChallengeMethodOption.
 //! - 1.0.1 (2026-12-13): Wire split pipeline/types.rs submodule.
 //! - 1.0.0 (2026-12-13): Re-export RobloxHttpPipeline, CsrfTokenCache, RateLimitBackoffPolicy, and challenge solvers.
 
 mod challenge_parser;
+mod challenge_session;
 mod csrf_cache;
 mod http_pipeline;
 mod interactive_challenge;
@@ -17,6 +19,9 @@ mod types;
 
 pub use challenge_parser::{
     ChallengeEnvelopeParser, ChallengeKind, ParsedChallengeEnvelope, TwoStepMediaType,
+};
+pub use challenge_session::{
+    LiveChallengeSession, SessionCookieJar, extract_roblox_error_detail,
 };
 pub use csrf_cache::CsrfTokenCache;
 pub use http_pipeline::RobloxHttpPipeline;

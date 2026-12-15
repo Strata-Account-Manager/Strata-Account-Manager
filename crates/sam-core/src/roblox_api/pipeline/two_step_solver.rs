@@ -3,8 +3,9 @@
 //! Automatically resolves `twostepverification` Authenticator challenges using stored TOTP or
 //! static 6-digit codes, while delegating CAPTCHA, Passkey, and Email/SMS prompts to UI modals.
 //!
-//! @version 1.0.4
+//! @version 1.0.5
 //! Changelog:
+//! - 1.0.5 (2026-12-15): Forward SessionCookieJar and Origin/Referer headers during 2FA/chef requests, extract Roblox JSON error details, and surface explicit ProofOfWork browser guidance.
 //! - 1.0.4 (2026-12-14): Preserve inner_challenge_id, raw_challenge_type, user_id, and remember_device on InteractiveChallengeSignal for interactive multi-method challenge replay.
 //! - 1.0.3 (2026-12-14): Compact chef unwrap block to keep module strictly under 300 lines.
 //! - 1.0.2 (2026-12-14): Compact interactive signal builder to keep two_step_solver concise.
@@ -14,7 +15,7 @@
 use crate::error::{SamError, SamResult};
 use crate::roblox_api::pipeline::{
     ChallengeEnvelopeParser, ChallengeKind, CsrfTokenCache, ParsedChallengeEnvelope,
-    TwoStepMediaType,
+    SessionCookieJar, TwoStepMediaType, extract_roblox_error_detail,
 };
 use crate::security::SecretString;
 use crate::totp::TotpOrBackupResolver;
@@ -110,6 +111,7 @@ impl TwoStepAutoSolver {
         &self,
         client: &reqwest::Client,
         csrf_cache: &CsrfTokenCache,
+        cookie_jar: &SessionCookieJar,
         account_id: Option<Uuid>,
         fallback_user_id: Option<u64>,
         security_token: Option<&SecretString>,
@@ -127,7 +129,16 @@ impl TwoStepAutoSolver {
                 "challengeMetadata": "{}",
             });
             let url = format!("{}/challenge/v1/continue", self.apis_base_url);
-            if let Ok(resp) = send_with_csrf(client, csrf_cache, account_id, security_token, &url, &chef_body).await
+            if let Ok(resp) = send_with_csrf(
+                client,
+                csrf_cache,
+                cookie_jar,
+                account_id,
+                security_token,
+                &url,
+                &chef_body,
+            )
+            .await
                 && resp.status().is_success()
                 && let Ok(unwrapped) = resp.json::<ChefContinueResponse>().await
                 && let (Some(inner_type), Some(inner_meta)) = (unwrapped.challenge_type, unwrapped.challenge_metadata)
@@ -142,12 +153,12 @@ impl TwoStepAutoSolver {
         let envelope = &active_envelope;
 
         if envelope.kind != ChallengeKind::TwoStepVerification {
-            return Ok(interactive_signal(
-                envelope,
-                account_id,
-                fallback_user_id,
-                format!("Interactive verification is required for challenge type '{}'", envelope.raw_challenge_type),
-            ));
+            let reason = match envelope.kind {
+                ChallengeKind::ProofOfWork => "Roblox requested browser proof-of-work verification ('proofofwork'). Click Open Browser to sign in natively and auto-capture the cookie.".to_owned(),
+                ChallengeKind::Captcha => "Roblox requested CAPTCHA verification. Click Open Browser to complete it and auto-capture the cookie.".to_owned(),
+                _ => format!("Interactive browser verification is required for challenge type '{}'", envelope.raw_challenge_type),
+            };
+            return Ok(interactive_signal(envelope, account_id, fallback_user_id, reason));
         }
         if envelope.media_type != TwoStepMediaType::Authenticator {
             return Ok(interactive_signal(
@@ -181,15 +192,32 @@ impl TwoStepAutoSolver {
             "code": resolved_code.code,
         });
 
-        let verify_resp = send_with_csrf(client, csrf_cache, account_id, security_token, &verify_url, &verify_body).await?;
-        if !verify_resp.status().is_success() {
+        let verify_resp = send_with_csrf(
+            client,
+            csrf_cache,
+            cookie_jar,
+            account_id,
+            security_token,
+            &verify_url,
+            &verify_body,
+        )
+        .await?;
+        let verify_status = verify_resp.status();
+        let verify_text = verify_resp
+            .text()
+            .await
+            .map_err(|err| SamError::network(format!("Failed reading 2FA verify body: {err}")))?;
+        if !verify_status.is_success() {
+            let detail = extract_roblox_error_detail(&verify_text)
+                .map(|d| format!(" — {d}"))
+                .unwrap_or_default();
             return Err(SamError::roblox_api(format!(
-                "Two-step authenticator verification rejected with HTTP {}",
-                verify_resp.status().as_u16()
+                "Two-step authenticator verification rejected (HTTP {}){detail}",
+                verify_status.as_u16()
             )));
         }
 
-        let parsed_verify: VerifyTokenResponse = verify_resp.json().await.map_err(|err| {
+        let parsed_verify: VerifyTokenResponse = serde_json::from_str(&verify_text).map_err(|err| {
             SamError::roblox_api(format!("Failed to parse 2FA verify response: {err}"))
         })?;
         let verification_token = parsed_verify.verification_token.ok_or_else(|| {
@@ -212,12 +240,25 @@ impl TwoStepAutoSolver {
             "challengeMetadata": continue_meta_str,
         });
 
-        let continue_resp = send_with_csrf(client, csrf_cache, account_id, security_token, &continue_url, &continue_body).await?;
-
-        if !continue_resp.status().is_success() {
+        let continue_resp = send_with_csrf(
+            client,
+            csrf_cache,
+            cookie_jar,
+            account_id,
+            security_token,
+            &continue_url,
+            &continue_body,
+        )
+        .await?;
+        let cont_status = continue_resp.status();
+        if !cont_status.is_success() {
+            let cont_text = continue_resp.text().await.unwrap_or_default();
+            let detail = extract_roblox_error_detail(&cont_text)
+                .map(|d| format!(" — {d}"))
+                .unwrap_or_default();
             return Err(SamError::roblox_api(format!(
-                "Challenge continuation endpoint rejected with HTTP {}",
-                continue_resp.status().as_u16()
+                "Challenge continuation endpoint rejected (HTTP {}){detail}",
+                cont_status.as_u16()
             )));
         }
 
@@ -232,18 +273,26 @@ impl TwoStepAutoSolver {
 async fn send_with_csrf(
     client: &reqwest::Client,
     csrf_cache: &CsrfTokenCache,
+    cookie_jar: &SessionCookieJar,
     account_id: Option<Uuid>,
     security_token: Option<&SecretString>,
     url: &str,
     body: &serde_json::Value,
 ) -> SamResult<reqwest::Response> {
     for attempt in 0..2 {
-        let mut req = client.post(url).json(body);
+        let mut req = client
+            .post(url)
+            .header(reqwest::header::ORIGIN, "https://www.roblox.com")
+            .header(reqwest::header::REFERER, "https://www.roblox.com/")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(body);
+        let mut cookie_parts = Vec::new();
         if let Some(cookie) = security_token {
-            req = req.header(
-                reqwest::header::COOKIE,
-                format!(".ROBLOSECURITY={}", cookie.expose_secret()),
-            );
+            cookie_parts.push(format!(".ROBLOSECURITY={}", cookie.expose_secret()));
+        }
+        cookie_parts.extend(cookie_jar.to_pairs());
+        if !cookie_parts.is_empty() {
+            req = req.header(reqwest::header::COOKIE, cookie_parts.join("; "));
         }
         if let Some(csrf) = csrf_cache.get(account_id) {
             req = req.header("x-csrf-token", csrf);
@@ -253,6 +302,7 @@ async fn send_with_csrf(
             .send()
             .await
             .map_err(|err| SamError::network(format!("Challenge HTTP request failed: {err}")))?;
+        cookie_jar.absorb_headers(resp.headers());
 
         if resp.status().as_u16() == 403
             && attempt == 0

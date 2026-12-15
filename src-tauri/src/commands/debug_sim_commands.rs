@@ -1,7 +1,8 @@
 //! Opt-in Debug Lab simulation commands for Multi-Device Unpair mock peers and 7-method 2FA modal testing.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-15): Populate live_session: None on synthetic Debug Lab PendingChallengeEntry.
 //! - 1.0.1 (2026-12-15): Add cross-OS credential trigger detector (`!debugmode` + `activemode`/`deactivemode`) and atomic config persistence helper.
 //! - 1.0.0 (2026-12-15): Split mock peer / remote disconnect simulator and 7-method 2FA challenge injector from debug_commands.rs.
 
@@ -167,6 +168,7 @@ pub async fn debug_inject_mock_challenge(
             account_id: Some(aid),
             reason: "[Debug Lab] Synthetic 7-method 2FA modal preview — click Dismiss to close.".to_owned(),
         },
+        live_session: None,
         fallback_url: Some("https://www.roblox.com/my/account#!/security".to_owned()),
         available_methods: methods,
     };

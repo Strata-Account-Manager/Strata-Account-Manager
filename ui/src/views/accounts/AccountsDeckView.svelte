@@ -1,8 +1,9 @@
 <!--
   Modern Dark Minimalist Accounts Deck with inline metadata editing, Quick Actions, and Quick Launch Dock.
   Onboarding & Migration live in the dedicated Sign In & Import workspace tab.
-  @version 1.0.9
+  @version 1.0.10
   Changelog:
+  - 1.0.10 (2026-12-15): Add optional Update Password and Update TOTP Secret fields to the inline Account Editor drawer.
   - 1.0.9 (2026-12-15): Surface launcher and delete error toasts cleanly and replace hardcoded dark launch-dock background with theme-aware surface variable.
   - 1.0.8 (2026-12-15): Require native confirmation modal before Delete Selected and optimize large account lists with content-visibility: auto.
   - 1.0.7 (2026-12-14): Unlock per-card Copy Password and Copy User:Pass buttons for expired UserPass accounts (cookie-only accounts still trigger strict English WARN + Popup).
@@ -35,6 +36,8 @@
   let editDesc = $state('');
   let editSavedPlace = $state('');
   let editNoRefresh = $state(false);
+  let editPassword = $state('');
+  let editTotpSecret = $state('');
 
   function openEditor(acc: AccountViewDto) {
     editingAccount = acc;
@@ -43,6 +46,8 @@
     editDesc = acc.description;
     editSavedPlace = acc.saved_place_id ? String(acc.saved_place_id) : '';
     editNoRefresh = acc.no_cookie_refresh;
+    editPassword = '';
+    editTotpSecret = '';
   }
 
   async function saveEditor() {
@@ -54,9 +59,13 @@
       description: editDesc,
       saved_place_id: Number(editSavedPlace.trim()) || 0,
       no_cookie_refresh: editNoRefresh,
+      password: editPassword ? editPassword : undefined,
+      totp_secret: editTotpSecret.trim() ? editTotpSecret.trim() : undefined,
     });
     if (res.ok) {
       editingAccount = null;
+      editPassword = '';
+      editTotpSecret = '';
       await appStore.refreshAccounts();
       appStore.pushToast('success', 'Account details saved to encrypted vault.');
     } else {
@@ -265,6 +274,20 @@
         <input class="dock-input" bind:value={editGroup} placeholder="Group (e.g. 001 Main)" />
         <input class="dock-input" bind:value={editSavedPlace} placeholder="Saved Place ID" />
         <input class="dock-input wide" bind:value={editDesc} placeholder="Note / Description" />
+        <input
+          class="dock-input"
+          type="password"
+          bind:value={editPassword}
+          data-no-persist="true"
+          placeholder="Update Password (blank = keep)"
+        />
+        <input
+          class="dock-input"
+          type="password"
+          bind:value={editTotpSecret}
+          data-no-persist="true"
+          placeholder="Update 2FA TOTP Secret (blank = keep)"
+        />
         <label class="no-ref"><input type="checkbox" bind:checked={editNoRefresh} /> Skip 20-day refresh</label>
         <button type="button" class="btn primary" onclick={saveEditor}>Save</button>
       </div>

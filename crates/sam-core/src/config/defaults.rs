@@ -1,7 +1,8 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Default maintenance.cookie_refresh_enabled to false on mobile platforms (Android/iOS) to prevent 4G/cellular cross-IP session invalidation on PC-minted cookies.
 //! - 1.0.6 (2026-12-15): Register debug.mode_enabled boolean key (default false) so Debug Lab state persists cleanly across reloads and restarts on all 5 OSes.
 //! - 1.0.5 (2026-12-14): Register background continuous cookie refresh defaults (6h interval, 20-day threshold, enabled by default).
 //! - 1.0.4 (2026-12-14): Register launch.multi_instance_enabled and launch.cookies_773_lock_enabled for persistent desktop state in SAMData/config.toml.
@@ -133,8 +134,8 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
         ),
         bool_desc(
             "maintenance.cookie_refresh_enabled",
-            "Continuously refreshes aging or expired session cookies in the background while the vault is unlocked.",
-            true,
+            "Keeps valid cookies warm and proactively rotates >20-day sessions in the background (enabled by default on Desktop; disabled by default on Mobile to avoid cross-IP cellular invalidation).",
+            !cfg!(any(target_os = "android", target_os = "ios")),
         ),
         int_desc(
             "maintenance.cookie_refresh_interval_hours",

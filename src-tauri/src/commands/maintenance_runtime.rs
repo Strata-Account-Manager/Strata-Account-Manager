@@ -3,8 +3,9 @@
 //! Runs strictly while the encrypted vault is unlocked, honors each account's `no_cookie_refresh`
 //! flag, emits `sam://vault-updated` when sessions refresh, and stops cleanly on app exit.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Align fallback default for maintenance.cookie_refresh_enabled with desktop-first cross-IP safety policy.
 //! - 1.0.2 (2026-12-15): Emit sam://vault-updated and sync signal when background cookie refresh demotes failed/expired accounts as well as refreshed ones.
 //! - 1.0.1 (2026-12-14): Pass app.clone() to trigger_sync_signal matching its 3-argument signature.
 //! - 1.0.0 (2026-12-14): Initial continuous background cookie refresh scheduler wired to SamAppState.
@@ -44,8 +45,10 @@ pub fn spawn_cookie_refresh_runtime(app: AppHandle, shutdown: CancellationToken)
 async fn run_refresh_tick(app: &AppHandle, state: &SamAppState) -> u64 {
     let (enabled, interval_hours, age_days, auto_relogin, auth_url, users_url) = {
         let cfg = state.config.read().await;
+        let default_enabled = !cfg!(any(target_os = "android", target_os = "ios"));
         (
-            cfg.get_bool("maintenance.cookie_refresh_enabled").unwrap_or(true),
+            cfg.get_bool("maintenance.cookie_refresh_enabled")
+                .unwrap_or(default_enabled),
             cfg.get_i64("maintenance.cookie_refresh_interval_hours")
                 .unwrap_or(6)
                 .max(1) as u64,

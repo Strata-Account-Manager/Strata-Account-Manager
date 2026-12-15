@@ -1,7 +1,8 @@
 //! Secret-free vault DTO projections exchanged between Tauri IPC and the frontend UI.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-15): Add optional password and totp_secret update fields to UpdateAccountMetaInput for editing vault credentials directly.
 //! - 1.0.3 (2026-12-14): Wire native macOS Keychain and Linux Secret Service sealing (with 0600 local fallback on headless hosts) into load_or_create_os_sealed_dek.
 //! - 1.0.2 (2026-12-13): Add OS-sealed random 32-byte CSPRNG DEK helper using Windows DPAPI (vault.key.dpapi).
 //! - 1.0.1 (2026-12-13): Pass explicit 20/60-day thresholds to cookie_aging_stage.
@@ -189,7 +190,7 @@ pub struct VaultStatusDto {
     pub account_count: usize,
 }
 
-/// Editable non-secret metadata fields for an account.
+/// Editable metadata and optional credential update fields for an account.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateAccountMetaInput {
     /// Target account ID.
@@ -206,4 +207,10 @@ pub struct UpdateAccountMetaInput {
     pub saved_place_id: Option<u64>,
     /// Optional updated `saved_job_id`.
     pub saved_job_id: Option<String>,
+    /// Optional new account password (non-empty updates stored password and upgrades login_source to UserPass).
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Optional updated Base32 TOTP secret (empty clears, non-empty stores zeroized secret).
+    #[serde(default)]
+    pub totp_secret: Option<String>,
 }

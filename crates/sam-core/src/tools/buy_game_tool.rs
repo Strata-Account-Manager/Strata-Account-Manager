@@ -1,7 +1,8 @@
 //! `BuyPaidGameTool`: resolves true `ProductId` (never `place_id`) and validates `purchased == true`.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-15): Surface exact Roblox JSON error details on non-200 purchase responses.
 //! - 1.0.2 (2026-12-14): Mark BuyPaidGameTool as single-account only to prevent accidental multi-account Robux spending.
 //! - 1.0.1 (2026-12-14): Add self-purchase guard and required Origin/Referer headers on economy purchase POST.
 //! - 1.0.0 (2026-12-13): Initial BuyPaidGameTool requiring valid ProductId, checking ownership, and verifying purchased==true.
@@ -10,7 +11,9 @@ use crate::account::AccountRecord;
 use crate::diagnostics::StructuredAuditLogger;
 use crate::error::ErrorCode;
 use crate::region::RegionLoginGate;
-use crate::roblox_api::pipeline::{PipelineRequest, RobloxHttpPipeline};
+use crate::roblox_api::pipeline::{
+    PipelineRequest, RobloxHttpPipeline, extract_roblox_error_detail,
+};
 use crate::tools::buy_gamepass_tool::validate_purchase_receipt;
 use crate::tools::{
     CredentialRequirement, ToolCategory, ToolMetadata, ToolOutcome, enforce_credential_requirement,
@@ -214,8 +217,11 @@ impl BuyPaidGameTool {
             };
         }
         if buy_resp.status != 200 {
+            let detail = extract_roblox_error_detail(&buy_resp.body)
+                .map(|d| format!(" — {d}"))
+                .unwrap_or_default();
             return ToolOutcome::Failed {
-                reason: format!("Paid game purchase rejected with HTTP {}", buy_resp.status),
+                reason: format!("Paid game purchase rejected (HTTP {}){detail}", buy_resp.status),
             };
         }
 

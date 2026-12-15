@@ -1,7 +1,8 @@
 //! DTO models and method-option descriptors for interactive Roblox 2FA verification.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Add explicit ProofOfWork and generic browser-required challenge labels in browser_fallback_option.
 //! - 1.0.0 (2026-12-14): Split ChallengeMethodOption and configuration response models from interactive_challenge.rs.
 
 use crate::roblox_api::pipeline::{ChallengeKind, TwoStepMediaType};
@@ -77,7 +78,22 @@ pub(crate) fn browser_fallback_option(
             TwoStepMediaType::SecurityKey,
             "Hardware Security Key (Complete in Browser)",
         ),
-        _ => (media_type, "Interactive Captcha / Browser Verification"),
+        ChallengeKind::ProofOfWork => (
+            TwoStepMediaType::Unknown,
+            "Browser Verification Required (Proof-of-Work)",
+        ),
+        ChallengeKind::Captcha => (
+            TwoStepMediaType::Unknown,
+            "Browser Verification Required (CAPTCHA)",
+        ),
+        _ => (
+            if media_type == TwoStepMediaType::Authenticator {
+                TwoStepMediaType::Unknown
+            } else {
+                media_type
+            },
+            "Complete Verification in Isolated Browser",
+        ),
     };
     ChallengeMethodOption {
         media_type: mt,

@@ -1,7 +1,8 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.17
+//! @version 1.0.18
 //! Changelog:
+//! - 1.0.18 (2026-12-15): Register challenge_commands::challenge_refresh for live 2FA challenge renewal.
 //! - 1.0.17 (2026-12-15): Restrict portable exe-adjacent SAMData folder to Windows/unpacked Linux so macOS .app bundles and Mobile always use OS app_data_dir, and register vault_import_accounts_bytes.
 //! - 1.0.16 (2026-12-15): Register sync_confirm_peer_disconnect, sync_dismiss_disconnect_notice, and opt-in Debug Lab commands.
 //! - 1.0.15 (2026-12-14): Register native mobile browser plugin on iOS/Android, spawn continuous 6h cookie refresh runtime, and register challenge queue + batch copy commands.
@@ -159,6 +160,7 @@ pub fn run() {
             tools_dispatch_commands::tools_execute_single,
             challenge_commands::challenge_list_pending,
             challenge_commands::challenge_send_code,
+            challenge_commands::challenge_refresh,
             challenge_commands::challenge_submit_and_replay,
             challenge_commands::challenge_dismiss,
             // System, Config, Mobile QR Pairing, Loopback API, Notch, Autostart & Console

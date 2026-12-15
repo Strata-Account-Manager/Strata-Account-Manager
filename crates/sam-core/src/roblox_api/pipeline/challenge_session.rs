@@ -1,0 +1,244 @@
+//! Persistent live Roblox HTTP session and non-secret cookie jar for interactive 2FA challenges.
+//!
+//! Keeps TCP/TLS connections and Roblox session/WAF cookies (`RBXSessionTracker`, `__cf_bm`, etc.)
+//! alive across the full `403 challenge -> send code -> verify -> /challenge/v1/continue -> replay`
+//! lifecycle until verification completes or the user closes the verification modal.
+//!
+//! @version 1.0.0
+//! Changelog:
+//! - 1.0.0 (2026-12-15): Initial LiveChallengeSession, SessionCookieJar, and Roblox API error extractor.
+
+use chrono::{DateTime, Utc};
+use reqwest::header::{HeaderMap, SET_COOKIE};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+/// Thread-safe per-account / per-challenge jar storing strictly non-secret Roblox session cookies.
+///
+/// `.ROBLOSECURITY` is never stored here; it remains zeroized inside [`crate::security::SecretString`].
+#[derive(Debug, Default)]
+pub struct SessionCookieJar {
+    cookies: RwLock<HashMap<String, String>>,
+}
+
+impl SessionCookieJar {
+    /// Creates an empty session cookie jar.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a new jar seeded with an existing list of `name=value` pairs.
+    pub fn from_pairs(pairs: &[String]) -> Self {
+        let jar = Self::new();
+        jar.absorb_pairs(pairs);
+        jar
+    }
+
+    /// Clones all currently stored cookies into an independent jar snapshot.
+    pub fn clone_snapshot(&self) -> Self {
+        let copied = self
+            .cookies
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        Self {
+            cookies: RwLock::new(copied),
+        }
+    }
+
+    /// Merges non-secret `Set-Cookie` headers from a Roblox HTTP response into this jar.
+    pub fn absorb_headers(&self, headers: &HeaderMap) {
+        let Ok(mut guard) = self.cookies.write() else {
+            return;
+        };
+        for value in headers.get_all(SET_COOKIE) {
+            let Ok(raw) = value.to_str() else { continue };
+            let first_pair = raw.split(';').next().unwrap_or(raw).trim();
+            let Some((name, val)) = first_pair.split_once('=') else {
+                continue;
+            };
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || name.eq_ignore_ascii_case(".ROBLOSECURITY") {
+                continue;
+            }
+            if val.is_empty() || raw.to_ascii_lowercase().contains("max-age=0") {
+                guard.remove(name);
+            } else {
+                guard.insert(name.to_owned(), val.to_owned());
+            }
+        }
+    }
+
+    /// Merges raw `name=value` cookie pairs into this jar (ignoring `.ROBLOSECURITY`).
+    pub fn absorb_pairs(&self, pairs: &[String]) {
+        let Ok(mut guard) = self.cookies.write() else {
+            return;
+        };
+        for pair in pairs {
+            let Some((name, val)) = pair.split_once('=') else {
+                continue;
+            };
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty() || val.is_empty() || name.eq_ignore_ascii_case(".ROBLOSECURITY") {
+                continue;
+            }
+            guard.insert(name.to_owned(), val.to_owned());
+        }
+    }
+
+    /// Exports all stored non-secret cookies as deterministic `name=value` pairs.
+    pub fn to_pairs(&self) -> Vec<String> {
+        let Ok(guard) = self.cookies.read() else {
+            return Vec::new();
+        };
+        let mut items: Vec<(&String, &String)> = guard.iter().collect();
+        items.sort_by(|a, b| a.0.cmp(b.0));
+        items.into_iter().map(|(k, v)| format!("{k}={v}")).collect()
+    }
+
+    /// Returns the number of tracked non-secret session cookies.
+    pub fn len(&self) -> usize {
+        self.cookies.read().map(|g| g.len()).unwrap_or(0)
+    }
+
+    /// Returns `true` when no non-secret session cookies are stored.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Live keep-alive HTTP client and cookie state pinned to an open interactive 2FA modal.
+#[derive(Debug, Clone)]
+pub struct LiveChallengeSession {
+    /// Dedicated keep-alive `reqwest::Client` pinned to the account's resolved proxy transport.
+    pub client: reqwest::Client,
+    /// Accumulated non-secret Roblox session/WAF cookies from the initial 403 and subsequent steps.
+    pub cookie_jar: Arc<SessionCookieJar>,
+    /// Human-readable transport label (`"Direct"` or `"Proxy (<id>)"`).
+    pub transport_label: String,
+    /// Optional proxy ID associated with this live session.
+    pub resolved_proxy_id: Option<String>,
+    /// UTC timestamp when the live challenge connection was established.
+    pub established_at_utc: DateTime<Utc>,
+}
+
+impl LiveChallengeSession {
+    /// Creates a new live challenge session wrapping `client` and a snapshot of `cookie_jar`.
+    pub fn new(
+        client: reqwest::Client,
+        cookie_jar: Arc<SessionCookieJar>,
+        resolved_proxy_id: Option<String>,
+    ) -> Self {
+        let transport_label = match &resolved_proxy_id {
+            Some(pid) => format!("Proxy ({pid})"),
+            None => "Direct".to_owned(),
+        };
+        Self {
+            client,
+            cookie_jar,
+            transport_label,
+            resolved_proxy_id,
+            established_at_utc: Utc::now(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GenericRobloxErrorEnvelope {
+    #[serde(default)]
+    errors: Vec<GenericRobloxErrorItem>,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    error: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenericRobloxErrorItem {
+    #[serde(default)]
+    code: Option<i32>,
+    #[serde(default)]
+    message: String,
+    #[serde(rename = "userFacingMessage", default)]
+    user_facing_message: String,
+}
+
+/// Extracts a concise human-readable error detail (`code` + message) from any Roblox JSON error body.
+pub fn extract_roblox_error_detail(body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = serde_json::from_str::<GenericRobloxErrorEnvelope>(trimmed).ok()?;
+    if let Some(first) = parsed.errors.into_iter().next() {
+        let msg = if !first.user_facing_message.trim().is_empty() {
+            first.user_facing_message.trim().to_owned()
+        } else if !first.message.trim().is_empty() {
+            first.message.trim().to_owned()
+        } else {
+            String::new()
+        };
+        return match (first.code, msg.is_empty()) {
+            (Some(code), false) => Some(format!("code {code}: {msg}")),
+            (Some(code), true) => Some(format!("code {code}")),
+            (None, false) => Some(msg),
+            (None, true) => None,
+        };
+    }
+    if !parsed.message.trim().is_empty() {
+        return Some(parsed.message.trim().to_owned());
+    }
+    if !parsed.error.trim().is_empty() {
+        return Some(parsed.error.trim().to_owned());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::HeaderValue;
+
+    #[test]
+    fn cookie_jar_tracks_session_cookies_and_never_stores_roblosecurity() {
+        let jar = SessionCookieJar::new();
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static(".ROBLOSECURITY=TOPSECRET; Path=/; HttpOnly"),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("RBXSessionTracker=abc123; Path=/"),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("__cf_bm=waf-token-9; Path=/; Secure"),
+        );
+        jar.absorb_headers(&headers);
+
+        let pairs = jar.to_pairs();
+        assert_eq!(pairs.len(), 2);
+        assert!(pairs.iter().any(|p| p == "RBXSessionTracker=abc123"));
+        assert!(pairs.iter().any(|p| p == "__cf_bm=waf-token-9"));
+        assert!(!pairs.iter().any(|p| p.contains(".ROBLOSECURITY")));
+    }
+
+    #[test]
+    fn extracts_roblox_error_codes_and_messages_cleanly() {
+        let body = r#"{"errors":[{"code":10,"message":"The provided code is invalid.","userFacingMessage":"Invalid code. Please try again."}]}"#;
+        assert_eq!(
+            extract_roblox_error_detail(body).as_deref(),
+            Some("code 10: Invalid code. Please try again.")
+        );
+
+        let body_msg = r#"{"errors":[{"code":1,"message":"The challenge is invalid."}]}"#;
+        assert_eq!(
+            extract_roblox_error_detail(body_msg).as_deref(),
+            Some("code 1: The challenge is invalid.")
+        );
+    }
+}

@@ -1,8 +1,9 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.15
+ * @version 1.0.16
  * Changelog:
+ * - 1.0.16 (2026-12-15): Add live_session_connected, live_transport_label, challenge_kind to PendingChallengeDto, add challengeRefresh IPC binding, and allow optional password/totp_secret in vaultUpdateAccountMeta.
  * - 1.0.15 (2026-12-15): Add vaultImportAccountsBytes IPC binding for native iOS/Android 6-format account import.
  * - 1.0.14 (2026-12-15): Add PeerConnectionStatus, RevokedPeerNotice, syncConfirmPeerDisconnect, syncDismissDisconnectNotice, Debug Lab IPC bindings, and lightweight opt-in IPC latency telemetry.
  * - 1.0.13 (2026-12-14): Add optional batch uses parameter to authIssueVnContinueOnce and fix serversListUniversePlaces field name (`id` matching Rust UniverseSubPlace).
@@ -259,7 +260,10 @@ export interface PendingChallengeDto {
   display_name: string;
   tool_id: string;
   reason: string;
+  challenge_kind: string | Record<string, string>;
   action_type: string;
+  live_session_connected: boolean;
+  live_transport_label: string;
   fallback_url: string | null;
   available_methods: ChallengeMethodOption[];
 }
@@ -511,6 +515,8 @@ export const samApi = {
     no_cookie_refresh?: boolean;
     saved_place_id?: number;
     saved_job_id?: string;
+    password?: string;
+    totp_secret?: string;
   }) => callCommand<AccountViewDto>('vault_update_account_meta', { input }),
   vaultDeleteAccounts: (accountIds: string[]) =>
     callCommand<number>('vault_delete_accounts', { accountIds }),
@@ -787,6 +793,8 @@ export const samApi = {
   challengeListPending: () => callCommand<PendingChallengeDto[]>('challenge_list_pending'),
   challengeSendCode: (pendingId: string, mediaType: TwoStepMediaType) =>
     callCommand<string>('challenge_send_code', { pendingId, mediaType }),
+  challengeRefresh: (pendingId: string) =>
+    callCommand<PendingChallengeDto>('challenge_refresh', { pendingId }),
   challengeSubmitAndReplay: (pendingId: string, mediaType: TwoStepMediaType, code: string) =>
     callCommand<ChallengeReplayResultDto>('challenge_submit_and_replay', {
       pendingId,

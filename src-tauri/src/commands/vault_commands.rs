@@ -1,7 +1,8 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-15): Allow updating stored password and TOTP secret in vault_update_account_meta (zeroized, never logged).
 //! - 1.0.6 (2026-12-15): Intercept !debugmode activemode/deactivemode lines in bulk account import so debug triggers reload cleanly and are never stored in vault.samv.
 //! - 1.0.5 (2026-12-14): Trigger instant multi-device sync signals after account bulk-add, metadata edit, delete, and legacy/external imports.
 //! - 1.0.4 (2026-12-14): Record deleted account tombstones in `DeviceSyncEngine` so two-way multi-device sync propagates deletions cleanly.
@@ -16,7 +17,7 @@ use crate::commands::vault_dto::{
 };
 use crate::state::{SamAppState, SamCommandResponse};
 use chrono::Utc;
-use sam_core::account::AccountInputParser;
+use sam_core::account::{AccountInputParser, AccountLoginSource};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::importers::{ExternalJsonBundleImporter, LegacyRamJsonAndIniImporter};
@@ -149,6 +150,20 @@ pub async fn vault_update_account_meta(
     if let Some(job_id) = input.saved_job_id {
         let trimmed = job_id.trim();
         rec.saved_job_id = if trimmed.is_empty() { None } else { Some(trimmed.to_owned()) };
+    }
+    if let Some(new_pw) = input.password
+        && !new_pw.is_empty()
+    {
+        rec.password = Some(SecretString::new(new_pw));
+        rec.login_source = AccountLoginSource::UserPass;
+    }
+    if let Some(new_totp) = input.totp_secret {
+        let trimmed = new_totp.trim();
+        rec.totp_secret = if trimmed.is_empty() {
+            None
+        } else {
+            Some(SecretString::new(trimmed))
+        };
     }
     rec.last_checked_utc = Some(Utc::now());
     let dto = AccountViewDto::from(&rec);

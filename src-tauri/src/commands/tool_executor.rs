@@ -1,7 +1,8 @@
 //! Unified 25-tool executor shared by single-account, batch, and challenge-replay Tauri commands.
 //!
-//! @version 1.0.8
+//! @version 1.0.9
 //! Changelog:
+//! - 1.0.9 (2026-12-15): Forward optional current_password override to AddOrChangeMailTool and initialize last_used_utc on successful live Roblox operations.
 //! - 1.0.8 (2026-12-15): Stamp last_checked_utc on HTTP 401 auto-demotion so Multi-Device Sync deterministically propagates Live -> Die transitions.
 //! - 1.0.7 (2026-12-14): Allow local vault copy tools (copy_username, copy_password, copy_credentials) on accounts with expired cookies while keeping strict UserPass+password guards.
 //! - 1.0.6 (2026-12-14): Auto-demote stale accounts returning HTTP 401 to InvalidCredentials in vault with clear Open Browser recovery guidance.
@@ -112,8 +113,21 @@ pub async fn execute_tool_for_account(
         "add_or_change_mail" | "add_mail" => {
             let email = str_param(params, "email");
             let skip = params.get("skip_verification").and_then(Value::as_bool).unwrap_or(false);
+            let old_pw = params
+                .get("current_password")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(SecretString::new);
             AddOrChangeMailTool::new(&ep.settings)
-                .execute(pipeline, Some(store.as_ref()), audit, rec, &email, skip)
+                .execute_with_password(
+                    pipeline,
+                    Some(store.as_ref()),
+                    audit,
+                    rec,
+                    &email,
+                    skip,
+                    old_pw.as_ref(),
+                )
                 .await
         }
         "change_password" => {
@@ -249,6 +263,17 @@ pub async fn execute_tool_for_account(
         }
         other => ToolOutcome::Failed { reason: format!("Unknown tool identifier '{other}'") },
     };
+    if let ToolOutcome::Success { .. } = outcome
+        && !matches!(
+            tool_id,
+            "copy_username" | "copy_password" | "copy_credentials" | "copy_full_credentials" | "formatted_text_export"
+        )
+        && rec.status == AccountHealthStatus::Valid
+        && rec.last_used_utc.is_none()
+    {
+        rec.last_used_utc = Some(chrono::Utc::now());
+        let _ = store.upsert_atomic(rec.clone()).await;
+    }
     if let ToolOutcome::Failed { ref reason } = outcome
         && (reason.contains("HTTP 401") || reason.to_ascii_lowercase().contains("not authenticated"))
     {

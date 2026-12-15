@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Accounts Deck with adaptive 1/2-column grid, live-account lockout,
   inline metadata editor, and Android Multi-Instance Package / iOS deep-link launcher.
-  @version 1.0.3
+  @version 1.0.4
   Changelog:
+  - 1.0.4 (2026-12-15): Add optional Update Password and Update TOTP Secret inputs in the mobile Edit Account drawer.
   - 1.0.3 (2026-12-15): Unlock per-card Copy Pass & User:Pass on expired UserPass accounts, require confirmation before Delete Selected, and add content-visibility: auto on account cards for smooth mobile scrolling.
   - 1.0.2 (2026-12-14): Add unlocked Open Browser button (native iOS/Android WebView auto-capture + RAM cleanup), unlock multi-account Check Live across all account states, and add batch User:Pass / Full Credentials copy buttons.
   - 1.0.1 (2026-12-14): Use `cookie_aging_stage` from `AccountViewDto` for account status dot coloring.
@@ -23,6 +24,8 @@
   let editAlias = $state('');
   let editGroup = $state('');
   let editDesc = $state('');
+  let editPassword = $state('');
+  let editTotpSecret = $state('');
 
   const operationalSelectedIds = $derived(
     appStore.selectedAccountIds.filter((id) => {
@@ -46,6 +49,8 @@
     editAlias = acc.alias;
     editGroup = acc.group;
     editDesc = acc.description;
+    editPassword = '';
+    editTotpSecret = '';
   }
 
   async function saveEdit() {
@@ -55,9 +60,13 @@
       alias: editAlias,
       group: editGroup,
       description: editDesc,
+      password: editPassword ? editPassword : undefined,
+      totp_secret: editTotpSecret.trim() ? editTotpSecret.trim() : undefined,
     });
     if (res.ok) {
       editing = null;
+      editPassword = '';
+      editTotpSecret = '';
       await appStore.refreshAccounts();
       appStore.pushToast('success', 'Account updated.');
     } else {
@@ -205,6 +214,20 @@
       <input class="field-in" type="text" bind:value={editAlias} placeholder="Alias (optional)" />
       <input class="field-in" type="text" bind:value={editGroup} placeholder="Group" />
       <input class="field-in" type="text" bind:value={editDesc} placeholder="Note" />
+      <input
+        class="field-in"
+        type="password"
+        bind:value={editPassword}
+        data-no-persist="true"
+        placeholder="Update Password (optional — blank keeps current)"
+      />
+      <input
+        class="field-in"
+        type="password"
+        bind:value={editTotpSecret}
+        data-no-persist="true"
+        placeholder="Update 2FA TOTP Secret (optional — blank keeps current)"
+      />
       <button type="button" class="act primary" onclick={saveEdit}>Save Changes</button>
     </div>
   {/if}
