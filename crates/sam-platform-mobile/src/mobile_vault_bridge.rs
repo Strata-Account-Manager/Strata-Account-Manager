@@ -1,11 +1,12 @@
 //! Mobile OS vault bridge contract, isolated WebView profile registry, and Roblox deep-link helper.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-15): Delegate build_mobile_deep_link to sam_core::launcher::UniversalDeepLinkBuilder so all LaunchTarget variants including ShareLinkFallback stay in sync.
 //! - 1.0.0 (2026-12-13): Initial MobileVaultBridge, IsolatedWebviewProfile registry, and roblox:// deep-link builder.
 
 use sam_core::error::{SamError, SamResult};
-use sam_core::launcher::LaunchTarget;
+use sam_core::launcher::{LaunchTarget, UniversalDeepLinkBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -89,58 +90,7 @@ impl MobileSessionManager {
 
     /// Builds a native mobile `roblox://` deep-link URL for `target`.
     pub fn build_mobile_deep_link(target: &LaunchTarget) -> SamResult<String> {
-        match target {
-            LaunchTarget::Place { place_id, .. } => {
-                if *place_id == 0 {
-                    return Err(SamError::invalid_input("place_id must be greater than zero"));
-                }
-                Ok(format!("roblox://experiences/start?placeId={place_id}"))
-            }
-            LaunchTarget::Job {
-                place_id, job_id, ..
-            } => {
-                if *place_id == 0 || job_id.trim().is_empty() {
-                    return Err(SamError::invalid_input(
-                        "Job deep-link requires place_id and non-empty job_id",
-                    ));
-                }
-                Ok(format!(
-                    "roblox://experiences/start?placeId={place_id}&gameInstanceId={}",
-                    job_id.trim()
-                ))
-            }
-            LaunchTarget::PrivateServer {
-                place_id,
-                access_code,
-                link_code,
-            } => {
-                if *place_id == 0 {
-                    return Err(SamError::invalid_input("place_id must be greater than zero"));
-                }
-                if let Some(code) = link_code.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-                    return Ok(format!(
-                        "roblox://experiences/start?placeId={place_id}&linkCode={code}"
-                    ));
-                }
-                if let Some(acc) = access_code.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-                    return Ok(format!(
-                        "roblox://experiences/start?placeId={place_id}&accessCode={acc}"
-                    ));
-                }
-                Err(SamError::invalid_input(
-                    "Private server deep-link requires link_code or access_code",
-                ))
-            }
-            LaunchTarget::FollowUser { target_user_id } => {
-                if *target_user_id == 0 {
-                    return Err(SamError::invalid_input(
-                        "target_user_id must be greater than zero",
-                    ));
-                }
-                Ok(format!("roblox://navigation/profile?userId={target_user_id}"))
-            }
-            LaunchTarget::AppHome => Ok("roblox://navigation/home".to_owned()),
-        }
+        Ok(UniversalDeepLinkBuilder::build(target)?.universal_scheme_uri)
     }
 }
 
