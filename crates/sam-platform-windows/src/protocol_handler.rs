@@ -4,8 +4,9 @@
 //! `HKCR\roblox-player\shell\open\command`) so `SAM` accurately identifies Bloxstrap,
 //! Fishstrap, Official Roblox Launcher, or a custom bootstrapper.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Extract Windows executable basename by splitting on both `\` and `/` so cross-platform tests pass identically on Unix and Windows.
 //! - 1.0.0 (2026-12-16): Initial WindowsProtocolHandlerInfo detector and pure-Rust command classifier.
 
 use serde::{Deserialize, Serialize};
@@ -105,8 +106,8 @@ pub fn classify_protocol_command(raw_command: &str) -> WindowsProtocolHandlerInf
     } else {
         let exe_label = exe
             .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
+            .and_then(|p| p.to_str())
+            .and_then(|s| s.rsplit(['\\', '/']).find(|seg| !seg.is_empty()))
             .map(|n| format!("Custom ({n})"))
             .unwrap_or_else(|| "Custom Protocol Handler".to_owned());
         WindowsProtocolHandlerInfo {
