@@ -1,7 +1,8 @@
 //! Coordinates multi-account client launches with sequential delay or bounded async parallelism.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Annotate explicit `BatchLaunchProgressEvent` channel type in unit test for strict type inference.
 //! - 1.0.1 (2026-12-16): Add `run_sequential_with_factory` invoking `prepare_before_launch`, lazy AuthTicket generation per account, live progress events, and instant cancellation.
 //! - 1.0.0 (2026-12-13): Initial BatchLaunchCoordinator with delay mode, parallel mode, and cancellation support.
 
@@ -397,7 +398,7 @@ mod tests {
         // Verify sequential lazy factory calls `prepare_before_launch` and cancels cleanly mid-delay.
         let cancel = CancellationToken::new();
         let cancel_clone = cancel.clone();
-        let (tx, mut rx) = mpsc::channel(16);
+        let (tx, mut rx) = mpsc::channel::<BatchLaunchProgressEvent>(16);
         let id1 = Uuid::new_v4();
         let id2 = Uuid::new_v4();
         let entries = vec![(id1, "c1".to_owned(), "c1"), (id2, "c2".to_owned(), "c2")];
