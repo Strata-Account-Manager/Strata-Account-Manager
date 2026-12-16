@@ -1,10 +1,12 @@
 //! Magic-byte CRX2/CRX3/ZIP extension unpacker with Zip Slip defense, auto-flattening, and manifest validation.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Enforce required manifest name/version/manifest_version (2 or 3) and extract safe manifest icons + derived extension IDs.
 //! - 1.0.0 (2026-12-16): Initial pure-Rust ExtensionPackageUnpacker supporting content-based Cr24/ZIP detection, nested directory flattening, and _locales manifest name resolution.
 
 use crate::error::{SamError, SamResult};
+use crate::extensions::icon_extractor::ExtensionIconExtractor;
 use crate::extensions::models::ExtensionManifestMeta;
 use std::collections::VecDeque;
 use std::fs::{self, File};
@@ -144,7 +146,10 @@ impl ExtensionPackageUnpacker {
             .get("manifest_version")
             .and_then(serde_json::Value::as_u64)
             .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| SamError::invalid_input("manifest.json is missing numeric manifest_version"))?;
+            .filter(|v| *v == 2 || *v == 3)
+            .ok_or_else(|| {
+                SamError::invalid_input("manifest.json must specify manifest_version 2 or 3")
+            })?;
         let version = json
             .get("version")
             .and_then(serde_json::Value::as_str)
@@ -159,7 +164,7 @@ impl ExtensionPackageUnpacker {
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Unnamed Extension");
+            .ok_or_else(|| SamError::invalid_input("manifest.json is missing required name field"))?;
         let name = resolve_localized_message(ext_dir, raw_name, default_locale);
 
         let description = json
@@ -168,12 +173,16 @@ impl ExtensionPackageUnpacker {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|d| resolve_localized_message(ext_dir, d, default_locale));
+        let icon_data_uri = ExtensionIconExtractor::extract_from_manifest(ext_dir, &json);
+        let derived_id = ExtensionIconExtractor::derive_id_from_manifest_key(&json);
 
         Ok(ExtensionManifestMeta {
             name,
             version,
             manifest_version,
             description,
+            icon_data_uri,
+            derived_id,
         })
     }
 }

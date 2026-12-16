@@ -1,7 +1,8 @@
 //! Domain models and typed reports for SAM cross-platform Chromium extension management.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Add Disabled status, manifest icon/ID fields, structured ExtensionErrorCategory/ExtensionFailureDetail, and ExtensionImportOutcome.
 //! - 1.0.0 (2026-12-16): Initial platform-agnostic models for extension syncing, manifests, profile import, and two-way storage sync.
 
 use serde::{Deserialize, Serialize};
@@ -55,18 +56,63 @@ pub struct ExtensionManifestMeta {
     pub manifest_version: u32,
     /// Optional short description from `manifest.json`.
     pub description: Option<String>,
+    /// Optional lightweight `data:` URI extracted from `manifest.json` icons (<= 128 KiB).
+    #[serde(default)]
+    pub icon_data_uri: Option<String>,
+    /// Optional 32-character `a-p` extension ID derived from `manifest.json`'s `"key"` field.
+    #[serde(default)]
+    pub derived_id: Option<String>,
 }
 
 /// Operational health status of an extension entry after sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionItemStatus {
-    /// Validated, unpacked, and ready to pass to Chromium.
+    /// Validated, unpacked, enabled, and ready to pass to Chromium.
     Active,
+    /// Validated and unpacked, but intentionally disabled by the user (not passed to Chromium).
+    Disabled,
     /// Skipped because identical content or link was already active.
     Duplicate,
     /// Failed download, unpack, or `manifest.json` validation.
     Error,
+}
+
+fn default_enabled_true() -> bool {
+    true
+}
+
+/// High-level error category rendered as a colored badge inside SAM's Extension Error modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionErrorCategory {
+    /// Archive magic bytes or ZIP/CRX payload is corrupted or truncated.
+    CorruptedArchive,
+    /// Archive or folder is missing a root `manifest.json`.
+    MissingManifest,
+    /// `manifest.json` is malformed or missing required fields (`name`, `version`, `manifest_version`).
+    InvalidExtension,
+    /// Remote Chrome Web Store or direct `.crx` download failed (HTTP 404, HTML page, or network error).
+    DownloadFailed,
+    /// File extension is not a supported extension package, link list, or folder.
+    UnsupportedFile,
+    /// Browser refused runtime extension loading (for example, Google Chrome 137+ CDP block).
+    LoadBlocked,
+    /// Local filesystem read/write permission or I/O failure.
+    IoError,
+}
+
+/// Structured, human-readable failure item rendered inside `ExtensionErrorModal`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionFailureDetail {
+    /// Source filename, folder name, or URL that failed.
+    pub source_label: String,
+    /// High-level category badge for quick diagnosis.
+    pub category: ExtensionErrorCategory,
+    /// Exact technical error reason in English.
+    pub message: String,
+    /// Concise actionable remediation tip for the user.
+    pub hint: String,
 }
 
 /// Structured record describing one extension processed during sync.
@@ -90,7 +136,16 @@ pub struct InstalledExtensionRecord {
     pub content_hash: Option<String>,
     /// Canonical unpacked directory path passed to Chromium (forward slashes on Windows).
     pub unpacked_dir: Option<String>,
-    /// Operational status (`active`, `duplicate`, or `error`).
+    /// Optional short description parsed from `manifest.json`.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Optional embedded icon `data:` URI extracted from the unpacked extension folder.
+    #[serde(default)]
+    pub icon_data_uri: Option<String>,
+    /// Whether this extension is enabled for Chromium launches.
+    #[serde(default = "default_enabled_true")]
+    pub enabled: bool,
+    /// Operational status (`active`, `disabled`, `duplicate`, or `error`).
     pub status: ExtensionItemStatus,
     /// Diagnostic detail or error message.
     pub detail: Option<String>,
@@ -137,12 +192,31 @@ pub struct ExtensionSyncSummary {
     pub unpacked_count: usize,
     /// Number of stale unpacked directories removed after their sources were deleted.
     pub removed_count: usize,
+    /// Number of valid extensions currently disabled by the user.
+    #[serde(default)]
+    pub disabled_count: usize,
     /// Descriptions of skipped duplicate packages or links.
     pub skipped_duplicates: Vec<String>,
     /// Descriptions of download, unpack, or manifest validation errors.
     pub errors: Vec<String>,
+    /// Structured failure items with category badges and remediation hints for the error modal.
+    #[serde(default)]
+    pub failure_details: Vec<ExtensionFailureDetail>,
     /// Structured English audit log entries generated during sync.
     pub logs: Vec<ExtensionLogEntry>,
+}
+
+/// Result returned after validating and importing one or more user-selected extension files/folders.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionImportOutcome {
+    /// Number of valid files, folders, or links accepted into `SAMData/Extensions/`.
+    pub imported_count: usize,
+    /// Number of duplicate items skipped cleanly.
+    pub skipped_duplicates: usize,
+    /// Structured list of invalid, corrupted, or unsupported items rejected before acceptance.
+    pub failures: Vec<ExtensionFailureDetail>,
+    /// Full post-import sync summary.
+    pub summary: ExtensionSyncSummary,
 }
 
 /// Extension discovered inside an isolated Chromium user profile (`Default/Extensions/<id>/<ver>/`).
@@ -162,6 +236,9 @@ pub struct ProfileExtensionCandidate {
     pub source_dir: PathBuf,
     /// Canonical Chrome Web Store URL candidate for downloading the official `.crx`.
     pub store_url: String,
+    /// Optional embedded icon `data:` URI extracted from the profile's unpacked folder.
+    #[serde(default)]
+    pub icon_data_uri: Option<String>,
 }
 
 /// Summary returned after two-way extension storage sync between shared store and an account profile.

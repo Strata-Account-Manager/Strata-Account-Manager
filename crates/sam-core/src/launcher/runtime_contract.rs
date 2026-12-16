@@ -1,7 +1,8 @@
 //! Cross-platform client runtime contract and launch data models.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Add `prepare_before_launch`, `preferred_launcher_mode`, and `is_cookies_773_locked` hooks on PlatformClientRuntime and extend MultiInstanceStatus with handler/773/warning diagnostics.
 //! - 1.0.1 (2026-12-15): Add LaunchTarget::ShareLinkFallback for resilient VIP/Invite share-link launching across all 5 OSes.
 //! - 1.0.0 (2026-12-13): Initial PlatformClientRuntime trait and launch/session/window structs.
 
@@ -139,16 +140,25 @@ pub struct ClientChannelInfo {
 }
 
 /// Live multi-instance lock state reported by the platform runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MultiInstanceStatus {
     /// True when the OS supports native multi-instance management.
     pub supported: bool,
     /// True when multi-instance is currently enabled by the user.
     pub enabled: bool,
-    /// True when the singleton mutex/event guard is actively held.
+    /// True when the singleton mutex/profile guard is actively held.
     pub singleton_guard_active: bool,
     /// Number of singleton handles closed across running client processes.
     pub closed_remote_handles: usize,
+    /// True when the exclusive `RobloxCookies.dat` lock (Error 773 Fix) is currently held.
+    #[serde(default)]
+    pub cookies_773_locked: bool,
+    /// Human-readable active launch handler (e.g. `Bloxstrap`, `Fishstrap`, `Official Roblox Player`, `Sober (Flatpak)`).
+    #[serde(default)]
+    pub active_handler: Option<String>,
+    /// Optional non-fatal English warning (e.g. `RobloxCookies.dat` already locked by an existing client).
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /// Platform-specific runtime contract implemented by Windows, macOS, Linux, and Mobile crates.
@@ -164,6 +174,22 @@ pub trait PlatformClientRuntime: Send + Sync {
 
     /// Enables or disables the exclusive `RobloxCookies.dat` lock guard (error 773 mitigation).
     fn set_cookies_773_lock(&self, enabled: bool) -> SamResult<bool>;
+
+    /// Returns `true` when the exclusive `RobloxCookies.dat` lock guard is actively held.
+    fn is_cookies_773_locked(&self) -> bool {
+        false
+    }
+
+    /// Performs lightweight OS-specific singleton cleanup immediately before spawning a new client
+    /// (Windows closes `ROBLOX_singletonEvent`, macOS unlinks `/RobloxPlayerUniq`, Linux verifies Sober).
+    fn prepare_before_launch(&self) -> SamResult<usize> {
+        Ok(0)
+    }
+
+    /// Describes the active native launch mode or registered handler label for UI diagnostics.
+    fn preferred_launcher_mode(&self) -> &'static str {
+        "protocol"
+    }
 
     /// Discovers installed Roblox client channels and compatible launchers.
     fn discover_client_channels(&self) -> Vec<ClientChannelInfo>;

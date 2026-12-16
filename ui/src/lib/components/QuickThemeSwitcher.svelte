@@ -1,7 +1,8 @@
 <!--
   Top-bar Quick Theme Switcher button & glass popover switching between all 3 Strata Liquid Glass themes.
-  @version 1.0.1
+  @version 1.0.2
   Changelog:
+  - 1.0.2 (2026-12-16): Align compact-auto media breakpoint to 1360px-1639px matching 9-tab Desktop Hotbar Tier B.
   - 1.0.1 (2026-12-16): Fix dead scoped compact label class by wiring explicit hideLabelBelow1560 prop and internal media query so 1366x768/1440x900 cleanly collapse Theme label to swatch circle.
   - 1.0.0 (2026-12-15): Initial QuickThemeSwitcher switching Strata Obsidian, Frosted Dusk, and Alabaster Light live.
 -->
@@ -194,7 +195,7 @@
     color: var(--accent);
   }
 
-  @media (max-width: 1559px) and (min-width: 1340px) {
+  @media (max-width: 1639px) and (min-width: 1360px) {
     .theme-btn.compact-auto {
       width: 34px;
       padding: 0;

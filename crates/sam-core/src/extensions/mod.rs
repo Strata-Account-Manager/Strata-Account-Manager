@@ -1,7 +1,8 @@
 //! Platform-agnostic Chromium browser extension management, CRX/ZIP unpacking, and two-way storage sync.
 //!
-//! @version 1.0.2
+//! @version 1.0.3
 //! Changelog:
+//! - 1.0.3 (2026-12-16): Export icon_extractor, import_validator, and extension_mutator modules and structured error/import types.
 //! - 1.0.2 (2026-12-16): Export loopback CDP Extensions.loadUnpacked loader (cdp_loader) for Chrome 137+ fallback verification.
 //! - 1.0.1 (2026-12-16): Export source_processor module alongside sync_coordinator.
 //! - 1.0.0 (2026-12-16): Initial platform-agnostic extensions module exports.
@@ -14,6 +15,12 @@ pub mod crx_unpacker;
 pub mod dedup_registry;
 /// Async `.crx` downloader for Chrome Web Store IDs and direct URLs.
 pub mod downloader;
+/// Enable/Disable toggle, 1-to-1 removal, and store-first profile extension promotion.
+pub mod extension_mutator;
+/// Safe manifest icon `data:` URI extractor and public-key extension ID derivation.
+pub mod icon_extractor;
+/// Strict validate-before-accept importer for user-selected extension files, folders, and link lists.
+pub mod import_validator;
 /// Multi-format link extractor for `.txt`, `.log`, `.md`, `.docx`, and `.xlsx`/`.xlsm`.
 pub mod link_reader;
 /// Domain models and structured reports for extension synchronization and profile import.
@@ -33,11 +40,15 @@ pub use cdp_loader::{CdpExtensionLoader, CdpLoadReport, CdpLoadedExtension, CdpR
 pub use crx_unpacker::ExtensionPackageUnpacker;
 pub use dedup_registry::{ExtensionDedupRegistry, TrackedUnpackedExtension};
 pub use downloader::ExtensionCrxDownloader;
+pub use extension_mutator::{ExtensionMutator, ProfilePromoteReport};
+pub use icon_extractor::ExtensionIconExtractor;
+pub use import_validator::{ExtensionImportValidator, ImportValidationBatch};
 pub use link_reader::ExtensionLinkReader;
 pub use models::{
-    ExtensionItemStatus, ExtensionLinkEntry, ExtensionLinkKind, ExtensionLogEntry,
-    ExtensionManifestMeta, ExtensionSourceKind, ExtensionSyncSummary, InstalledExtensionRecord,
-    ProfileExtensionCandidate, StorageSyncReport,
+    ExtensionErrorCategory, ExtensionFailureDetail, ExtensionImportOutcome, ExtensionItemStatus,
+    ExtensionLinkEntry, ExtensionLinkKind, ExtensionLogEntry, ExtensionManifestMeta,
+    ExtensionSourceKind, ExtensionSyncSummary, InstalledExtensionRecord, ProfileExtensionCandidate,
+    StorageSyncReport,
 };
 pub use profile_importer::{ProfileExtensionImporter, PromoteExtensionResult};
 pub use readme_bootstrap::{ExtensionReadmeBootstrap, UI_LINKS_FILENAME};

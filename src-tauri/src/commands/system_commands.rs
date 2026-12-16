@@ -1,7 +1,8 @@
 //! Typed Tauri commands for configuration, Mobile Companion QR pairing, Loopback API, Notch window, and audit logs.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-16): Live-sync `launch.windows_launch_mode` changes into WindowsPlatformRuntime.
 //! - 1.0.5 (2026-12-15): Live-sync network.respect_system_proxy changes into ReqwestTransportFactory and VietnamLoginGuard and invalidate cached Geo-IP state.
 //! - 1.0.4 (2026-12-14): Gate desktop-only Floating Notch window creation behind #[cfg(desktop)] for clean Android/iOS mobile builds.
 //! - 1.0.3 (2026-12-13): Extract desktop integration commands (autostart, external browser discovery) into desktop_integration_commands.rs.
@@ -144,6 +145,12 @@ pub async fn system_set_config_value(
         state.transport_factory.set_respect_system_proxy(enabled);
         state.vietnam_guard.set_respect_system_proxy(enabled);
         state.vietnam_guard.invalidate_all();
+    }
+    #[cfg(target_os = "windows")]
+    if key == "launch.windows_launch_mode"
+        && let Some(mode) = value.as_str()
+    {
+        state.platform_runtime.set_direct_exe_mode(mode.eq_ignore_ascii_case("direct_exe"));
     }
     Ok(SamCommandResponse::success(true))
 }

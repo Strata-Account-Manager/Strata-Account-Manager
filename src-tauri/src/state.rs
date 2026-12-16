@@ -1,7 +1,8 @@
 //! Application-wide managed Tauri state and redacted IPC response envelope.
 //!
-//! @version 1.0.11
+//! @version 1.0.12
 //! Changelog:
+//! - 1.0.12 (2026-12-16): Pass data_dir to macOS/Linux runtimes, hydrate Windows launch mode & auto-773-Fix on startup, and track active_batch_launch_cancel cleanly.
 //! - 1.0.11 (2026-12-15): Reuse update_and_links_commands::detect_host_os_device_name to keep state.rs compact.
 //! - 1.0.10 (2026-12-15): Detect native host device name via 5-OS platform adapters and pass it into DeviceSyncEngine::load_or_create_with_device_name.
 //! - 1.0.9 (2026-12-15): Hydrate network.respect_system_proxy on ReqwestTransportFactory at startup and hold pending_email_otp session state.
@@ -119,6 +120,8 @@ pub struct SamAppState {
     pub loopback_server: RwLock<Option<LocalLoopbackApiServer>>,
     /// Active batch tool cancellation token.
     pub active_batch_cancel: RwLock<Option<CancellationToken>>,
+    /// Active sequential batch game launch cancellation token.
+    pub active_batch_launch_cancel: RwLock<Option<CancellationToken>>,
     /// Active inbound Roblox Quick Login session (holds zeroized `private_key` strictly in Rust).
     pub inbound_quick_login: RwLock<Option<InboundQuickLoginSession>>,
     /// Active passwordless Email One-Time Code challenge session awaiting user verification code.
@@ -157,50 +160,44 @@ impl SamAppState {
         transport_factory
             .set_respect_system_proxy(config_val.get_bool("network.respect_system_proxy").unwrap_or(true));
 
-        let twostep_url = config_val
-            .get_str("roblox.twostep_base_url")
-            .unwrap_or("https://twostepverification.roblox.com")
-            .to_owned();
-        let apis_url = config_val
-            .get_str("roblox.apis_base_url")
-            .unwrap_or("https://apis.roblox.com")
-            .to_owned();
-
+        let twostep_url = config_val.get_str("roblox.twostep_base_url").unwrap_or("https://twostepverification.roblox.com").to_owned();
+        let apis_url = config_val.get_str("roblox.apis_base_url").unwrap_or("https://apis.roblox.com").to_owned();
         let pipeline = Arc::new(RobloxHttpPipeline::new(
-            router_dyn,
-            Arc::clone(&transport_factory),
-            Arc::clone(&vietnam_guard),
-            twostep_url,
-            apis_url,
+            router_dyn, Arc::clone(&transport_factory), Arc::clone(&vietnam_guard), twostep_url, apis_url,
         ));
-
         let webviews = Arc::new(IsolatedWebviewManager::new(data_dir.join("profiles")));
-        let companion_server = Arc::new(MobileCompanionPairingServer::new(
-            "Strata Desktop",
-            "127.0.0.1:7964",
-        ));
+        let companion_server = Arc::new(MobileCompanionPairingServer::new("Strata Desktop", "127.0.0.1:7964"));
         let device_sync = Arc::new(DeviceSyncEngine::load_or_create_with_device_name(
-            data_dir.clone(),
-            Some(detect_host_os_device_name()),
+            data_dir.clone(), Some(detect_host_os_device_name()),
         ));
 
         #[cfg(target_os = "windows")]
-        let platform_runtime = Arc::new(sam_platform_windows::WindowsPlatformRuntime::new(Vec::new())?);
+        let platform_runtime = {
+            let rt = sam_platform_windows::WindowsPlatformRuntime::new(Vec::new())?;
+            rt.set_direct_exe_mode(
+                config_val.get_str("launch.windows_launch_mode").unwrap_or("protocol").eq_ignore_ascii_case("direct_exe"),
+            );
+            Arc::new(rt)
+        };
         #[cfg(target_os = "macos")]
-        let platform_runtime = Arc::new(sam_platform_macos::MacOsPlatformRuntime::default());
+        let platform_runtime = Arc::new(sam_platform_macos::MacOsPlatformRuntime::with_data_dir(data_dir.clone()));
         #[cfg(target_os = "linux")]
-        let platform_runtime = Arc::new(sam_platform_linux::LinuxPlatformRuntime::default());
+        let platform_runtime = Arc::new(sam_platform_linux::LinuxPlatformRuntime::with_data_dir(data_dir.clone()));
 
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
-            if config_val.get_bool("launch.multi_instance_enabled").unwrap_or(false) {
+            let multi_on = config_val.get_bool("launch.multi_instance_enabled").unwrap_or(false);
+            if multi_on {
                 match platform_runtime.set_multi_instance(true) {
                     Ok(_) => { let _ = audit_logger.log(sam_core::diagnostics::AuditLevel::Info, "launcher", "Restored persisted Multi-Instance state (ON) from SAMData/config.toml", None); }
                     Err(err) => { let _ = audit_logger.log(sam_core::diagnostics::AuditLevel::Warn, "launcher", &format!("Could not restore Multi-Instance on startup: {}", err.message()), None); }
                 }
             }
-            if config_val.get_bool("launch.cookies_773_lock_enabled").unwrap_or(false) {
-                let _ = platform_runtime.set_cookies_773_lock(true);
+            let auto_773 = multi_on && config_val.get_bool("launch.auto_lock_cookies_on_multi").unwrap_or(true);
+            if config_val.get_bool("launch.cookies_773_lock_enabled").unwrap_or(false) || auto_773 {
+                if let Err(err) = platform_runtime.set_cookies_773_lock(true) {
+                    let _ = audit_logger.log(sam_core::diagnostics::AuditLevel::Warn, "launcher", &format!("Could not lock RobloxCookies.dat on startup: {}", err.message()), None);
+                }
             }
         }
 
@@ -232,6 +229,7 @@ impl SamAppState {
             proxy_pools: RwLock::new(Vec::new()),
             loopback_server: RwLock::new(None),
             active_batch_cancel: RwLock::new(None),
+            active_batch_launch_cancel: RwLock::new(None),
             inbound_quick_login: RwLock::new(None),
             pending_email_otp: RwLock::new(None),
             pending_challenges: Arc::new(RwLock::new(Vec::new())),
@@ -258,33 +256,23 @@ impl SamAppState {
     }
 
     /// Appends a redacted audit log entry to disk and the live console stream.
-    pub async fn record_audit(
-        &self,
-        level: sam_core::diagnostics::AuditLevel,
-        component: &str,
-        message: &str,
-    ) {
+    pub async fn record_audit(&self, level: sam_core::diagnostics::AuditLevel, component: &str, message: &str) {
         let _ = self.audit_logger.log(level, component, message, None);
     }
 
     /// Returns the vault file path inside `data_dir`.
-    pub fn vault_file_path(&self) -> PathBuf {
-        self.data_dir.join("vault.samv")
-    }
+    pub fn vault_file_path(&self) -> PathBuf { self.data_dir.join("vault.samv") }
 
     /// Returns a cloned `Arc<AtomicVaultStore>` or `VaultLocked` if not yet unlocked.
     pub async fn require_vault(&self) -> Result<Arc<AtomicVaultStore>, SamError> {
-        self.vault
-            .read()
-            .await
-            .clone()
-            .ok_or_else(|| SamError::vault_locked("Vault is locked; unlock vault first"))
+        self.vault.read().await.clone().ok_or_else(|| SamError::vault_locked("Vault is locked; unlock vault first"))
     }
 
     /// Releases native locks, closes isolated WebViews, and stops background servers on exit.
     pub async fn shutdown_cleanly(&self, app: &tauri::AppHandle) {
         self.maintenance_shutdown.cancel();
         if let Some(cancel) = self.active_batch_cancel.write().await.take() { cancel.cancel(); }
+        if let Some(cancel) = self.active_batch_launch_cancel.write().await.take() { cancel.cancel(); }
         self.webviews.close_all(app).await;
         self.sync_handles.shutdown().await;
         if let Some(srv) = self.loopback_server.write().await.take() { srv.shutdown().await; }

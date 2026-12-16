@@ -1,7 +1,8 @@
 //! Roblox `authentication-ticket` client for native client game launches.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Include Origin: https://www.roblox.com alongside Referer for reliable auth-ticket minting.
 //! - 1.0.1 (2026-12-14): Enforce AccountRecord::require_authenticated_live before requesting a Roblox launch AuthTicket.
 //! - 1.0.0 (2026-12-13): Initial AuthTicketClient requesting single-use rbx-authentication-ticket headers.
 
@@ -46,6 +47,8 @@ impl AuthTicketClient {
         req.totp_secret = account.totp_secret.clone();
         req.extra_headers
             .push(("Referer".to_owned(), "https://www.roblox.com/".to_owned()));
+        req.extra_headers
+            .push(("Origin".to_owned(), "https://www.roblox.com".to_owned()));
         req.json_body = Some(serde_json::json!({}));
 
         let resp = pipeline.execute(&req).await?;

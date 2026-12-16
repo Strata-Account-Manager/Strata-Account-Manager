@@ -1,7 +1,8 @@
-//! macOS platform runtime adapter supporting `open -n -a Roblox.app` multi-instance launches.
+//! macOS platform runtime adapter supporting APFS CoW slot cloning and POSIX semaphore cleanup.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-16): Wire `MacOsSlotCloner` (APFS CoW + Xcode CLT pre-check), `unlink_roblox_singleton_semaphore`, `~/Applications/Roblox.app` discovery, `with_data_dir`, and `prepare_before_launch`.
 //! - 1.0.3 (2026-12-15): Deliver launch URIs directly via Launch Services (`open [-n] [-a Roblox.app] <uri>`) without `--args`, and support `ShareLinkFallback` universal URIs.
 //! - 1.0.2 (2026-12-14): Populate window_rect: None on RunningSessionInfo items.
 //! - 1.0.1 (2026-12-14): Wire native macOS Keychain sealing and pgrep running session discovery.
@@ -9,6 +10,8 @@
 
 use crate::deep_link_launcher::build_macos_launch_args;
 use crate::keychain_and_autostart::MacOsKeychainManager;
+use crate::semaphore_guard::unlink_roblox_singleton_semaphore;
+use crate::slot_cloner::{MacOsSlotCloner, discover_roblox_app_bundle};
 
 use sam_core::error::{SamError, SamResult};
 use sam_core::launcher::{
@@ -16,8 +19,10 @@ use sam_core::launcher::{
     PlatformClientRuntime, RobloxLaunchUriBuilder, RunningSessionInfo, UniversalDeepLinkBuilder,
     WindowRect,
 };
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Command invocation plan produced for launching Roblox on macOS.
@@ -29,46 +34,100 @@ pub struct MacOsLaunchCommand {
     pub args: Vec<String>,
 }
 
-/// Platform runtime adapter targeting macOS desktops.
+/// Platform runtime adapter targeting macOS desktops (Apple Silicon arm64 & Intel x64).
 pub struct MacOsPlatformRuntime {
     app_bundle_path: PathBuf,
+    slot_cloner: MacOsSlotCloner,
     multi_instance_enabled: AtomicBool,
+    account_slots: Mutex<HashMap<String, usize>>,
+    last_warning: Mutex<Option<String>>,
 }
 
 impl Default for MacOsPlatformRuntime {
     fn default() -> Self {
-        Self::new(PathBuf::from("/Applications/Roblox.app"))
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let app = discover_roblox_app_bundle(home.as_deref())
+            .unwrap_or_else(|| PathBuf::from("/Applications/Roblox.app"));
+        let default_instances = std::env::temp_dir().join("sam-macos-instances");
+        Self::new_with_instances_root(app, default_instances)
     }
 }
 
 impl MacOsPlatformRuntime {
-    /// Creates a new macOS runtime targeting `app_bundle_path`.
+    /// Creates a new macOS runtime storing APFS slot clones under `<data_dir>/macos_instances/`.
+    pub fn with_data_dir(data_dir: PathBuf) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let app = discover_roblox_app_bundle(home.as_deref())
+            .unwrap_or_else(|| PathBuf::from("/Applications/Roblox.app"));
+        Self::new_with_instances_root(app, data_dir.join("macos_instances"))
+    }
+
+    /// Creates a new macOS runtime targeting an explicit `app_bundle_path`.
     pub fn new(app_bundle_path: PathBuf) -> Self {
+        Self::new_with_instances_root(
+            app_bundle_path,
+            std::env::temp_dir().join("sam-macos-instances"),
+        )
+    }
+
+    /// Creates a new macOS runtime with explicit bundle and APFS clone storage directories.
+    pub fn new_with_instances_root(app_bundle_path: PathBuf, instances_root: PathBuf) -> Self {
         Self {
             app_bundle_path,
+            slot_cloner: MacOsSlotCloner::new(instances_root),
             multi_instance_enabled: AtomicBool::new(false),
+            account_slots: Mutex::new(HashMap::new()),
+            last_warning: Mutex::new(None),
         }
     }
 
-    /// Builds the Launch Services `open` command line delivering `uri` as a native URL event.
-    /// Uses `-n` when multi-instance mode is enabled so macOS opens a separate app instance.
-    pub fn build_open_command(&self, uri: &str) -> MacOsLaunchCommand {
+    /// Returns the discovered source `Roblox.app` path.
+    pub fn app_bundle_path(&self) -> &Path { &self.app_bundle_path }
+
+    /// Removes all cloned APFS `slot_*` bundles and returns the number of removed directories.
+    pub fn cleanup_cloned_slots(&self) -> SamResult<usize> {
+        if let Ok(mut map) = self.account_slots.lock() { map.clear(); }
+        self.slot_cloner.cleanup_all_slots()
+    }
+
+    /// Returns the current number of cached APFS slot clones on disk.
+    pub fn cloned_slot_count(&self) -> usize { self.slot_cloner.slot_count() }
+
+    /// Builds the Launch Services `open` command line for `bundle_path` and `uri`.
+    pub fn build_open_command_for_bundle(&self, bundle_path: &Path, uri: &str) -> MacOsLaunchCommand {
         let multi = self.multi_instance_enabled.load(Ordering::SeqCst);
-        let args = build_macos_launch_args(&self.app_bundle_path, uri, multi);
-        MacOsLaunchCommand {
-            program: "open".to_owned(),
-            args,
-        }
+        MacOsLaunchCommand { program: "open".to_owned(), args: build_macos_launch_args(bundle_path, uri, multi) }
+    }
+
+    /// Builds the Launch Services `open` command line targeting the primary `Roblox.app`.
+    pub fn build_open_command(&self, uri: &str) -> MacOsLaunchCommand {
+        self.build_open_command_for_bundle(&self.app_bundle_path, uri)
+    }
+
+    fn assign_slot_for_account(&self, account_key: &str) -> usize {
+        let Ok(mut slots) = self.account_slots.lock() else { return 0; };
+        if let Some(&existing) = slots.get(account_key) { return existing; }
+        let next = slots.len();
+        slots.insert(account_key.to_owned(), next);
+        next
     }
 }
 
 impl PlatformClientRuntime for MacOsPlatformRuntime {
-    fn platform_id(&self) -> &'static str {
-        "macos"
-    }
+    fn platform_id(&self) -> &'static str { "macos" }
 
     fn set_multi_instance(&self, enabled: bool) -> SamResult<MultiInstanceStatus> {
         self.multi_instance_enabled.store(enabled, Ordering::SeqCst);
+        if enabled {
+            let _ = unlink_roblox_singleton_semaphore();
+            if cfg!(target_os = "macos") && !MacOsSlotCloner::is_codesign_available()
+                && let Ok(mut w) = self.last_warning.lock()
+            {
+                *w = Some("Xcode Command Line Tools are not installed (`xcode-select --install`). Cloned slots will keep the original signature without patching Info.plist.".to_owned());
+            }
+        } else if let Ok(mut w) = self.last_warning.lock() {
+            *w = None;
+        }
         Ok(self.multi_instance_status())
     }
 
@@ -79,11 +138,21 @@ impl PlatformClientRuntime for MacOsPlatformRuntime {
             enabled,
             singleton_guard_active: enabled,
             closed_remote_handles: 0,
+            cookies_773_locked: false,
+            active_handler: Some(if enabled { "Roblox.app (APFS CoW + Semaphore Unlink)" } else { "Roblox.app (Launch Services)" }.to_owned()),
+            warning: self.last_warning.lock().ok().and_then(|g| g.clone()),
         }
     }
 
-    fn set_cookies_773_lock(&self, _enabled: bool) -> SamResult<bool> {
-        Ok(false)
+    fn set_cookies_773_lock(&self, _enabled: bool) -> SamResult<bool> { Ok(false) }
+
+    fn prepare_before_launch(&self) -> SamResult<usize> {
+        if !self.multi_instance_enabled.load(Ordering::SeqCst) { return Ok(0); }
+        Ok(usize::from(unlink_roblox_singleton_semaphore().unwrap_or(false)))
+    }
+
+    fn preferred_launcher_mode(&self) -> &'static str {
+        if self.multi_instance_enabled.load(Ordering::SeqCst) { "macos_apfs_multi" } else { "macos_launch_services" }
     }
 
     fn discover_client_channels(&self) -> Vec<ClientChannelInfo> {
@@ -103,7 +172,9 @@ impl PlatformClientRuntime for MacOsPlatformRuntime {
     }
 
     async fn launch_session(&self, request: &LaunchRequest) -> SamResult<LaunchedSessionHandle> {
-        let (launch_uri, preview, channel_label) =
+        let _ = self.prepare_before_launch();
+
+        let (launch_uri, preview, mut channel_label) =
             if matches!(request.target, LaunchTarget::ShareLinkFallback { .. }) {
                 let bundle = UniversalDeepLinkBuilder::build(&request.target)?;
                 (
@@ -126,7 +197,25 @@ impl PlatformClientRuntime for MacOsPlatformRuntime {
             ));
         }
 
-        let cmd = self.build_open_command(&launch_uri);
+        let target_bundle = if self.multi_instance_enabled.load(Ordering::SeqCst) {
+            let slot_idx = self.assign_slot_for_account(&request.account_id.to_string());
+            if slot_idx == 0 {
+                self.app_bundle_path.clone()
+            } else {
+                let cloned = self.slot_cloner.ensure_slot(slot_idx, &self.app_bundle_path)?;
+                if let Some(warn) = cloned.warning
+                    && let Ok(mut w) = self.last_warning.lock()
+                {
+                    *w = Some(warn);
+                }
+                channel_label = format!("macos_apfs_slot_{slot_idx}");
+                cloned.bundle_path
+            }
+        } else {
+            self.app_bundle_path.clone()
+        };
+
+        let cmd = self.build_open_command_for_bundle(&target_bundle, &launch_uri);
         let child = Command::new(&cmd.program)
             .args(&cmd.args)
             .spawn()
@@ -193,7 +282,11 @@ mod tests {
         assert_eq!(single.program, "open");
         assert!(!single.args.contains(&"-n".to_owned()));
 
-        rt.set_multi_instance(true)?;
+        let status = rt.set_multi_instance(true)?;
+        assert!(status.supported);
+        assert!(status.enabled);
+        assert_eq!(rt.preferred_launcher_mode(), "macos_apfs_multi");
+
         let multi = rt.build_open_command("roblox-player:1+launchmode:play");
         assert_eq!(multi.args[0], "-n");
         assert!(!multi.args.contains(&"--args".to_owned()));

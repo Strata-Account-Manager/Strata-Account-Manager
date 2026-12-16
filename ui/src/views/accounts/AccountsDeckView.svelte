@@ -2,8 +2,10 @@
   Strata Liquid Glass Accounts Deck with dynamic local-time + device-name greeting,
   real 150x150 cached Roblox avatars, optical Amber/Crimson directional luminous status rims,
   Slide-Over Account Inspector Drawer, 1-field VIP/Invite Link Quick Launch, and flex-centered Floating Dock.
-  @version 1.0.14
+  @version 1.0.16
   Changelog:
+  - 1.0.16 (2026-12-16): Route multi-account launches through sequential BatchLaunchCoordinator IPC (`launcher_launch_batch`) with live Floating Dock progress pill and instant Cancel button (eliminating 0ms loop).
+  - 1.0.15 (2026-12-16): Switch Desktop right-click menu to cascading DesktopAccountContextMenu (4 submenus, 26 tools, 4-way auto-flip) and keep Floating Dock cleanly single-row on Desktop >= 960px.
   - 1.0.14 (2026-12-16): Make Floating Dock input flexible (flex: 1 1 260px) with concise placeholder eliminating text cut-off across all desktop widths and clamp account grid min column width cleanly.
   - 1.0.13 (2026-12-15): Upgrade to Strata Liquid Glass with dynamic greeting, real cached avatars, optical Amber/Crimson rims, Card/Compact toggle, Slide-Over Inspector Drawer, 1-field VIP/Invite link resolution, and flex-centered Floating Dynamic Dock.
   - 1.0.12 (2026-12-15): Format all 6 Roblox login methods cleanly, separate HBA/Standard/Raw Cookie badges, rename unauthenticated browser button to Verify Account, add Open Multi-Browser (2+) toolbar action, and wire grouped right-click AccountContextMenu.
@@ -12,7 +14,7 @@
 -->
 <script lang="ts">
   import AccountAvatar from '../../lib/components/AccountAvatar.svelte';
-  import AccountContextMenu from '../../lib/components/AccountContextMenu.svelte';
+  import DesktopAccountContextMenu from '../../lib/components/DesktopAccountContextMenu.svelte';
   import AccountInspectorDrawer from '../../lib/components/AccountInspectorDrawer.svelte';
   import { EN } from '../../lib/i18n/en';
   import { samApi, type AccountViewDto } from '../../lib/api/tauri-client';
@@ -195,17 +197,33 @@
     }
     launching = true;
     try {
-      let okCount = 0;
+      const hasSharedInput = Boolean(dockTargetInput.trim() || dockJobInput.trim());
+      const sharedTarget = hasSharedInput ? await buildTargetFromDockInput(null) : null;
+      if (hasSharedInput && !sharedTarget) {
+        return;
+      }
+
+      const items: Array<{ account_id: string; target: Record<string, unknown> }> = [];
       for (const id of ids) {
-        const acc = appStore.accounts.find((a) => a.account_id === id);
-        const target = await buildTargetFromDockInput(acc?.saved_place_id ?? null);
-        if (!target) continue;
-        const ok = await appStore.launchGameUniversal(target, id);
-        if (ok) okCount += 1;
+        if (sharedTarget) {
+          items.push({ account_id: id, target: sharedTarget });
+        } else {
+          const acc = appStore.accounts.find((a) => a.account_id === id);
+          if (acc?.saved_place_id) {
+            const target = acc.saved_job_id
+              ? { mode: 'job', place_id: acc.saved_place_id, job_id: acc.saved_job_id, is_teleport: false }
+              : { mode: 'place', place_id: acc.saved_place_id, is_teleport: false };
+            items.push({ account_id: id, target });
+          }
+        }
       }
-      if (okCount === 0) {
+
+      if (items.length === 0) {
         appStore.pushToast('warn', 'Paste a VIP / Invite link, enter a Place ID, or set a Saved Place ID.');
+        return;
       }
+
+      await appStore.launchAccountsBatch(items);
     } finally {
       launching = false;
     }
@@ -503,7 +521,28 @@
     <!-- Flex-Centered Floating Dynamic Dock (Zero translateX(-50%) drift!) -->
     <div class="dock-anchor">
       <div class="floating-dock glass-dock">
-        {#if appStore.selectedAccountIds.length > 0}
+        {#if appStore.batchLaunching}
+          {@const prog = appStore.batchLaunchProgress}
+          <span class="sel-pill">
+            {prog ? `${prog.index}/${prog.total}` : 'Batch'}
+          </span>
+          <span class="dock-progress-text">
+            {#if prog?.stage === 'waiting'}
+              Launched @{prog.username} · next in {Math.round(prog.delay_ms / 1000)}s…
+            {:else if prog}
+              Launching @{prog.username}…
+            {:else}
+              Preparing sequential launch queue…
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="dock-danger"
+            onclick={() => void appStore.cancelActiveBatchLaunch()}
+          >
+            Cancel
+          </button>
+        {:else if appStore.selectedAccountIds.length > 0}
           <span class="sel-pill">{appStore.selectedAccountIds.length} Selected</span>
           <input
             class="dock-in wide"
@@ -578,14 +617,17 @@
   />
 </div>
 
-<AccountContextMenu
+<DesktopAccountContextMenu
   open={ctxOpen}
   x={ctxX}
   y={ctxY}
   targetAccount={ctxAccount}
   selectedIds={appStore.selectedAccountIds}
   onClose={() => (ctxOpen = false)}
+  onInspect={(acc) => (inspectedAccountId = acc.account_id)}
   onEdit={(acc) => openEditor(acc)}
+  onQuickJoin={() => (appStore.activeTab = 'servers')}
+  onAssignProxy={() => (appStore.activeTab = 'proxies')}
   onDelete={(ids) => void deleteAccountIds(ids)}
 />
 
@@ -893,15 +935,24 @@
   .mini-btn.browser-rescue { border-color: var(--amber-rim-mid); background: var(--amber-soft); color: var(--amber); font-weight: 650; }
   .mini-btn.hba-rebind { border-color: var(--accent-rim); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
-  /* Floating Dynamic Dock inside flex .dock-anchor */
+  /* Floating Dynamic Dock inside flex .dock-anchor — single sleek row on Desktop >= 960px */
   .floating-dock {
-    max-width: min(860px, 100%);
+    width: max-content;
+    max-width: min(920px, calc(100vw - 32px));
     padding: 8px 10px;
     border-radius: 18px;
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+  }
+
+  @media (max-width: 959px) {
+    .floating-dock {
+      width: auto;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
   }
 
   .dock-tag,
@@ -914,6 +965,16 @@
     border: 1px solid var(--accent-rim);
     color: var(--accent);
     white-space: nowrap;
+  }
+
+  .dock-progress-text {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
   }
 
   .dock-in {

@@ -1,5 +1,6 @@
-// @version 1.0.5
+// @version 1.0.6
 // Changelog:
+// - 1.0.6 (2026-12-16): Expose `launchRobloxDeepLink` and `listInstalledRobloxPackages` native iOS commands backed by RobloxDeepLinkBridge.
 // - 1.0.5 (2026-12-15): Commit .ROBLOSECURITY + companion cookies into WKWebsiteDataStore.nonPersistent() before instantiating WKWebView for reliable live-session browse mode, skip prefill on live sessions, observe detectedLoginSource, and add native iOS UIDocumentPickerViewController saveFile command.
 // - 1.0.4 (2026-12-15): Inject document_start HBA P-256 seed script via WKUserScript, seed existing companion cookies, and return captured companion cookies alongside .ROBLOSECURITY.
 // - 1.0.3 (2026-12-15): Avoid reporting unchanged existingCookie as freshly captured when closing a live session manually.
@@ -321,6 +322,14 @@ class SamMobileBrowserPlugin: Plugin {
         } catch {
             invoke.reject("Invalid mobile browser arguments: \(error.localizedDescription)")
         }
+    }
+
+    @objc public func launchRobloxDeepLink(_ invoke: Invoke) {
+        RobloxDeepLinkBridge.launchDeepLink(invoke)
+    }
+
+    @objc public func listInstalledRobloxPackages(_ invoke: Invoke) {
+        RobloxDeepLinkBridge.listInstalledPackages(invoke)
     }
 
     @objc public func saveFile(_ invoke: Invoke) {

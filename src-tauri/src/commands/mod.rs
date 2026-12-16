@@ -1,7 +1,9 @@
 //! Typed Tauri IPC command groups for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.16
+//! @version 1.0.18
 //! Changelog:
+//! - 1.0.18 (2026-12-16): Register launcher_batch_commands and mobile_deep_link_commands.
+//! - 1.0.17 (2026-12-16): Register extension_import_commands for validated File Picker, Folder Picker, and Drag & Drop imports.
 //! - 1.0.16 (2026-12-16): Register extension_profile_commands for profile extension import and custom Chromium picker.
 //! - 1.0.15 (2026-12-16): Register extension_commands and external_chromium_commands for full Chromium extension management and Chrome 137+ CDP handling.
 //! - 1.0.14 (2026-12-15): Register media_commands and update_and_links_commands for silent avatars/Top 20 charts, GitHub update notices, and 5-OS external URL opening.
@@ -30,12 +32,16 @@ pub mod desktop_integration_commands;
 pub mod email_otp_commands;
 pub mod experience_picker_commands;
 pub mod extension_commands;
+pub mod extension_import_commands;
 pub mod extension_profile_commands;
 pub mod external_chromium_commands;
 pub mod file_export_dialog;
+pub mod launcher_batch_commands;
 pub mod launcher_commands;
+pub mod launcher_platform_commands;
 pub mod maintenance_runtime;
 pub mod media_commands;
+pub mod mobile_deep_link_commands;
 pub mod mobile_launch_commands;
 pub mod multi_browser_commands;
 pub mod outfit_commands;

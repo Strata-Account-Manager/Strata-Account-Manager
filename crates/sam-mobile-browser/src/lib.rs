@@ -1,19 +1,25 @@
 //! Tauri v2 mobile plugin entry point exposing `SamMobileBrowserExt` for iOS and Android.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Add `launch_roblox_deep_link` and `list_installed_roblox_packages` native Android/iOS plugin bridges.
 //! - 1.0.1 (2026-12-15): Add save_file bridge invoking native iOS UIDocumentPickerViewController and Android SAF ACTION_CREATE_DOCUMENT.
 //! - 1.0.0 (2026-12-14): Initial Rust bridge registering iOS Swift and Android Kotlin mobile browser plugins.
 
-/// Typed IPC request/response payloads for the mobile browser sheet and native Save File picker.
+/// Typed IPC request/response payloads for mobile browser, Save File picker, and Roblox deep-link launching.
 pub mod models;
 
 use crate::models::{
+    InstalledRobloxPackagesResponse, LaunchMobileDeepLinkOutcome, LaunchMobileDeepLinkRequest,
     MobileBrowserOutcome, OpenMobileBrowserRequest, SaveMobileFileOutcome, SaveMobileFileRequest,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tauri::plugin::{Builder, PluginApi, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
+
+#[derive(Serialize)]
+struct EmptyPluginArgs {}
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_sam_mobile_browser);
@@ -40,6 +46,23 @@ impl<R: Runtime> SamMobileBrowser<R> {
         self.0
             .run_mobile_plugin("saveFile", payload)
             .map_err(|err| format!("Native mobile file export failed: {err}"))
+    }
+
+    /// Launches a `roblox://` deep link natively via Android `Intent(ACTION_VIEW)` or iOS `UIApplication.shared.open`.
+    pub fn launch_roblox_deep_link(
+        &self,
+        payload: LaunchMobileDeepLinkRequest,
+    ) -> Result<LaunchMobileDeepLinkOutcome, String> {
+        self.0
+            .run_mobile_plugin("launchRobloxDeepLink", payload)
+            .map_err(|err| format!("Native mobile Roblox deep-link dispatch failed: {err}"))
+    }
+
+    /// Queries installed Roblox-compatible packages and Android Work/Dual Profile availability.
+    pub fn list_installed_roblox_packages(&self) -> Result<InstalledRobloxPackagesResponse, String> {
+        self.0
+            .run_mobile_plugin("listInstalledRobloxPackages", EmptyPluginArgs {})
+            .map_err(|err| format!("Failed listing installed mobile Roblox packages: {err}"))
     }
 }
 

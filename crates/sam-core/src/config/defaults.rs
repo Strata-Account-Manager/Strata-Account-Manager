@@ -1,7 +1,9 @@
 //! Canonical `SAM` configuration descriptor table.
 //!
-//! @version 1.0.9
+//! @version 1.0.11
 //! Changelog:
+//! - 1.0.11 (2026-12-16): Delegate `launch.*` descriptors to launch_defaults.rs (adding `launch.auto_lock_cookies_on_multi` and `launch.windows_launch_mode`).
+//! - 1.0.10 (2026-12-16): Register browser.extension_storage_sync_enabled (default true) for controlling two-way Chromium extension storage sync.
 //! - 1.0.9 (2026-12-16): Register browser.external_chromium_path and browser.auto_import_profile_extensions config defaults.
 //! - 1.0.8 (2026-12-15): Delegate network and Geo-IP defaults to network_and_region_defaults.rs (TTL 30s, system proxy support, IPv4 preference, tertiary consensus provider).
 //! - 1.0.7 (2026-12-15): Default maintenance.cookie_refresh_enabled to false on mobile platforms (Android/iOS) to prevent 4G/cellular cross-IP session invalidation on PC-minted cookies.
@@ -13,6 +15,7 @@
 //! - 1.0.1 (2026-12-13): Normalize documentation comments for public release.
 //! - 1.0.0 (2026-12-13): Extract default_descriptors static table from descriptor.rs.
 
+use crate::config::launch_defaults::launch_descriptors;
 use crate::config::network_and_region_defaults::network_and_region_descriptors;
 use crate::config::{ConfigDescriptor, ConfigValue};
 use crate::{APP_ABBREVIATION, APP_NAME};
@@ -77,6 +80,7 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
         },
     ];
     list.extend(network_and_region_descriptors());
+    list.extend(launch_descriptors());
     list.extend([
         bool_desc(
             "vault.compress_zstd",
@@ -208,45 +212,6 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             "Base URL for Roblox user inventory and ownership check API endpoints.",
             "https://inventory.roblox.com",
         ),
-        bool_desc(
-            "launch.close_beta_home_menu",
-            "Automatically closes the Roblox Beta Home Menu when FLog Watcher detects return to app.",
-            true,
-        ),
-        bool_desc(
-            "launch.exit_if_no_connection",
-            "Automatically closes hanging or disconnected Roblox clients detected by FLog Watcher.",
-            true,
-        ),
-        bool_desc(
-            "launch.multi_instance_enabled",
-            "Persists whether native multi-instance mode should be automatically restored on startup.",
-            false,
-        ),
-        bool_desc(
-            "launch.cookies_773_lock_enabled",
-            "Persists whether RobloxCookies.dat exclusive lock (Error 773 Fix) is restored on startup.",
-            false,
-        ),
-        int_desc(
-            "launch.batch_join_delay_ms",
-            "Delay in milliseconds between sequential multi-account game launches.",
-            8_000,
-            0,
-            60_000,
-        ),
-        int_desc(
-            "launch.presence_poll_interval_secs",
-            "Polling interval in seconds for batch user presence updates.",
-            30,
-            5,
-            600,
-        ),
-        bool_desc(
-            "launch.shuffle_lowest_server",
-            "Selects the lowest-population non-empty server when shuffling JobIds.",
-            false,
-        ),
         int_desc(
             "tools.batch_max_concurrency",
             "Maximum simultaneous workers for BatchToolRunner execution.",
@@ -275,6 +240,11 @@ pub fn default_descriptors() -> Vec<ConfigDescriptor> {
             "browser.auto_import_profile_extensions",
             "Automatically promotes newly installed Chrome Web Store extensions from isolated Chromium profiles into SAMData/Extensions/ after browser exit.",
             false,
+        ),
+        bool_desc(
+            "browser.extension_storage_sync_enabled",
+            "Synchronizes Chromium extension data (Local Extension Settings, Sync Extension Settings, IndexedDB) two-way before launch and after exit.",
+            true,
         ),
     ]);
     list

@@ -1,7 +1,9 @@
 <!--
   System Startup (Start with Windows), Client Channels, FastFlags, Error 773 Fix, Log Watcher, and Theme Studio view.
-  @version 1.0.13
+  @version 1.0.15
   Changelog:
+  - 1.0.15 (2026-12-16): Mount Desktop PlatformLaunchCard (Windows Registry handler/mode/auto-773-Fix, macOS APFS CoW slots, Linux Sober profiles, and configurable batch join delay).
+  - 1.0.14 (2026-12-16): Restrict ExtensionsManagerCard strictly to Desktop shell (!isNativeMobile && !isMobileShell).
   - 1.0.13 (2026-12-16): Mount full ExtensionsManagerCard on desktop Settings, add official Discord Community quick link inside About & Legal card, and unify mobile breakpoint to 860px.
   - 1.0.12 (2026-12-15): Remove unused `.disclaimer` CSS selector after consolidating legal copy into the About card.
   - 1.0.11 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates section (startup notice toggle + manual Check), and add About · Legal & Third-Party Media Copyright Notice card.
@@ -25,6 +27,7 @@
   import { THEME_PRESETS, importLegacyThemeIni } from '../../lib/theme/theme-engine';
   import AccountTransferCard from './AccountTransferCard.svelte';
   import DeviceSyncPanel from './DeviceSyncPanel.svelte';
+  import PlatformLaunchCard from './PlatformLaunchCard.svelte';
   import ExtensionsManagerCard from '../../lib/components/ExtensionsManagerCard.svelte';
   import { deviceProfile } from '../../mobile/device-profile.svelte';
 
@@ -158,6 +161,10 @@
   <DeviceSyncPanel compact={true} />
 
   <div class="grid">
+    {#if !deviceProfile.isNativeMobile && !deviceProfile.isMobileShell}
+      <PlatformLaunchCard />
+    {/if}
+
     <AccountTransferCard />
 
     <article class="card">
@@ -226,7 +233,7 @@
       </div>
     </article>
 
-    {#if !deviceProfile.isNativeMobile}
+    {#if !deviceProfile.isNativeMobile && !deviceProfile.isMobileShell}
       <article class="card">
         <ExtensionsManagerCard />
       </article>

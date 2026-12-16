@@ -1,7 +1,8 @@
 //! Secret-free vault DTO projections exchanged between Tauri IPC and the frontend UI.
 //!
-//! @version 1.0.5
+//! @version 1.0.6
 //! Changelog:
+//! - 1.0.6 (2026-12-16): Expose per-account `preferred_android_package` on AccountViewDto and UpdateAccountMetaInput.
 //! - 1.0.5 (2026-12-15): Expose secret-free has_hba_key boolean and session_ip_country tag on AccountViewDto for HBA Bound vs Raw Cookie badges.
 //! - 1.0.4 (2026-12-15): Add optional password and totp_secret update fields to UpdateAccountMetaInput for editing vault credentials directly.
 //! - 1.0.3 (2026-12-14): Wire native macOS Keychain and Linux Secret Service sealing (with 0600 local fallback on headless hosts) into load_or_create_os_sealed_dek.
@@ -137,6 +138,8 @@ pub struct AccountViewDto {
     pub saved_place_id: Option<u64>,
     /// Per-account saved JobId or VIP link.
     pub saved_job_id: Option<String>,
+    /// Optional per-account Android package override (`com.roblox.client`, `com.roblox.client.vnggames`, or `__CHOOSER__`).
+    pub preferred_android_package: Option<String>,
     /// Opt-out flag for >20-day automatic cookie refresh.
     pub no_cookie_refresh: bool,
     /// User custom key-value fields.
@@ -180,6 +183,7 @@ impl From<&AccountRecord> for AccountViewDto {
             cookie_aging_stage: r.cookie_aging_stage(chrono::Utc::now(), 20, 60),
             saved_place_id: r.saved_place_id,
             saved_job_id: r.saved_job_id.clone(),
+            preferred_android_package: r.preferred_android_package.clone(),
             no_cookie_refresh: r.no_cookie_refresh,
             custom_fields: r.custom_fields.clone(),
         }
@@ -220,4 +224,7 @@ pub struct UpdateAccountMetaInput {
     /// Optional updated Base32 TOTP secret (empty clears, non-empty stores zeroized secret).
     #[serde(default)]
     pub totp_secret: Option<String>,
+    /// Optional updated per-account Android package override (empty clears override).
+    #[serde(default)]
+    pub preferred_android_package: Option<String>,
 }

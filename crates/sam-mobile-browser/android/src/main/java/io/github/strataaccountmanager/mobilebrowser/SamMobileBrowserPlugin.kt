@@ -1,5 +1,6 @@
-// @version 1.0.4
+// @version 1.0.5
 // Changelog:
+// - 1.0.5 (2026-12-16): Expose `listInstalledRobloxPackages` and `launchRobloxDeepLink` native commands backed by RobloxDeepLinkBridge.
 // - 1.0.4 (2026-12-15): Set Max-Age + SameSite on seeded cookies for reliable live browse mode, avoid wiping SAM WebStorage localStorage, observe detectedLoginSource, skip prefill on live sessions, and add native Android SAF ACTION_CREATE_DOCUMENT saveFile command.
 // - 1.0.3 (2026-12-15): Clear WebStorage on fresh logins, inject HBA P-256 seed script on onPageStarted, seed existing companion cookies, and return captured companionCookies.
 // - 1.0.2 (2026-12-15): Guard parseArgs with try/catch, apply fitsSystemWindows for Android 15 edge-to-edge cutout clearance, and report cookie capture only when token is fresh.
@@ -61,6 +62,16 @@ class SaveFileArgs {
 class SamMobileBrowserPlugin(private val activity: Activity) : Plugin(activity) {
     private var pendingSaveTempPath: String? = null
     private var pendingSaveDefaultName: String? = null
+
+    @Command
+    fun listInstalledRobloxPackages(invoke: Invoke) {
+        RobloxDeepLinkBridge.listInstalledPackages(activity, invoke)
+    }
+
+    @Command
+    fun launchRobloxDeepLink(invoke: Invoke) {
+        RobloxDeepLinkBridge.launchDeepLink(activity, invoke)
+    }
 
     @Command
     fun saveFile(invoke: Invoke) {

@@ -1,7 +1,8 @@
 //! Typed Tauri commands for encrypted `vault.samv` lifecycle, account CRUD, and legacy imports.
 //!
-//! @version 1.0.9
+//! @version 1.0.10
 //! Changelog:
+//! - 1.0.10 (2026-12-16): Deduplicate 12-digit browser_tracker_id on vault unlock via TrackerIdGuard and persist per-account preferred_android_package in vault_update_account_meta.
 //! - 1.0.9 (2026-12-15): Silently evict orphaned cached account avatars in MediaCacheStore after vault_delete_accounts.
 //! - 1.0.8 (2026-12-15): Sync pipeline HBA session hooks on unlock/bulk-import/delete and deduplicate existing accounts when bulk-importing fresh cookies.
 //! - 1.0.7 (2026-12-15): Allow updating stored password and TOTP secret in vault_update_account_meta (zeroized, never logged).
@@ -23,6 +24,7 @@ use sam_core::account::{AccountInputParser, AccountLoginSource};
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::importers::{ExternalJsonBundleImporter, LegacyRamJsonAndIniImporter};
+use sam_core::launcher::TrackerIdGuard;
 use sam_core::security::{SecretString, VaultUnlockKey};
 use sam_core::storage::{
     AtomicVaultStore, DEFAULT_MEDIA_CACHE_MAX_BYTES, MediaCacheStore, VaultRepository,
@@ -67,22 +69,17 @@ pub async fn vault_unlock_or_create(
     let res = AtomicVaultStore::open_or_create(state.vault_file_path(), key, true, 6);
     match res {
         Ok(store) => {
-            let records = store.list().await.unwrap_or_default();
+            let mut records = store.list().await.unwrap_or_default();
+            for rid in TrackerIdGuard::ensure_unique_tracker_ids(&mut records) {
+                if let Some(fixed) = records.iter().find(|r| r.account_id == rid) {
+                    let _ = store.upsert_atomic(fixed.clone()).await;
+                }
+            }
             let count = records.len();
             state.pipeline.session_hooks().sync_from_accounts(&records);
             *state.vault.write().await = Some(Arc::new(store));
-            state
-                .record_audit(
-                    AuditLevel::Info,
-                    "vault",
-                    &format!("Vault unlocked with {count} account(s)"),
-                )
-                .await;
-            Ok(SamCommandResponse::success(VaultStatusDto {
-                vault_exists: true,
-                unlocked: true,
-                account_count: count,
-            }))
+            state.record_audit(AuditLevel::Info, "vault", &format!("Vault unlocked with {count} account(s)")).await;
+            Ok(SamCommandResponse::success(VaultStatusDto { vault_exists: true, unlocked: true, account_count: count }))
         }
         Err(err) => Ok(SamCommandResponse::failure(err)),
     }
@@ -172,6 +169,10 @@ pub async fn vault_update_account_meta(
     if let Some(job_id) = input.saved_job_id {
         let trimmed = job_id.trim();
         rec.saved_job_id = if trimmed.is_empty() { None } else { Some(trimmed.to_owned()) };
+    }
+    if let Some(pkg) = input.preferred_android_package {
+        let trimmed = pkg.trim();
+        rec.preferred_android_package = if trimmed.is_empty() { None } else { Some(trimmed.chars().take(128).collect()) };
     }
     if let Some(new_pw) = input.password
         && !new_pw.is_empty()

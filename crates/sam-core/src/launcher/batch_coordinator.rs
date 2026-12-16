@@ -1,19 +1,61 @@
 //! Coordinates multi-account client launches with sequential delay or bounded async parallelism.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Add `run_sequential_with_factory` invoking `prepare_before_launch`, lazy AuthTicket generation per account, live progress events, and instant cancellation.
 //! - 1.0.0 (2026-12-13): Initial BatchLaunchCoordinator with delay mode, parallel mode, and cancellation support.
 
+use crate::error::SamResult;
 use crate::launcher::runtime_contract::{
     LaunchRequest, LaunchedSessionHandle, PlatformClientRuntime,
 };
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+/// Lifecycle phase emitted for live UI batch launch progress tracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchLaunchStage {
+    /// Preparing OS singleton state, requesting a fresh AuthTicket, and spawning client.
+    Launching,
+    /// Client launch succeeded for this account.
+    Launched,
+    /// Client launch failed for this account (batch continues to remaining accounts).
+    Failed,
+    /// Waiting `delay_ms` before starting the next account in the queue.
+    Waiting,
+    /// Batch stopped early at the user's request.
+    Cancelled,
+}
+
+/// Real-time progress notification emitted during sequential batch game launches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchLaunchProgressEvent {
+    /// 1-based index of the current account (`1..=total`).
+    pub index: usize,
+    /// Total accounts queued in this batch.
+    pub total: usize,
+    /// Target account identifier.
+    pub account_id: Uuid,
+    /// Target Roblox username.
+    pub username: String,
+    /// Current lifecycle stage for this account.
+    pub stage: BatchLaunchStage,
+    /// Spawned OS process ID when available (`0` for indirect protocol handlers).
+    pub pid: u32,
+    /// Active launch handler label when available.
+    pub channel_label: Option<String>,
+    /// Redacted failure reason when `stage == BatchLaunchStage::Failed`.
+    pub error: Option<String>,
+    /// Configured inter-launch delay in milliseconds when `stage == BatchLaunchStage::Waiting`.
+    pub delay_ms: u64,
+}
 
 /// Scheduling mode for multi-account batch launches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +196,71 @@ impl BatchLaunchCoordinator {
             items,
         }
     }
+
+    /// Launches queued items sequentially with a fresh per-item `LaunchRequest` produced right
+    /// before each spawn (preventing stale AuthTickets), invoking `prepare_before_launch()`,
+    /// emitting live [`BatchLaunchProgressEvent`] updates, and sleeping `delay_ms` cancellably.
+    pub async fn run_sequential_with_factory<R, T, F, Fut>(
+        runtime: Arc<R>,
+        entries: Vec<(Uuid, String, T)>,
+        delay_ms: u64,
+        cancel: CancellationToken,
+        progress_tx: Option<mpsc::Sender<BatchLaunchProgressEvent>>,
+        mut build_request: F,
+    ) -> BatchLaunchSummary
+    where
+        R: PlatformClientRuntime + 'static,
+        F: FnMut(T) -> Fut,
+        Fut: Future<Output = SamResult<LaunchRequest>>,
+    {
+        let total = entries.len();
+        let mut items = Vec::with_capacity(total);
+
+        for (idx, (account_id, username, payload)) in entries.into_iter().enumerate() {
+            let one_based = idx + 1;
+            if cancel.is_cancelled() {
+                emit_progress(&progress_tx, BatchLaunchProgressEvent {
+                    index: one_based, total, account_id, username, stage: BatchLaunchStage::Cancelled,
+                    pid: 0, channel_label: None, error: None, delay_ms: 0,
+                }).await;
+                break;
+            }
+            emit_progress(&progress_tx, BatchLaunchProgressEvent {
+                index: one_based, total, account_id, username: username.clone(), stage: BatchLaunchStage::Launching,
+                pid: 0, channel_label: None, error: None, delay_ms: 0,
+            }).await;
+            let _ = runtime.prepare_before_launch();
+            let outcome = match build_request(payload).await {
+                Ok(req) => launch_one(runtime.as_ref(), &req).await,
+                Err(err) => BatchLaunchItemOutcome { account_id, username: username.clone(), handle: None, error: Some(err.message().to_owned()) },
+            };
+            let (stage, pid, channel_label, error) = match &outcome.handle {
+                Some(h) => (BatchLaunchStage::Launched, h.pid, Some(h.channel_label.clone()), None),
+                None => (BatchLaunchStage::Failed, 0, None, outcome.error.clone()),
+            };
+            emit_progress(&progress_tx, BatchLaunchProgressEvent {
+                index: one_based, total, account_id, username: username.clone(), stage, pid, channel_label, error, delay_ms: 0,
+            }).await;
+            items.push(outcome);
+            if one_based < total && delay_ms > 0 {
+                emit_progress(&progress_tx, BatchLaunchProgressEvent {
+                    index: one_based, total, account_id, username, stage: BatchLaunchStage::Waiting,
+                    pid: 0, channel_label: None, error: None, delay_ms,
+                }).await;
+                tokio::select! {
+                    () = cancel.cancelled() => break,
+                    () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+                }
+            }
+        }
+        let succeeded = items.iter().filter(|i| i.handle.is_some()).count();
+        let failed = items.iter().filter(|i| i.handle.is_none()).count();
+        BatchLaunchSummary { total, succeeded, failed, cancelled: cancel.is_cancelled(), items }
+    }
+}
+
+async fn emit_progress(tx: &Option<mpsc::Sender<BatchLaunchProgressEvent>>, ev: BatchLaunchProgressEvent) {
+    if let Some(sender) = tx { let _ = sender.send(ev).await; }
 }
 
 async fn launch_one<R: PlatformClientRuntime>(
@@ -186,7 +293,10 @@ mod tests {
     use crate::security::SecretString;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    struct FakeRuntime(AtomicU32);
+    struct FakeRuntime {
+        next_pid: AtomicU32,
+        prep_calls: AtomicU32,
+    }
 
     impl PlatformClientRuntime for FakeRuntime {
         fn platform_id(&self) -> &'static str {
@@ -198,24 +308,27 @@ mod tests {
                 enabled,
                 singleton_guard_active: enabled,
                 closed_remote_handles: 0,
+                ..Default::default()
             })
         }
         fn multi_instance_status(&self) -> MultiInstanceStatus {
             MultiInstanceStatus {
                 supported: true,
-                enabled: false,
-                singleton_guard_active: false,
-                closed_remote_handles: 0,
+                ..Default::default()
             }
         }
         fn set_cookies_773_lock(&self, enabled: bool) -> SamResult<bool> {
             Ok(enabled)
         }
+        fn prepare_before_launch(&self) -> SamResult<usize> {
+            self.prep_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(1)
+        }
         fn discover_client_channels(&self) -> Vec<ClientChannelInfo> {
             Vec::new()
         }
         async fn launch_session(&self, request: &LaunchRequest) -> SamResult<LaunchedSessionHandle> {
-            let pid = self.0.fetch_add(1, Ordering::SeqCst) + 1000;
+            let pid = self.next_pid.fetch_add(1, Ordering::SeqCst) + 1000;
             Ok(LaunchedSessionHandle {
                 pid,
                 account_id: request.account_id,
@@ -240,7 +353,10 @@ mod tests {
 
     #[tokio::test]
     async fn launches_batch_sequentially_and_in_parallel() {
-        let rt = Arc::new(FakeRuntime(AtomicU32::new(0)));
+        let rt = Arc::new(FakeRuntime {
+            next_pid: AtomicU32::new(0),
+            prep_calls: AtomicU32::new(0),
+        });
         let make_req = |name: &str| LaunchRequest {
             account_id: Uuid::new_v4(),
             username: name.to_owned(),
@@ -268,7 +384,7 @@ mod tests {
         assert_eq!(seq.failed, 0);
 
         let par = BatchLaunchCoordinator::run(
-            rt,
+            Arc::clone(&rt),
             vec![make_req("b1"), make_req("b2"), make_req("b3")],
             BatchLaunchStrategy::AsyncParallel { max_concurrency: 2 },
             CancellationToken::new(),
@@ -277,5 +393,36 @@ mod tests {
         .await;
         assert_eq!(par.succeeded, 3);
         assert!(!par.cancelled);
+
+        // Verify sequential lazy factory calls `prepare_before_launch` and cancels cleanly mid-delay.
+        let cancel = CancellationToken::new();
+        let cancel_clone = cancel.clone();
+        let (tx, mut rx) = mpsc::channel(16);
+        let id1 = Uuid::new_v4();
+        let id2 = Uuid::new_v4();
+        let entries = vec![(id1, "c1".to_owned(), "c1"), (id2, "c2".to_owned(), "c2")];
+        let watcher = tokio::spawn(async move {
+            let mut saw_waiting = false;
+            while let Some(ev) = rx.recv().await {
+                if ev.stage == BatchLaunchStage::Waiting {
+                    saw_waiting = true;
+                    cancel_clone.cancel();
+                }
+            }
+            saw_waiting
+        });
+        let lazy = BatchLaunchCoordinator::run_sequential_with_factory(
+            Arc::clone(&rt),
+            entries,
+            500,
+            cancel,
+            Some(tx),
+            |name| async move { Ok(make_req(name)) },
+        )
+        .await;
+        assert!(watcher.await.unwrap_or(false));
+        assert!(lazy.cancelled);
+        assert_eq!(lazy.succeeded, 1);
+        assert_eq!(rt.prep_calls.load(Ordering::SeqCst), 1);
     }
 }

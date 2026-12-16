@@ -1,8 +1,9 @@
 //! Platform-agnostic Roblox deep-link builder producing universal `roblox://`, HTTPS fallback,
 //! and Android `intent://` payloads without OS-specific imports.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Fix FollowUser deep link to use `roblox://experiences/start?userId=<uid>` and HTTPS fallback `https://www.roblox.com/games/start?userId=<uid>` per official Roblox deep linking spec.
 //! - 1.0.0 (2026-12-15): Initial UniversalDeepLinkBuilder covering Place, Job, PrivateServer, FollowUser, ShareLinkFallback, and AppHome across all 5 OSes.
 
 use crate::error::{SamError, SamResult};
@@ -103,11 +104,11 @@ impl UniversalDeepLinkBuilder {
                 }
                 let uid_str = target_user_id.to_string();
                 let q = encode_pairs(&[("userId", &uid_str)]);
-                let seg = format!("navigation/profile?{q}");
+                let seg = format!("experiences/start?{q}");
                 Ok(PlatformDeepLinkBundle {
                     universal_scheme_uri: format!("roblox://{seg}"),
                     universal_https_fallback: format!(
-                        "https://www.roblox.com/users/{target_user_id}/profile"
+                        "https://www.roblox.com/games/start?{q}"
                     ),
                     intent_authority_and_query: seg,
                 })
@@ -209,6 +210,18 @@ mod tests {
         assert_eq!(
             invite.universal_https_fallback,
             "https://www.roblox.com/share?code=9f4a21bc&type=ExperienceInvite"
+        );
+
+        let follow = UniversalDeepLinkBuilder::build(&LaunchTarget::FollowUser {
+            target_user_id: 99112233,
+        })?;
+        assert_eq!(
+            follow.universal_scheme_uri,
+            "roblox://experiences/start?userId=99112233"
+        );
+        assert_eq!(
+            follow.universal_https_fallback,
+            "https://www.roblox.com/games/start?userId=99112233"
         );
         Ok(())
     }

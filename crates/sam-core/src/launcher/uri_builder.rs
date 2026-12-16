@@ -1,7 +1,8 @@
 //! Constructs RFC-encoded `roblox-player:` launch URIs for all supported join modes.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Always emit `+channel:` segment (empty when default) and add `build_direct_player_args()` for direct RobloxPlayerBeta.exe invocation.
 //! - 1.0.1 (2026-12-15): Handle LaunchTarget::ShareLinkFallback cleanly alongside UniversalDeepLinkBuilder.
 //! - 1.0.0 (2026-12-13): Initial RobloxLaunchUriBuilder supporting Place, Job, PrivateServer, FollowUser, and AppHome modes.
 
@@ -19,6 +20,17 @@ pub struct BuiltLaunchUri {
     /// Ticket-scrubbed preview safe for logs and UI status messages.
     pub redacted_preview: String,
     /// Effective `launchmode` segment (`play` or `app`).
+    pub launch_mode: &'static str,
+}
+
+/// Built direct CLI arguments for explicit `RobloxPlayerBeta.exe` invocation.
+#[derive(Debug, Clone)]
+pub struct BuiltDirectPlayerArgs {
+    /// Ordered CLI arguments with the single-use auth ticket wrapped in `SecretString`.
+    pub args: Vec<SecretString>,
+    /// Redacted argument preview safe for audit logs and UI status messages.
+    pub redacted_preview: String,
+    /// Effective launch mode (`play` or `app`).
     pub launch_mode: &'static str,
 }
 
@@ -59,13 +71,15 @@ impl RobloxLaunchUriBuilder {
             target => ("play", Some(Self::build_place_launcher_url(target, tracker)?)),
         };
 
-        let channel_segment = request
+        let channel_segment = match request
             .channel
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty())
-            .map(|c| format!("+channel:{}", encode_component(c)))
-            .unwrap_or_default();
+        {
+            Some(c) => format!("+channel:{}", encode_component(c)),
+            None => "+channel:".to_owned(),
+        };
 
         let (uri_str, preview_str) = if let Some(pl_url) = place_launcher_url {
             let encoded_pl = encode_component(&pl_url);
@@ -89,6 +103,87 @@ impl RobloxLaunchUriBuilder {
         Ok(BuiltLaunchUri {
             uri: SecretString::new(uri_str),
             redacted_preview: preview_str,
+            launch_mode,
+        })
+    }
+
+    /// Builds direct `RobloxPlayerBeta.exe` CLI arguments using the current UTC epoch milliseconds.
+    pub fn build_direct_player_args_now(request: &LaunchRequest) -> SamResult<BuiltDirectPlayerArgs> {
+        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+        Self::build_direct_player_args(request, now_ms)
+    }
+
+    /// Builds direct CLI flags (`--app -t <ticket> -j <url> -b <tracker> ...`) for explicit `RobloxPlayerBeta.exe` launches.
+    pub fn build_direct_player_args(
+        request: &LaunchRequest,
+        launch_time_ms: u64,
+    ) -> SamResult<BuiltDirectPlayerArgs> {
+        let ticket = request.auth_ticket.expose_secret().trim();
+        if ticket.is_empty() {
+            return Err(SamError::invalid_input(
+                "Authentication ticket must not be empty when building direct player arguments",
+            ));
+        }
+        let tracker = request.browser_tracker_id.trim();
+        if tracker.is_empty() || !tracker.chars().all(|c| c.is_ascii_digit()) {
+            return Err(SamError::invalid_input(
+                "browser_tracker_id must contain only ASCII digits",
+            ));
+        }
+        let locale = if request.locale.trim().is_empty() {
+            "en_us"
+        } else {
+            request.locale.trim()
+        };
+
+        let (launch_mode, place_launcher_url) = match &request.target {
+            LaunchTarget::AppHome | LaunchTarget::ShareLinkFallback { .. } => ("app", None),
+            target => ("play", Some(Self::build_place_launcher_url(target, tracker)?)),
+        };
+
+        let mut args = vec![
+            SecretString::new("--app"),
+            SecretString::new("-t"),
+            SecretString::new(ticket),
+        ];
+        let mut preview = vec!["--app".to_owned(), "-t".to_owned(), "[REDACTED]".to_owned()];
+
+        if let Some(pl_url) = place_launcher_url {
+            args.push(SecretString::new("-j"));
+            args.push(SecretString::new(pl_url.clone()));
+            preview.push("-j".to_owned());
+            preview.push(pl_url);
+        }
+
+        let launch_time_flag = format!("--launchtime={launch_time_ms}");
+        for (secret_val, plain_val) in [
+            ("-b", "-b"),
+            (tracker, tracker),
+            (&launch_time_flag, &launch_time_flag),
+            ("--rloc", "--rloc"),
+            (locale, locale),
+            ("--gloc", "--gloc"),
+            (locale, locale),
+        ] {
+            args.push(SecretString::new(secret_val));
+            preview.push(plain_val.to_owned());
+        }
+
+        if let Some(ch) = request
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            args.push(SecretString::new("--channel"));
+            args.push(SecretString::new(ch));
+            preview.push("--channel".to_owned());
+            preview.push(ch.to_owned());
+        }
+
+        Ok(BuiltDirectPlayerArgs {
+            args,
+            redacted_preview: preview.join(" "),
             launch_mode,
         })
     }
@@ -248,6 +343,31 @@ mod tests {
         let app = RobloxLaunchUriBuilder::build(&sample_request(LaunchTarget::AppHome), 100)?;
         assert_eq!(app.launch_mode, "app");
         assert!(!app.uri.expose_secret().contains("placelauncherurl"));
+
+        // Default channel (`None`) must still emit `+channel:+LaunchExp:InApp`.
+        let mut default_ch = sample_request(LaunchTarget::Place {
+            place_id: 1818,
+            is_teleport: false,
+        });
+        default_ch.channel = None;
+        let built_default = RobloxLaunchUriBuilder::build(&default_ch, 1_700_000_000_010)?;
+        assert!(built_default
+            .uri
+            .expose_secret()
+            .ends_with("+channel:+LaunchExp:InApp"));
+
+        // Direct player args must expose `-t`, `-j`, `-b`, and redact the ticket in preview.
+        let direct = RobloxLaunchUriBuilder::build_direct_player_args(&default_ch, 1_700_000_000_010)?;
+        let raw_args: Vec<&str> = direct.args.iter().map(|s| s.expose_secret()).collect();
+        assert_eq!(raw_args[0], "--app");
+        assert_eq!(raw_args[1], "-t");
+        assert_eq!(raw_args[2], "TICKET_SECRET_XYZ");
+        assert_eq!(raw_args[3], "-j");
+        assert!(raw_args[4].contains("placeId=1818"));
+        assert!(raw_args.contains(&"-b"));
+        assert!(raw_args.contains(&"123456789012"));
+        assert!(!direct.redacted_preview.contains("TICKET_SECRET_XYZ"));
+        assert!(direct.redacted_preview.contains("-t [REDACTED]"));
         Ok(())
     }
 }

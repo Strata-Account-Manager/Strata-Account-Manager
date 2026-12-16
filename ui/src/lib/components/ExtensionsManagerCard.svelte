@@ -3,8 +3,9 @@
   Displays browser compatibility (Chrome 137+ vs CLI-compatible Edge/Brave/Chromium/CfT),
   custom browser binary selection, link paste & download, profile-installed extension promoter,
   and live per-extension status/errors.
-  @version 1.0.0
+  @version 1.0.1
   Changelog:
+  - 1.0.1 (2026-12-16): Add Open Extensions Hub shortcut, synchronized two-way storage sync toggle, and ExtensionErrorModal surfacing on link/sync failures.
   - 1.0.0 (2026-12-16): Initial ExtensionsManagerCard for SignInHubView and SettingsView.
 -->
 <script lang="ts">
@@ -26,6 +27,7 @@
   let busy = $state(false);
   let linkInput = $state('');
   let autoImport = $state(false);
+  let storageSyncEnabled = $state(true);
 
   const status = $derived(appStore.extensionsStatus);
   const browsers = $derived(status?.browsers ?? []);
@@ -71,11 +73,20 @@
     busy = false;
     if (data) {
       autoImport = data.auto_import_profile_extensions;
+      storageSyncEnabled = data.storage_sync_enabled;
       if (showToast) {
-        appStore.pushToast(
-          'success',
-          `Synced ${data.summary.active_dirs.length} active extension(s) (${data.summary.downloaded_count} downloaded, ${data.summary.unpacked_count} unpacked, ${data.summary.removed_count} cleaned).`,
-        );
+        if (data.summary.failure_details.length > 0) {
+          appStore.openExtensionErrorModal(
+            'Extension Sync & Load Issues',
+            `${data.summary.active_dirs.length} active · ${data.summary.failure_details.length} issue(s)`,
+            data.summary.failure_details,
+          );
+        } else {
+          appStore.pushToast(
+            'success',
+            `Synced ${data.summary.active_dirs.length} active extension(s) (${data.summary.downloaded_count} downloaded, ${data.summary.unpacked_count} unpacked, ${data.summary.removed_count} cleaned).`,
+          );
+        }
       }
     }
   }
@@ -98,12 +109,27 @@
     if (res.ok && res.data) {
       appStore.extensionsStatus = res.data;
       linkInput = '';
-      appStore.pushToast(
-        'success',
-        `Saved links and synced ${res.data.summary.active_dirs.length} active extension(s).`,
-      );
+      if (res.data.summary.failure_details.length > 0) {
+        appStore.openExtensionErrorModal(
+          'Extension Link Download Issues',
+          `${res.data.summary.active_dirs.length} active · ${res.data.summary.failure_details.length} failed`,
+          res.data.summary.failure_details,
+        );
+      } else {
+        appStore.pushToast(
+          'success',
+          `Saved links and synced ${res.data.summary.active_dirs.length} active extension(s).`,
+        );
+      }
     } else {
-      appStore.pushToast('error', res.error?.message ?? 'Failed adding extension links.');
+      appStore.openExtensionErrorModal('Invalid Extension Link Input', '0 imported · 1 failed', [
+        {
+          source_label: linkInput.trim().slice(0, 120),
+          category: 'unsupported_file',
+          message: res.error?.message ?? 'Failed adding extension links.',
+          hint: 'Paste Chrome Web Store URLs or direct .crx download links.',
+        },
+      ]);
     }
   }
 
@@ -148,6 +174,16 @@
       appStore.pushToast(
         'info',
         `Auto-import profile extensions after browser exit: ${autoImport ? 'Enabled' : 'Disabled'}.`,
+      );
+    }
+  }
+
+  async function toggleStorageSync() {
+    const res = await samApi.systemSetConfigValue('browser.extension_storage_sync_enabled', storageSyncEnabled);
+    if (res.ok) {
+      appStore.pushToast(
+        'info',
+        `Two-way extension storage sync: ${storageSyncEnabled ? 'Enabled' : 'Disabled'}.`,
       );
     }
   }
@@ -217,6 +253,9 @@
     <button type="button" class="btn ghost" disabled={busy} onclick={() => void refreshStatus(true)}>
       {busy ? 'Syncing…' : 'Sync Now'}
     </button>
+    <button type="button" class="btn ghost accent-btn" onclick={() => (appStore.activeTab = 'extensions')}>
+      Open Extensions Hub →
+    </button>
     <button type="button" class="btn ghost" onclick={openFolder}>
       Open Extensions Folder
     </button>
@@ -273,6 +312,10 @@
   <label class="toggle-row">
     <input type="checkbox" bind:checked={autoImport} onchange={toggleAutoImport} />
     <span>Auto-promote new Web Store extensions installed in a profile after browser exit</span>
+  </label>
+  <label class="toggle-row">
+    <input type="checkbox" bind:checked={storageSyncEnabled} onchange={toggleStorageSync} />
+    <span>Two-way extension storage sync (Local, Sync, IndexedDB)</span>
   </label>
 
   {#if items.length > 0}

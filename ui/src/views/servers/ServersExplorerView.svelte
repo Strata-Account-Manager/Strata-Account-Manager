@@ -3,8 +3,10 @@
   - Top 20 Most-Playing Experiences (silent 1-hour client-side cache + auto-evicted 150x150 icons + 1-click 5-OS Deep Link Join)
   - 1-Field Join by Link (VIP Private Server & Experience Invite links — zero Place ID / Universe ID required!)
   - Public Servers, Player Finder, Universe Sub-Places, and Batch Outfit/Avatar Inspector
-  @version 1.0.10
+  @version 1.0.12
   Changelog:
+  - 1.0.12 (2026-12-16): Route multi-account Quick Join (Top 20, VIP/Invite Links, Public Servers) through sequential batch launch coordinator on Desktop when >= 2 live accounts are selected.
+  - 1.0.11 (2026-12-16): Show a clear non-intrusive English guidance note in Top 20 Playing when Vietnam exit IP restricts Roblox Explore charts.
   - 1.0.10 (2026-12-16): Align mobile breakpoint to 860px and allow wide input to flex smoothly without clipping.
   - 1.0.9 (2026-12-15): Add Top 20 Playing silent-cached sub-tab with copyright notice, upgrade Join by Link to strictly 1 single link field supporting VIP + ExperienceInvite via serversResolveJoinLink, and wire 1-click 5-OS Deep Link launching across all tabs.
   - 1.0.8 (2026-12-15): Warn cleanly when Place ID is empty on server load and disable VIP action buttons while busy.
@@ -144,19 +146,36 @@
     }
   });
 
-  function activeAccountId(): string | undefined {
+  function activeAccountIds(): string[] {
     const selectedLive = appStore.selectedAccountIds
       .map((id) => appStore.accounts.find((a) => a.account_id === id))
-      .find((a) => a && isAccountOperational(a));
-    if (selectedLive) return selectedLive.account_id;
-    return appStore.accounts.find(isAccountOperational)?.account_id;
+      .filter((a): a is NonNullable<typeof a> => Boolean(a && isAccountOperational(a)))
+      .map((a) => a.account_id);
+    if (selectedLive.length > 0) return selectedLive;
+    const first = appStore.accounts.find(isAccountOperational);
+    return first ? [first.account_id] : [];
+  }
+
+  function activeAccountId(): string | undefined {
+    return activeAccountIds()[0];
+  }
+
+  async function dispatchTargetForSelection(target: Record<string, unknown>) {
+    const ids = activeAccountIds();
+    const os = (appStore.runtimeSummary?.os_platform ?? '').toLowerCase();
+    const isDesktop = os !== 'android' && os !== 'ios';
+    if (isDesktop && ids.length >= 2) {
+      await appStore.launchAccountsBatch(ids.map((account_id) => ({ account_id, target })));
+      return;
+    }
+    await appStore.launchGameUniversal(target, ids[0] ?? null);
   }
 
   async function joinPlaceDirect(pid: number, jobId?: string) {
     const target = jobId
       ? { mode: 'job', place_id: pid, job_id: jobId, is_teleport: false }
       : { mode: 'place', place_id: pid, is_teleport: false };
-    await appStore.launchGameUniversal(target, activeAccountId() ?? null);
+    await dispatchTargetForSelection(target);
   }
 
   async function resolveAndJoinSingleLink(launchImmediately: boolean) {
@@ -202,7 +221,7 @@
       appStore.pushToast('error', 'Link resolved without a joinable target.');
       return;
     }
-    await appStore.launchGameUniversal(target, activeAccountId() ?? null);
+    await dispatchTargetForSelection(target);
   }
 
   async function loadServers(vip: boolean, ascending: boolean) {
@@ -397,7 +416,13 @@
 
       {#if topGames.length === 0}
         <p class="empty-msg">
-          {topLoading ? 'Fetching Top 20 playing experiences silently…' : 'No cached chart snapshot yet. Click Refresh when connected.'}
+          {#if topLoading}
+            Fetching Top 20 playing experiences silently…
+          {:else if appStore.regionCountry === 'VN'}
+            Roblox restricts global Top 20 charts on Vietnam (VN) exit IPs. Enable a VPN or assign a non-Vietnam proxy in Proxies, then click Refresh.
+          {:else}
+            No cached chart snapshot yet. Click Refresh when connected.
+          {/if}
         </p>
       {:else}
         <div class="top-grid">

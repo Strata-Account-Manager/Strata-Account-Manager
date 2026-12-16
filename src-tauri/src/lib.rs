@@ -1,7 +1,9 @@
 //! Tauri v2 application shell library for Strata Account Manager (`SAM`).
 //!
-//! @version 1.0.22
+//! @version 1.0.24
 //! Changelog:
+//! - 1.0.24 (2026-12-16): Register launcher_batch_commands (batch launch/cancel, protocol handler, macOS/Linux slot management) and mobile_deep_link_commands (native Android/iOS deep-link & package detection).
+//! - 1.0.23 (2026-12-16): Register extension_import_commands and per-extension enable/remove/folder-open IPC handlers.
 //! - 1.0.22 (2026-12-16): Wire extension_profile_commands into invoke_handler.
 //! - 1.0.21 (2026-12-16): Bootstrap SAMData/Extensions/README.txt on desktop startup and register extension_commands and external_chromium_commands.
 //! - 1.0.20 (2026-12-15): Register media_commands (avatars + Top 20 playing), servers_resolve_join_link, mobile_dispatch_launch_target, system_check_update_notice, and system_open_external_url.
@@ -35,8 +37,10 @@ pub mod state;
 use crate::commands::{
     auth_commands, auth_login_commands, challenge_commands, debug_commands, debug_sim_commands,
     desktop_integration_commands, email_otp_commands, experience_picker_commands,
-    extension_commands, extension_profile_commands, external_chromium_commands, file_export_dialog,
-    launcher_commands, maintenance_runtime, media_commands,
+    extension_commands, extension_import_commands, extension_profile_commands,
+    external_chromium_commands, file_export_dialog, launcher_batch_commands,
+    launcher_commands, launcher_platform_commands, maintenance_runtime, media_commands,
+    mobile_deep_link_commands,
     mobile_launch_commands, multi_browser_commands, outfit_commands, proxy_commands,
     quick_login_commands, servers_commands, sync_commands, sync_runtime, system_commands,
     tools_batch_commands, tools_commands, tools_dispatch_commands, transfer_commands,
@@ -139,6 +143,12 @@ pub fn run() {
             extension_commands::extensions_get_status,
             extension_commands::extensions_add_links,
             extension_commands::extensions_open_folder,
+            extension_commands::extensions_set_enabled,
+            extension_commands::extensions_remove,
+            extension_commands::extensions_open_item_folder,
+            extension_import_commands::extensions_pick_and_import_files,
+            extension_import_commands::extensions_pick_and_import_folder,
+            extension_import_commands::extensions_import_dropped_paths,
             extension_profile_commands::extensions_scan_profile_installed,
             extension_profile_commands::extensions_import_from_profile,
             extension_profile_commands::extensions_pick_custom_browser,
@@ -173,6 +183,12 @@ pub fn run() {
             launcher_commands::launcher_arrange_windows,
             launcher_commands::launcher_patch_fast_flags,
             launcher_commands::launcher_launch_account,
+            launcher_batch_commands::launcher_launch_batch,
+            launcher_batch_commands::launcher_cancel_batch,
+            launcher_platform_commands::launcher_get_protocol_handler,
+            launcher_platform_commands::launcher_list_linux_sober_profiles,
+            launcher_platform_commands::launcher_delete_linux_sober_profile,
+            launcher_platform_commands::launcher_cleanup_macos_slots,
             // 26 Account Tools, Batch Runner & Interactive 2FA Challenge Queue
             tools_commands::tools_list_catalog,
             tools_commands::tools_run_copy_password,
@@ -237,6 +253,8 @@ pub fn run() {
             mobile_launch_commands::mobile_delete_android_slot,
             mobile_launch_commands::mobile_build_launch_uri,
             mobile_launch_commands::mobile_dispatch_launch_target,
+            mobile_deep_link_commands::mobile_detect_installed_packages,
+            mobile_deep_link_commands::mobile_launch_deep_link,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

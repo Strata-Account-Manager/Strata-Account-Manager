@@ -1,8 +1,10 @@
 /**
  * Strictly typed Tauri v2 IPC client for Strata Account Manager (SAM).
  *
- * @version 1.0.20
+ * @version 1.0.22
  * Changelog:
+ * - 1.0.22 (2026-12-16): Add sequential batch game launch/cancel, OS protocol handler diagnostics, macOS APFS slot cleanup, Linux Sober profile management, per-account Android package override, and native Android/iOS deep-link & package detection IPC bindings.
+ * - 1.0.21 (2026-12-16): Add ExtensionErrorCategory, ExtensionFailureDetailDto, ExtensionImportResultDto, manifest icon/disabled/storage-sync fields, and 6 Desktop extension import/mutation IPC bindings.
  * - 1.0.20 (2026-12-16): Add typed DTOs and IPC bindings for Chromium discovery, Chrome 137+ external browser launch outcome, multi-format extension sync, link pasting, and profile extension import.
  * - 1.0.19 (2026-12-15): Add typed IPC bindings for silent account avatars, Top 20 playing experiences, 4-tier 1-field Join Link resolver, 5-OS deep-link dispatch, GitHub update notice, and safe external URL opening.
  * - 1.0.18 (2026-12-15): Add email_one_time_code & passkey login sources, VietnamLoginAdvisory.provider, Email OTP / Multi-Browser / 5-OS Export / ExperiencePicker / Birthdate IPC bindings.
@@ -39,6 +41,22 @@ export interface DetectedChromiumBrowserDto {
   is_custom: boolean;
 }
 
+export type ExtensionErrorCategory =
+  | 'corrupted_archive'
+  | 'missing_manifest'
+  | 'invalid_extension'
+  | 'download_failed'
+  | 'unsupported_file'
+  | 'load_blocked'
+  | 'io_error';
+
+export interface ExtensionFailureDetailDto {
+  source_label: string;
+  category: ExtensionErrorCategory;
+  message: string;
+  hint: string;
+}
+
 export interface InstalledExtensionRecordDto {
   key: string;
   name: string;
@@ -49,7 +67,10 @@ export interface InstalledExtensionRecordDto {
   store_id: string | null;
   content_hash: string | null;
   unpacked_dir: string | null;
-  status: 'active' | 'duplicate' | 'error';
+  description: string | null;
+  icon_data_uri: string | null;
+  enabled: boolean;
+  status: 'active' | 'disabled' | 'duplicate' | 'error';
   detail: string | null;
 }
 
@@ -60,8 +81,10 @@ export interface ExtensionSyncSummaryDto {
   downloaded_count: number;
   unpacked_count: number;
   removed_count: number;
+  disabled_count: number;
   skipped_duplicates: string[];
   errors: string[];
+  failure_details: ExtensionFailureDetailDto[];
   logs: Array<{ level: string; message: string }>;
 }
 
@@ -73,6 +96,7 @@ export interface ProfileExtensionCandidateDto {
   profile_name: string;
   source_dir: string;
   store_url: string;
+  icon_data_uri: string | null;
 }
 
 export interface ExtensionsStatusDto {
@@ -80,8 +104,16 @@ export interface ExtensionsStatusDto {
   browsers: DetectedChromiumBrowserDto[];
   custom_browser_path: string;
   auto_import_profile_extensions: boolean;
+  storage_sync_enabled: boolean;
   summary: ExtensionSyncSummaryDto;
   profile_candidates: ProfileExtensionCandidateDto[];
+}
+
+export interface ExtensionImportResultDto {
+  imported_count: number;
+  skipped_duplicates: number;
+  failures: ExtensionFailureDetailDto[];
+  status: ExtensionsStatusDto;
 }
 
 export type ExternalBrowserLaunchOutcomeDto =
@@ -156,6 +188,7 @@ export interface AccountViewDto {
   cookie_aging_stage: CookieAgingStage;
   saved_place_id: number | null;
   saved_job_id: string | null;
+  preferred_android_package: string | null;
   no_cookie_refresh: boolean;
   custom_fields: Record<string, string>;
 }
@@ -421,6 +454,85 @@ export interface MultiInstanceStatus {
   enabled: boolean;
   singleton_guard_active: boolean;
   closed_remote_handles: number;
+  cookies_773_locked?: boolean;
+  active_handler?: string | null;
+  warning?: string | null;
+}
+
+export interface BatchLaunchItemInput {
+  account_id: string;
+  target: Record<string, unknown>;
+}
+
+export interface BatchLaunchProgressEvent {
+  index: number;
+  total: number;
+  account_id: string;
+  username: string;
+  stage: 'launching' | 'launched' | 'failed' | 'waiting' | 'cancelled';
+  pid: number;
+  channel_label: string | null;
+  error: string | null;
+  delay_ms: number;
+}
+
+export interface BatchLaunchItemOutcome {
+  account_id: string;
+  username: string;
+  handle: {
+    pid: number;
+    account_id: string;
+    browser_tracker_id: string;
+    channel_label: string;
+    redacted_uri_preview: string;
+  } | null;
+  error: string | null;
+}
+
+export interface BatchLaunchSummary {
+  total: number;
+  succeeded: number;
+  failed: number;
+  cancelled: boolean;
+  items: BatchLaunchItemOutcome[];
+}
+
+export interface ProtocolHandlerDto {
+  os_platform: string;
+  kind: string;
+  display_name: string;
+  executable_path: string | null;
+  launch_mode: string;
+  cloned_slots: number;
+}
+
+export interface LinuxSoberProfileDto {
+  profile_id: string;
+  path: string;
+  size_kb: number;
+  has_shared_assets: boolean;
+}
+
+export interface DetectedAndroidPackageDto {
+  package_name: string;
+  label: string;
+  installed: boolean;
+}
+
+export interface AndroidInstalledScanDto {
+  packages: DetectedAndroidPackageDto[];
+  has_multiple_user_profiles: boolean;
+  user_profile_count: number;
+}
+
+export interface MobileNativeLaunchResultDto {
+  launched: boolean;
+  used_fallback: boolean;
+  method: string;
+  resolved_package: string | null;
+  error_detail: string | null;
+  primary_uri: string;
+  fallback_uri: string;
 }
 
 export interface RunningSessionInfo {
@@ -690,6 +802,7 @@ export const samApi = {
     saved_job_id?: string;
     password?: string;
     totp_secret?: string;
+    preferred_android_package?: string;
   }) => callCommand<AccountViewDto>('vault_update_account_meta', { input }),
   vaultDeleteAccounts: (accountIds: string[]) =>
     callCommand<number>('vault_delete_accounts', { accountIds }),
@@ -836,6 +949,18 @@ export const samApi = {
     callCommand<ExtensionsStatusDto>('extensions_add_links', { rawText }),
   extensionsOpenFolder: () =>
     callCommand<string>('extensions_open_folder'),
+  extensionsSetEnabled: (key: string, enabled: boolean) =>
+    callCommand<ExtensionsStatusDto>('extensions_set_enabled', { key, enabled }),
+  extensionsRemove: (key: string) =>
+    callCommand<ExtensionsStatusDto>('extensions_remove', { key }),
+  extensionsOpenItemFolder: (path: string) =>
+    callCommand<string>('extensions_open_item_folder', { path }),
+  extensionsPickAndImportFiles: () =>
+    callCommand<ExtensionImportResultDto | null>('extensions_pick_and_import_files'),
+  extensionsPickAndImportFolder: () =>
+    callCommand<ExtensionImportResultDto | null>('extensions_pick_and_import_folder'),
+  extensionsImportDroppedPaths: (paths: string[]) =>
+    callCommand<ExtensionImportResultDto>('extensions_import_dropped_paths', { paths }),
   extensionsScanProfileInstalled: () =>
     callCommand<ProfileExtensionCandidateDto[]>('extensions_scan_profile_installed'),
   extensionsImportFromProfile: (extensionIds?: string[]) =>
@@ -988,13 +1113,34 @@ export const samApi = {
     target: Record<string, unknown>,
     preferredExecutable?: string,
     androidPackage?: string,
+    useChooser?: boolean,
+    launchAdjacent?: boolean,
   ) =>
     callCommand<LaunchOutcomeDto>('launcher_launch_account', {
       accountId,
       target,
       preferredExecutable: preferredExecutable ?? null,
       androidPackage: androidPackage ?? null,
+      useChooser: useChooser ?? null,
+      launchAdjacent: launchAdjacent ?? null,
     }),
+  launcherLaunchBatch: (
+    items: BatchLaunchItemInput[],
+    delayMs?: number,
+    preferredExecutable?: string,
+  ) =>
+    callCommand<BatchLaunchSummary>('launcher_launch_batch', {
+      items,
+      delayMs: delayMs ?? null,
+      preferredExecutable: preferredExecutable ?? null,
+    }),
+  launcherCancelBatch: () => callCommand<boolean>('launcher_cancel_batch'),
+  launcherGetProtocolHandler: () => callCommand<ProtocolHandlerDto>('launcher_get_protocol_handler'),
+  launcherListLinuxSoberProfiles: () =>
+    callCommand<LinuxSoberProfileDto[]>('launcher_list_linux_sober_profiles'),
+  launcherDeleteLinuxSoberProfile: (profileId: string) =>
+    callCommand<boolean>('launcher_delete_linux_sober_profile', { profileId }),
+  launcherCleanupMacOsSlots: () => callCommand<number>('launcher_cleanup_macos_slots'),
 
   // 26 Account Tools, Batch Copy & Interactive 2FA Challenge Queue
   toolsListCatalog: () => callCommand<ToolMetadata[]>('tools_list_catalog'),
@@ -1186,5 +1332,19 @@ export const samApi = {
     callCommand<MobileDeepLinkDispatchDto>('mobile_dispatch_launch_target', {
       target,
       androidPackage: androidPackage ?? null,
+    }),
+  mobileDetectInstalledPackages: () =>
+    callCommand<AndroidInstalledScanDto>('mobile_detect_installed_packages'),
+  mobileLaunchDeepLink: (
+    target: Record<string, unknown>,
+    androidPackage?: string,
+    useChooser?: boolean,
+    launchAdjacent?: boolean,
+  ) =>
+    callCommand<MobileNativeLaunchResultDto>('mobile_launch_deep_link', {
+      target,
+      androidPackage: androidPackage ?? null,
+      useChooser: useChooser ?? null,
+      launchAdjacent: launchAdjacent ?? null,
     }),
 };

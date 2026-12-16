@@ -2,8 +2,10 @@
   Strata Liquid Glass Mobile Accounts View (iOS & Android) with dynamic local-time + device-name
   greeting, real cached 150x150 Roblox avatars, optical Amber/Crimson directional luminous rims,
   1-field VIP/Invite Link & Place ID Quick Join, Android Multi-Package selector, and Bottom Action Sheet.
-  @version 1.0.7
+  @version 1.0.9
   Changelog:
+  - 1.0.9 (2026-12-16): Support per-account `preferred_android_package` (including System Chooser for Work/Dual Profiles) in Edit Account and Quick Join dropdown on Android.
+  - 1.0.8 (2026-12-16): Switch Mobile account sheet to dedicated MobileAccountActionSheet (zero desktop context menu or external Chromium code on Mobile).
   - 1.0.7 (2026-12-15): Upgrade to Strata Liquid Glass with dynamic greeting, real avatars + optical Amber/Crimson rims, and 1-field VIP/Invite link resolution wired to 5-OS universal deep-link launcher.
   - 1.0.6 (2026-12-15): Format all 6 Roblox login methods cleanly, separate HBA/Standard/Raw Cookie badges, rename unauthenticated browser button to Verify Account, add Open Multi-Browser (2+), and wire mobile Bottom Action Sheet.
   - 1.0.0 (2026-12-14): Initial MobileAccountsView.
@@ -11,7 +13,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AccountAvatar from '../../lib/components/AccountAvatar.svelte';
-  import AccountContextMenu from '../../lib/components/AccountContextMenu.svelte';
+  import MobileAccountActionSheet from '../components/MobileAccountActionSheet.svelte';
   import { samApi, type AccountViewDto, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { isAccountOperational } from '../../lib/utils/clipboard';
@@ -30,6 +32,7 @@
   let editDesc = $state('');
   let editSavedPlace = $state('');
   let editNoRefresh = $state(false);
+  let editAndroidPkg = $state('');
   let editPassword = $state('');
   let editTotpSecret = $state('');
   let sheetOpen = $state(false);
@@ -63,6 +66,7 @@
     editDesc = acc.description;
     editSavedPlace = acc.saved_place_id ? String(acc.saved_place_id) : '';
     editNoRefresh = acc.no_cookie_refresh;
+    editAndroidPkg = acc.preferred_android_package ?? '';
     editPassword = '';
     editTotpSecret = '';
   }
@@ -76,6 +80,7 @@
       description: editDesc,
       saved_place_id: Number(editSavedPlace.trim()) || 0,
       no_cookie_refresh: editNoRefresh,
+      preferred_android_package: deviceProfile.osPlatform === 'android' ? editAndroidPkg : undefined,
       password: editPassword ? editPassword : undefined,
       totp_secret: editTotpSecret.trim() ? editTotpSecret.trim() : undefined,
     });
@@ -258,6 +263,15 @@
       <input class="field-in" type="text" bind:value={editAlias} placeholder="Alias (optional)" />
       <input class="field-in" type="text" bind:value={editGroup} placeholder="Group" />
       <input class="field-in" type="text" inputmode="numeric" bind:value={editSavedPlace} placeholder="Saved Place ID (optional)" />
+      {#if deviceProfile.osPlatform === 'android'}
+        <select class="field-in" bind:value={editAndroidPkg} aria-label="Per-account Android Roblox slot">
+          <option value="">Android Slot: Use Global Default</option>
+          <option value="__CHOOSER__">Ask Every Time (System Chooser — Work / Dual Profile)</option>
+          {#each androidSlots as slot (slot.slot_id)}
+            <option value={slot.package_name}>{slot.label} ({slot.package_name})</option>
+          {/each}
+        </select>
+      {/if}
       <input class="field-in" type="text" bind:value={editDesc} placeholder="Note" />
       <input
         class="field-in"
@@ -334,6 +348,13 @@
               </span>
             {/if}
             {#if acc.saved_place_id}<span>Place {acc.saved_place_id}</span>{/if}
+            {#if deviceProfile.osPlatform === 'android' && acc.preferred_android_package}
+              <span>
+                {acc.preferred_android_package === '__CHOOSER__'
+                  ? 'Profile Chooser'
+                  : acc.preferred_android_package}
+              </span>
+            {/if}
           </div>
 
           {#if acc.description}
@@ -402,6 +423,7 @@
         onchange={(e) => appStore.setAndroidSelectedPackage(e.currentTarget.value)}
         aria-label="Android Roblox package slot"
       >
+        <option value="__CHOOSER__">Ask Every Time (System Chooser — Personal / Work / Dual App)</option>
         {#each androidSlots as slot (slot.slot_id)}
           <option value={slot.package_name}>{slot.label} ({slot.package_name})</option>
         {/each}
@@ -418,11 +440,8 @@
   </div>
 </section>
 
-<AccountContextMenu
+<MobileAccountActionSheet
   open={sheetOpen}
-  x={0}
-  y={0}
-  isMobileSheet={true}
   targetAccount={sheetAccount}
   selectedIds={appStore.selectedAccountIds}
   onClose={() => (sheetOpen = false)}

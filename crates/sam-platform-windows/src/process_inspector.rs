@@ -1,7 +1,8 @@
 //! Pure-Rust Windows process inspector using `NtQueryInformationProcess` and NT file handles.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-16): Expose lightweight `list_roblox_pids()` (Toolhelp32 snapshot only) for fast singleton event sweeping.
 //! - 1.0.3 (2026-12-15): Add explicit kernel-buffer bounds check before reading UNICODE_STRING UTF-16 slice in read_command_line.
 //! - 1.0.2 (2026-12-13): Scope unsafe_code lint strictly to isolated Win32 process FFI submodule.
 //! - 1.0.1 (2026-12-13): Delegate open log file discovery to nt_file_scanner.
@@ -61,6 +62,18 @@ impl Win32ProcessInspector {
             }
         }
         None
+    }
+
+    /// Returns PIDs of all currently running `RobloxPlayerBeta.exe` processes without heavy handle scans.
+    pub fn list_roblox_pids() -> SamResult<Vec<u32>> {
+        #[cfg(windows)]
+        {
+            win_proc::find_pids_by_exe_name("RobloxPlayerBeta.exe")
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Vec::new())
+        }
     }
 
     /// Lists running `RobloxPlayerBeta.exe` sessions with extracted tracker IDs and log paths.

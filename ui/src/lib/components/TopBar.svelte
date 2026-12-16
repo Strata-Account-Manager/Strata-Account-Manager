@@ -2,8 +2,10 @@
   Desktop Top Header featuring the large ergonomic 3-tier responsive Hotbar (>= 40px pills, 0% clipping
   across 1920x1080 @100%/125%/150%, 1440x900, 1366x768, 1280x720, 1024x768, and 900x700 split-screen),
   Quick Theme Switcher, live Region pill, Sponsor trigger, Command Palette shortcut, and OS quick controls.
-  @version 1.0.6
+  @version 1.0.8
   Changelog:
+  - 1.0.8 (2026-12-16): Sync cookies773Locked and non-fatal warnings when toggling Multi-Instance from Hotbar across Windows, macOS, and Linux (Sober).
+  - 1.0.7 (2026-12-16): Add Desktop-only Extensions tab with active count badge and recalibrate 3-tier Desktop Header breakpoints (Wide >=1640px, Laptop 1360-1639px 1-row for 9 tabs, Compact <=1359px or 10 Debug tabs <=1520px 2-row) for 0% clipping down to 900x700.
   - 1.0.6 (2026-12-16): Implement 3-tier Desktop Header responsive system (Wide >=1560px 1-row, Laptop 1340-1559px compact right actions preserving full Hotbar text at 1366x768 even with 9 Debug tabs, Compact Desktop 861-1339px clean 2-row centered Hotbar) and fix QuickThemeSwitcher compact prop.
   - 1.0.5 (2026-12-15): Upgrade to Strata Liquid Glass 68px top bar hosting the spacious 40px Hotbar, QuickThemeSwitcher, tasteful Sponsor button, and 1366x768-safe responsive compaction.
   - 1.0.4 (2026-12-15): Use theme-aware surface variable for light readability, sync notchOpen with runtimeSummary, and force cache-busting Geo-IP recheck on region pill click.
@@ -31,11 +33,13 @@
   );
 
   const hotbarItems = $derived.by(() => {
+    const extActive = appStore.extensionsStatus?.summary.active_dirs.length ?? 0;
     const items: Array<{ id: WorkspaceTab; label: string; badge?: string | number; alert?: boolean; isDebug?: boolean }> = [
       { id: 'accounts', label: EN.nav.accounts, badge: appStore.accounts.length > 0 ? appStore.accounts.length : undefined },
       { id: 'signin', label: EN.nav.signin },
       { id: 'servers', label: EN.nav.servers },
       { id: 'tools', label: EN.nav.tools, badge: appStore.toolsCatalog.length || 26 },
+      { id: 'extensions', label: EN.nav.extensions, badge: extActive > 0 ? extActive : undefined },
       { id: 'proxies', label: EN.nav.proxies, badge: appStore.proxies.length > 0 ? appStore.proxies.length : undefined },
       {
         id: 'remote',
@@ -56,6 +60,7 @@
     appStore.activeTab = tab;
     if (tab === 'console') void appStore.refreshLogs();
     if (tab === 'settings') void appStore.refreshConfig();
+    if (tab === 'extensions') void appStore.refreshExtensionsStatus();
   }
 
   async function toggleMultiInstance() {
@@ -63,7 +68,19 @@
     const res = await samApi.launcherSetMultiInstance(next);
     if (res.ok && res.data) {
       appStore.multiInstance = res.data;
-      appStore.pushToast('info', next ? 'Multi-Instance enabled.' : 'Multi-Instance disabled.');
+      if (typeof res.data.cookies_773_locked === 'boolean') {
+        appStore.cookies773Locked = res.data.cookies_773_locked;
+      }
+      if (res.data.warning) {
+        appStore.pushToast('warn', res.data.warning);
+      } else {
+        appStore.pushToast(
+          'info',
+          next
+            ? `Multi-Instance enabled (${res.data.active_handler ?? deviceProfile.desktopOs}).`
+            : 'Multi-Instance disabled.',
+        );
+      }
     } else {
       appStore.pushToast('error', res.error?.message ?? 'Failed updating Multi-Instance state.');
     }
@@ -371,21 +388,22 @@
 
   kbd { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
 
-  /* Tier B (1340px–1559px: 1366x768 laptop, 1440x900 macOS, 1920x1080 @125% = 1536px):
-     Compact right utility labels FIRST so all 8–9 Hotbar tabs render 100% full text at 40px height. */
-  @media (max-width: 1559px) and (min-width: 1340px) {
-    .desktop-header { padding: 0 14px; gap: 10px; }
+  /* Tier B (1360px–1639px: 1366x768 laptop, 1440x900 macOS, 1920x1080 @125% = 1536px):
+     Compact right utility labels FIRST so all 9 Desktop Hotbar tabs render 100% full text at 40px height. */
+  @media (max-width: 1639px) and (min-width: 1360px) {
+    .desktop-header { padding: 0 12px; gap: 8px; }
     .ver-pill, .act-label { display: none; }
     .compact-prefix { display: inline; opacity: 0.72; }
     .sponsor-pill { width: 34px; padding: 0; justify-content: center; }
-    .region-pill, .ctrl-pill, .cmd-pill { padding: 0 9px; gap: 5px; }
-    .header-actions { gap: 5px; }
-    .hotbar-item { padding: 0 12px; font-size: 13px; gap: 5px; }
+    .region-pill, .ctrl-pill, .cmd-pill { padding: 0 8px; gap: 4px; font-size: 11.5px; }
+    .header-actions { gap: 4px; }
+    .hotbar { gap: 2px; padding: 4px; }
+    .hotbar-item { padding: 0 10px; font-size: 12.5px; gap: 4px; }
   }
 
-  /* Tier C (861px–1339px: 1280x720, 1920x1080 @150%, 1024x768, 900x700 split-screen, or 9 Debug tabs <=1420px):
+  /* Tier C (861px–1359px: 1280x720, 1920x1080 @150%, 1024x768, 900x700 split-screen, or 10 Debug tabs <=1520px):
      Clean 2-row frosted header — Row 1 Brand + Actions, Row 2 full-width centered 40px Hotbar with 0% clipping. */
-  @media (max-width: 1339px) {
+  @media (max-width: 1359px) {
     .desktop-header {
       flex-wrap: wrap;
       padding: 8px 14px 10px;
@@ -399,6 +417,7 @@
       justify-content: center;
       border-radius: 16px;
       padding: 4px 6px;
+      gap: 3px;
     }
     .hotbar-item {
       height: 40px;
@@ -408,7 +427,7 @@
     }
   }
 
-  @media (max-width: 1420px) {
+  @media (max-width: 1520px) {
     .desktop-header.has-debug-tab {
       flex-wrap: wrap;
       padding: 8px 14px 10px;
@@ -422,15 +441,26 @@
       justify-content: center;
       border-radius: 16px;
       padding: 4px 6px;
+      gap: 3px;
     }
   }
 
-  @media (max-width: 1020px) {
+  @media (max-width: 1080px) {
     .hotbar-item {
-      padding: 0 9px;
-      font-size: 12.5px;
+      padding: 0 8.5px;
+      font-size: 12.25px;
       gap: 4px;
     }
+  }
+
+  @media (max-width: 980px) {
+    .hotbar { gap: 2px; padding: 4px; }
+    .hotbar-item {
+      padding: 0 7.5px;
+      font-size: 11.75px;
+      gap: 3px;
+    }
+    .hotbar-badge { padding: 1px 5px; font-size: 10px; }
     .act-label { display: none; }
     .sponsor-pill { width: 34px; padding: 0; justify-content: center; }
   }

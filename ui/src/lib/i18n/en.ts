@@ -1,8 +1,9 @@
 /**
  * Centralized 100% English UI dictionary for Strata Account Manager (SAM).
  *
- * @version 1.0.4
+ * @version 1.0.5
  * Changelog:
+ * - 1.0.5 (2026-12-16): Add Desktop Hotbar Extensions label.
  * - 1.0.4 (2026-12-15): Add Hotbar navigation labels, Quick Join Top 20, 1-field Link Join, Sponsor, Update Popup, and Third-Party Media Copyright notice copy.
  * - 1.0.3 (2026-12-15): Update built-in tool count to 26 and add Verify Account + Open Multi-Browser (2+) strings.
  * - 1.0.2 (2026-12-14): Update Tools Studio subtitle count to 25 built-in account tools.
@@ -25,6 +26,7 @@ export const EN = {
     signin: 'Sign In',
     servers: 'Quick Join',
     tools: 'Tools',
+    extensions: 'Extensions',
     proxies: 'Proxies',
     remote: 'Sync',
     settings: 'Settings',

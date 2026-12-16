@@ -1,21 +1,23 @@
 //! Typed Tauri IPC commands for promoting profile-installed Chromium extensions and choosing custom browser binaries.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Delegate extensions_import_from_profile to ExtensionMutator::promote_profile_candidates so unlisted 404 store URLs are never left behind in extension_links.txt.
 //! - 1.0.1 (2026-12-16): Use ConfigRegistry::set when persisting or clearing browser.external_chromium_path.
 //! - 1.0.0 (2026-12-16): Split profile extension scanning/import and custom Chromium picker from extension_commands.rs.
 
 use crate::browser::DetectedChromiumBrowser;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use crate::browser::ChromiumBrowserDiscovery;
-use crate::commands::extension_commands::{ExtensionsStatusDto, build_extensions_status};
+use crate::commands::extension_commands::{
+    ExtensionsStatusDto, build_extensions_status, forward_extension_logs,
+};
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::config::ConfigValue;
 use sam_core::diagnostics::AuditLevel;
 use sam_core::error::SamError;
 use sam_core::extensions::{
-    ExtensionDedupRegistry, ExtensionItemStatus, ExtensionSyncCoordinator,
-    ProfileExtensionCandidate, ProfileExtensionImporter,
+    ExtensionDedupRegistry, ExtensionMutator, ProfileExtensionCandidate, ProfileExtensionImporter,
 };
 use std::collections::BTreeSet;
 use tauri::State;
@@ -53,29 +55,19 @@ pub async fn extensions_import_from_profile(
         )));
     }
 
-    for cand in &selected {
-        let _ = ProfileExtensionImporter::promote_via_store_link(cand, &ext_src);
-    }
-    let first_sync = ExtensionSyncCoordinator::new()
-        .sync_all(&ext_src, &ext_unpacked, &state.transport_factory)
-        .await;
-    let active_store_ids: BTreeSet<String> = first_sync
-        .as_ref()
-        .map(|s| {
-            s.items
-                .iter()
-                .filter(|i| i.status == ExtensionItemStatus::Active)
-                .filter_map(|i| i.store_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    for cand in &selected {
-        if active_store_ids.contains(&cand.extension_id) {
-            state.record_audit(AuditLevel::Info, "extensions", &format!("Promoted profile extension '{}' v{} ({}) via Chrome Web Store", cand.name, cand.version, cand.extension_id)).await;
-        } else if ProfileExtensionImporter::promote_via_zip_package(cand, &ext_src).is_ok() {
-            state.record_audit(AuditLevel::Warn, "extensions", &format!("Store download unavailable for '{}' v{}; packaged local profile copy as ZIP", cand.name, cand.version)).await;
+    match ExtensionMutator::promote_profile_candidates(
+        &ext_src,
+        &ext_unpacked,
+        &selected,
+        &state.transport_factory,
+    )
+    .await
+    {
+        Ok(report) => {
+            forward_extension_logs(&state, &report.logs).await;
+            forward_extension_logs(&state, &report.summary.logs).await;
         }
+        Err(err) => return Ok(SamCommandResponse::failure(err)),
     }
 
     Ok(SamCommandResponse::from_result(build_extensions_status(&state).await))

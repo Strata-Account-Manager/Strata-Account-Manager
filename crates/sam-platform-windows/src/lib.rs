@@ -3,8 +3,9 @@
 //! Owns native Win32 multi-instance mutex/event handling, DPAPI key protection,
 //! client channel discovery, log watcher, and window grid management.
 //!
-//! @version 1.0.6
+//! @version 1.0.7
 //! Changelog:
+//! - 1.0.7 (2026-12-16): Export protocol_handler (Bloxstrap/Fishstrap/Official Registry detection) and singleton_sweeper (background ROBLOX_singletonEvent handle cleaner).
 //! - 1.0.6 (2026-12-15): Export deep_link_launcher (`detect_windows_device_name`, `open_windows_protocol_uri`).
 //! - 1.0.5 (2026-12-13): Wire WindowsAutoStartManager for HKCU Start with Windows support.
 //! - 1.0.4 (2026-12-13): Wire nt_file_scanner and wininet_registry helper modules.
@@ -34,8 +35,12 @@ pub mod nt_file_scanner;
 pub mod nt_handle_closer;
 /// Pure-Rust process command line and open log handle inspector.
 pub mod process_inspector;
+/// Windows Registry detector for the registered `roblox-player:` protocol handler.
+pub mod protocol_handler;
 /// Concrete `PlatformClientRuntime` implementation for Windows.
 pub mod runtime;
+/// Lightweight background sweeper closing `ROBLOX_singletonEvent` handles on newly spawned Roblox PIDs.
+pub mod singleton_sweeper;
 /// Opt-in crash-safe WinInet system proxy manager with recovery journal.
 pub mod system_proxy_guard;
 /// Multi-monitor client window grid layout and title manager.
@@ -57,7 +62,12 @@ pub use multi_instance::{
     ROBLOX_SINGLETON_EVENT, ROBLOX_SINGLETON_MUTEX, Win32MultiInstanceEngine,
 };
 pub use process_inspector::Win32ProcessInspector;
+pub use protocol_handler::{
+    WindowsProtocolHandlerInfo, WindowsProtocolHandlerKind, classify_protocol_command,
+    detect_windows_protocol_handler,
+};
 pub use runtime::WindowsPlatformRuntime;
+pub use singleton_sweeper::WindowsSingletonEventSweeper;
 pub use system_proxy_guard::{
     CrashSafeWindowsSystemProxy, SystemProxyRecoveryJournal, SystemProxySnapshot,
 };

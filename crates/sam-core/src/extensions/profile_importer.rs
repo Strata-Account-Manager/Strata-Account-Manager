@@ -4,8 +4,9 @@
 //! filters built-in Chromium/Chrome/Edge/Brave component extensions, and promotes selected extensions
 //! into `SAMData/Extensions/` (via Chrome Web Store link or clean `.zip` packaging fallback).
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Include extracted manifest icon_data_uri on ProfileExtensionCandidate items.
 //! - 1.0.0 (2026-12-16): Initial ProfileExtensionImporter supporting multi-profile scanning, component filtering, Web Store link promotion, and ZIP packaging fallback.
 
 use crate::error::{SamError, SamResult};
@@ -109,6 +110,7 @@ impl ProfileExtensionImporter {
                     profile_name: prof_name.clone(),
                     source_dir: ver_dir,
                     store_url,
+                    icon_data_uri: meta.icon_data_uri,
                 };
                 let replace = match best_by_id.get(&ext_id) {
                     None => true,

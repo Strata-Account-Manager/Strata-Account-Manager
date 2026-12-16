@@ -1,7 +1,8 @@
 # Transparent CI-First Release workflow producing Windows, Linux, macOS, Android APK, and iOS unsigned IPA artifacts
 # with SHA256SUMS.txt, GitHub Build Provenance Attestations, and automated GitHub Releases.
-# @version 1.0.12
+# @version 1.0.13
 # Changelog:
+# - 1.0.13 (2026-12-16): Expand Android 11+ `<queries>` in AndroidManifest.xml with explicit `com.roblox.client` and `com.roblox.client.vnggames` package visibility entries alongside `roblox://` scheme intent.
 # - 1.0.12 (2026-12-14): Add publish_release boolean input (default false) so 5-OS builds produce downloadable workflow artifacts + SHA256SUMS.txt without creating or updating GitHub Releases unless explicitly requested.
 # - 1.0.11 (2026-12-14): Enforce 100% official SAM icons across all 5 OSes via scripts/sync_mobile_icons.py (opaque iOS AppIcon.appiconset + residual PNG sweep, Android mipmap adaptive overwrite + vector cleanup, Linux multi-size hicolor & .DirIcon).
 # - 1.0.10 (2026-12-14): Package native macOS `.dmg` (App Bundle + icns + Applications symlink via hdiutil) and Linux `.deb` + `.AppImage` so every platform ships a standard user-friendly file extension.
@@ -236,7 +237,7 @@ jobs:
               if "android:usesCleartextTraffic" not in txt:
                   txt = txt.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
               if "<queries>" not in txt:
-                  txt = txt.replace("</manifest>", "  <queries><intent><action android:name=\"android.intent.action.VIEW\" /><data android:scheme=\"roblox\" /></intent></queries>\n</manifest>", 1)
+                  txt = txt.replace("</manifest>", "  <queries>\n    <intent><action android:name=\"android.intent.action.VIEW\" /><data android:scheme=\"roblox\" /></intent>\n    <package android:name=\"com.roblox.client\" />\n    <package android:name=\"com.roblox.client.vnggames\" />\n  </queries>\n</manifest>", 1)
               m.write_text(txt)
           '
           ls -la src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ || true

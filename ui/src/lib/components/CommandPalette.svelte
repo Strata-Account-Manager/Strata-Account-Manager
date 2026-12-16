@@ -1,7 +1,8 @@
 <!--
   Keyboard-driven Ctrl+K Command Palette for instant workspace and tool navigation.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-16): Add Desktop-only Browser Extensions Hub entry to Command Palette (strictly omitted on Mobile).
   - 1.0.5 (2026-12-15): Upgrade CommandPalette to Strata Liquid Glass and add quick commands for Theme Switching, Check for Updates, and Sponsor modal.
   - 1.0.4 (2026-12-15): Update tool count to 26, mention Email OTP & Passkey on Sign In & Import, and clamp palette height/margins for small screens.
   - 1.0.3 (2026-12-15): Surface SAM Debug Lab navigation & reload-exit entries in Command Palette exclusively when Debug Mode is active.
@@ -13,6 +14,7 @@
   import { EN } from '../i18n/en';
   import { appStore, type WorkspaceTab } from '../stores/app-state.svelte';
   import { THEME_PRESETS } from '../theme/theme-engine';
+  import { deviceProfile } from '../../mobile/device-profile.svelte';
 
   let query = $state('');
 
@@ -83,7 +85,18 @@
           { id: 'act-debug-exit', label: 'Exit Debug Mode & Reload', detail: 'Return SAM to standard user mode', run: () => { close(); void appStore.triggerDebugModeReload(false); } },
         ]
       : [];
-    const all = [...debugEntries, ...baseEntries, ...toolEntries];
+    const desktopOnlyEntries: PaletteEntry[] =
+      !deviceProfile.isMobileShell && !deviceProfile.isNativeMobile
+        ? [
+            {
+              id: 'nav-extensions',
+              label: EN.nav.extensions,
+              detail: 'Import .crx/.zip/folders/links, manage icons, Enable/Disable, Chrome 137+ & storage sync',
+              run: () => go('extensions'),
+            },
+          ]
+        : [];
+    const all = [...debugEntries, ...desktopOnlyEntries, ...baseEntries, ...toolEntries];
     if (!q) return all.slice(0, 12);
     return all
       .filter((e) => e.label.toLowerCase().includes(q) || e.detail.toLowerCase().includes(q))

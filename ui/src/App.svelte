@@ -1,7 +1,8 @@
 <!--
   Root responsive application shell for Strata Account Manager (SAM).
-  @version 1.0.13
+  @version 1.0.14
   Changelog:
+  - 1.0.14 (2026-12-16): Mount Desktop-only ExtensionsHubView workspace and global three-tier ExtensionErrorModal (closing cleanly on Escape).
   - 1.0.13 (2026-12-16): Align responsive stage breakpoint to 860px matching deviceProfile.isMobileShell.
   - 1.0.12 (2026-12-15): Adopt full-width Strata Liquid Glass desktop shell with TopBar Hotbar (removing legacy sidebar), mount SponsorModal and UpdateAvailableModal globally.
   - 1.0.11 (2026-12-15): Render cross-OS fullscreen reload overlay during Debug Lab mode transitions and remove duplicated mobile media CSS block.
@@ -28,11 +29,13 @@
   import ConfirmActionModal from './lib/modals/ConfirmActionModal.svelte';
   import SponsorModal from './lib/modals/SponsorModal.svelte';
   import UpdateAvailableModal from './lib/modals/UpdateAvailableModal.svelte';
+  import ExtensionErrorModal from './lib/modals/ExtensionErrorModal.svelte';
   import VaultUnlockView from './views/accounts/VaultUnlockView.svelte';
   import AccountsDeckView from './views/accounts/AccountsDeckView.svelte';
   import SignInHubView from './views/auth/SignInHubView.svelte';
   import ServersExplorerView from './views/servers/ServersExplorerView.svelte';
   import ToolsStudioView from './views/tools/ToolsStudioView.svelte';
+  import ExtensionsHubView from './views/extensions/ExtensionsHubView.svelte';
   import ProxyPoolView from './views/proxies/ProxyPoolView.svelte';
   import RemoteHubView from './views/settings/RemoteHubView.svelte';
   import SettingsView from './views/settings/SettingsView.svelte';
@@ -51,6 +54,7 @@
     } else if (event.key === 'Escape') {
       appStore.commandPaletteOpen = false;
       appStore.sponsorModalOpen = false;
+      appStore.closeExtensionErrorModal();
     }
   }
 
@@ -95,6 +99,8 @@
           <ServersExplorerView />
         {:else if appStore.activeTab === 'tools'}
           <ToolsStudioView />
+        {:else if appStore.activeTab === 'extensions'}
+          <ExtensionsHubView />
         {:else if appStore.activeTab === 'proxies'}
           <ProxyPoolView />
         {:else if appStore.activeTab === 'remote'}
@@ -119,6 +125,7 @@
 <ConfirmActionModal />
 <SponsorModal />
 <UpdateAvailableModal />
+<ExtensionErrorModal />
 <ToastStack />
 
 {#if appStore.reloadingMessage}

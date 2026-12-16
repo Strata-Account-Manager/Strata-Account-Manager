@@ -1,7 +1,8 @@
 //! Extensions folder bootstrapper creating `SAMData/Extensions/README.txt` and link list persistence.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Add remove_links to atomically prune failed or removed extension URLs from extension_links.txt.
 //! - 1.0.0 (2026-12-16): Initial ExtensionReadmeBootstrap generating 100% English README.txt and appending UI-pasted links into extension_links.txt.
 
 use crate::error::{SamError, SamResult};
@@ -121,6 +122,58 @@ impl ExtensionReadmeBootstrap {
         })?;
 
         Ok(to_append.len())
+    }
+
+    /// Atomically removes lines from `SAMData/Extensions/extension_links.txt` matching any token
+    /// in `match_tokens` (exact URL case-insensitively, or containing a 32-char store extension ID).
+    pub fn remove_links(extensions_dir: &Path, match_tokens: &[String]) -> SamResult<usize> {
+        let links_path = extensions_dir.join(UI_LINKS_FILENAME);
+        if !links_path.is_file() || match_tokens.is_empty() {
+            return Ok(0);
+        }
+        let lowered: Vec<String> = match_tokens
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if lowered.is_empty() {
+            return Ok(0);
+        }
+
+        let existing = fs::read_to_string(&links_path)?;
+        let mut kept = Vec::new();
+        let mut removed = 0usize;
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                kept.push(line);
+                continue;
+            }
+            let lc = trimmed.to_ascii_lowercase();
+            let matched = lowered.iter().any(|tok| lc == *tok || lc.contains(tok));
+            if matched {
+                removed += 1;
+            } else {
+                kept.push(line);
+            }
+        }
+        if removed == 0 {
+            return Ok(0);
+        }
+
+        let mut updated = kept.join("\n");
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        let tmp = links_path.with_extension("txt.tmp");
+        fs::write(&tmp, updated.as_bytes()).map_err(|err| {
+            SamError::storage_io(format!("Failed writing temporary extension links file: {err}"))
+        })?;
+        let _ = fs::remove_file(&links_path);
+        fs::rename(&tmp, &links_path).map_err(|err| {
+            SamError::storage_io(format!("Failed saving extension_links.txt: {err}"))
+        })?;
+        Ok(removed)
     }
 }
 

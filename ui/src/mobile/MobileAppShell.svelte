@@ -1,8 +1,9 @@
 <!--
   Dedicated Native Mobile Application Shell for iOS (iPhone SE to Pro Max, iPad) and Android (Compact to Tablet).
   Uses a single guaranteed touch-scrollable `<main class="mob-scroll">` container so iOS WKWebView never locks scrolling.
-  @version 1.0.4
+  @version 1.0.5
   Changelog:
+  - 1.0.5 (2026-12-16): Redirect Desktop-only 'extensions' tab cleanly to MobileAccountsView so Desktop extension UI never surfaces on Mobile.
   - 1.0.4 (2026-12-15): Adopt translucent Strata Liquid Glass backdrop and reserve bottom scroll clearance for the detached iOS floating capsule tab bar.
   - 1.0.3 (2026-12-15): Reload cleanly to standard mode from Mobile Debug Lab top ribbon Exit button.
   - 1.0.2 (2026-12-15): Route opt-in DebugLabView and render distinct amber Debug Lab ribbon on mobile when Debug Mode is active.
@@ -40,9 +41,9 @@
 
   <main class="mob-scroll">
     <div class="mob-content" class:tablet-constrain={deviceProfile.sizeClass === 'tablet'}>
-      {#if !appStore.vaultStatus.unlocked && appStore.activeTab === 'accounts'}
+      {#if !appStore.vaultStatus.unlocked && (appStore.activeTab === 'accounts' || appStore.activeTab === 'extensions')}
         <MobileVaultUnlock />
-      {:else if appStore.activeTab === 'accounts'}
+      {:else if appStore.activeTab === 'accounts' || appStore.activeTab === 'extensions'}
         <MobileAccountsView />
       {:else if appStore.activeTab === 'signin'}
         <SignInHubView />

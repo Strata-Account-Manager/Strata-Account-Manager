@@ -1,7 +1,8 @@
 //! External Chromium launch IPC wiring VietnamLoginGuard, Per-Account Proxy bridge, Chrome 137+ CDP, and two-way storage sync.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Honor browser.extension_storage_sync_enabled toggle on both pre/post-launch sync and run clean store-first/ZIP-fallback promotion + immediate sync_all inside spawn_exit_watcher.
 //! - 1.0.1 (2026-12-16): Compact launch diagnostics and post-exit storage/profile watcher cleanly below 300 lines.
 //! - 1.0.0 (2026-12-16): Initial external_chromium_commands enforcing VietnamLoginGuard, LocalLoopbackProxyBridge, paired CLI flags, Chrome 137+ CDP verification + WARN reporting, two-way storage sync, and post-exit profile extension detection.
 
@@ -11,10 +12,13 @@ use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::diagnostics::{AuditLevel, StructuredAuditLogger};
 use sam_core::error::SamError;
 use sam_core::extensions::{
-    CdpExtensionLoader, ExtensionDedupRegistry, ExtensionItemStatus, ExtensionSyncCoordinator,
-    ProfileExtensionImporter,
+    CdpExtensionLoader, ExtensionDedupRegistry, ExtensionItemStatus, ExtensionMutator,
+    ExtensionSyncCoordinator, ProfileExtensionImporter, StorageSyncReport,
 };
-use sam_core::proxy::{LocalAuthRelayHandle, LocalLoopbackProxyBridge, ProxyRouter, ResolvedTransport};
+use sam_core::proxy::{
+    LocalAuthRelayHandle, LocalLoopbackProxyBridge, ProxyRouter, ReqwestTransportFactory,
+    ResolvedTransport,
+};
 use sam_core::region::{
     ContinueAnywayOnceToken, LoginTouchpoint, RegionLoginGate, RegionVerdict, VietnamLoginAdvisory,
 };
@@ -95,11 +99,12 @@ pub async fn auth_launch_external_chromium(
     forward_extension_logs(&state, &sync_summary.logs).await;
 
     // 3. Discover & rank browsers (Chromium/CfT/Brave/Edge preferred ahead of Google Chrome 137+).
-    let (custom_browser_path, auto_import_after_exit) = {
+    let (custom_browser_path, auto_import_after_exit, storage_sync_enabled) = {
         let cfg = state.config.read().await;
         (
             cfg.get_str("browser.external_chromium_path").unwrap_or("").to_owned(),
             cfg.get_bool("browser.auto_import_profile_extensions").unwrap_or(false),
+            cfg.get_bool("browser.extension_storage_sync_enabled").unwrap_or(true),
         )
     };
     let custom_opt = (!custom_browser_path.trim().is_empty()).then_some(custom_browser_path.as_str());
@@ -137,7 +142,12 @@ pub async fn auth_launch_external_chromium(
         Ok(s) => s,
         Err(err) => return Ok(SamCommandResponse::failure(err)),
     };
-    let pre_sync = ExternalChromiumLauncher::sync_storage_before_launch(&shared_storage, &spec.profile_dir).unwrap_or_default();
+    let pre_sync = if storage_sync_enabled {
+        ExternalChromiumLauncher::sync_storage_before_launch(&shared_storage, &spec.profile_dir).unwrap_or_default()
+    } else {
+        state.record_audit(AuditLevel::Info, "extensions", "Skipped pre-launch extension storage sync (disabled in settings)").await;
+        StorageSyncReport::default()
+    };
     if pre_sync.files_copied > 0 {
         state.record_audit(AuditLevel::Info, "extensions", &format!("Pre-launch storage sync merged {} shared extension file(s) into profile", pre_sync.files_copied)).await;
     }
@@ -174,7 +184,7 @@ pub async fn auth_launch_external_chromium(
 
     state.record_audit(AuditLevel::Info, "browser", &format!("Launched {} (PID {}, proxy: {}, load_mode: {})", browser.display_name, pid, if proxy_flag.is_some() { "isolated_relay" } else { "direct" }, load_mode)).await;
 
-    spawn_exit_watcher(app, child, spec.profile_dir, shared_storage, profiles_root, state.data_dir.clone(), Arc::clone(&state.audit_logger), proxy_relay, auto_import_after_exit);
+    spawn_exit_watcher(app, child, spec.profile_dir, shared_storage, profiles_root, state.data_dir.clone(), Arc::clone(&state.audit_logger), Arc::clone(&state.transport_factory), proxy_relay, auto_import_after_exit, storage_sync_enabled);
 
     Ok(SamCommandResponse::success(ExternalBrowserLaunchOutcome::Launched {
         pid,
@@ -190,42 +200,63 @@ pub async fn auth_launch_external_chromium(
 #[allow(clippy::too_many_arguments)]
 fn spawn_exit_watcher(
     app: AppHandle,
-    child: Child,
+    mut child: Child,
     profile_dir: PathBuf,
     shared_storage: PathBuf,
     profiles_root: PathBuf,
     data_dir: PathBuf,
     audit_logger: Arc<StructuredAuditLogger>,
+    transport_factory: Arc<ReqwestTransportFactory>,
     proxy_relay: Option<LocalAuthRelayHandle>,
     auto_import_after_exit: bool,
+    storage_sync_enabled: bool,
 ) {
     tauri::async_runtime::spawn(async move {
         let sync_res = tokio::task::spawn_blocking(move || {
-            ExternalChromiumLauncher::wait_and_sync_storage_after_exit(child, &profile_dir, &shared_storage)
+            if storage_sync_enabled {
+                ExternalChromiumLauncher::wait_and_sync_storage_after_exit(child, &profile_dir, &shared_storage)
+            } else {
+                let _ = child.wait();
+                Ok(StorageSyncReport::default())
+            }
         })
         .await;
         if let Some(relay) = proxy_relay {
             relay.shutdown();
         }
-        match sync_res {
-            Ok(Ok(rep)) => {
-                let _ = audit_logger.log(AuditLevel::Info, "extensions", &format!("Post-exit storage sync merged {} file(s) back to SAMData/ExtensionStorageShared/ ({} up-to-date, {} skipped)", rep.files_copied, rep.files_skipped_up_to_date, rep.files_skipped_locked), None);
+        if storage_sync_enabled {
+            match sync_res {
+                Ok(Ok(rep)) => {
+                    let _ = audit_logger.log(AuditLevel::Info, "extensions", &format!("Post-exit storage sync merged {} file(s) back to SAMData/ExtensionStorageShared/ ({} up-to-date, {} skipped)", rep.files_copied, rep.files_skipped_up_to_date, rep.files_skipped_locked), None);
+                }
+                Ok(Err(err)) => {
+                    let _ = audit_logger.log(AuditLevel::Warn, "extensions", &format!("Post-exit storage sync failed: {}", err.message()), None);
+                }
+                Err(_) => {}
             }
-            Ok(Err(err)) => {
-                let _ = audit_logger.log(AuditLevel::Warn, "extensions", &format!("Post-exit storage sync failed: {}", err.message()), None);
-            }
-            Err(_) => {}
+        } else {
+            let _ = audit_logger.log(AuditLevel::Info, "extensions", "Skipped post-exit extension storage sync (disabled in settings)", None);
         }
 
-        let reg = ExtensionDedupRegistry::load(&data_dir.join("Extensions").join("extension_registry.json"));
+        let ext_src = data_dir.join("Extensions");
+        let ext_unpacked = data_dir.join("ExtensionsUnpacked");
+        let reg = ExtensionDedupRegistry::load(&ext_src.join("extension_registry.json"));
         let known_ids: BTreeSet<String> = reg.entries.values().filter_map(|e| e.store_id.clone()).collect();
         let newly_found = ProfileExtensionImporter::scan_profiles(&profiles_root, &known_ids);
         if !newly_found.is_empty() {
             if auto_import_after_exit {
-                for cand in &newly_found {
-                    let _ = ProfileExtensionImporter::promote_via_store_link(cand, &data_dir.join("Extensions"));
+                match ExtensionMutator::promote_profile_candidates(&ext_src, &ext_unpacked, &newly_found, &transport_factory).await {
+                    Ok(report) => {
+                        for entry in report.logs.iter().chain(report.summary.logs.iter()) {
+                            let lvl = match entry.level.as_str() { "error" => AuditLevel::Error, "warn" => AuditLevel::Warn, _ => AuditLevel::Info };
+                            let _ = audit_logger.log(lvl, "extensions", &entry.message, None);
+                        }
+                        let _ = app.emit("sam://extensions-updated", report.summary.active_dirs.len());
+                    }
+                    Err(err) => {
+                        let _ = audit_logger.log(AuditLevel::Warn, "extensions", &format!("Auto-promote after exit failed: {}", err.message()), None);
+                    }
                 }
-                let _ = audit_logger.log(AuditLevel::Info, "extensions", &format!("Auto-promoted {} profile-installed extension(s) into SAMData/Extensions/extension_links.txt", newly_found.len()), None);
             }
             let _ = app.emit("sam://profile-extensions-detected", newly_found.len());
         }

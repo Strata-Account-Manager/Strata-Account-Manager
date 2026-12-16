@@ -2,8 +2,9 @@
 //!
 //! All requests travel through [`RobloxHttpPipeline`] without bundling third-party media or names.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Filter non-game sorts (such as filters_v5 / Songs) in select_top_playing_sort_id so fallback always selects top-playing-now.
 //! - 1.0.1 (2026-12-15): Collapse nested sort-id condition for strict Clippy cleanliness.
 //! - 1.0.0 (2026-12-15): Initial TopChartsClient querying explore-api/v1/get-sorts and get-sort-content with resilient JSON parsing.
 
@@ -86,6 +87,13 @@ impl TopChartsClient {
     }
 }
 
+fn is_game_sort(entry: &Value) -> bool {
+    match entry.get("contentType").and_then(Value::as_str) {
+        Some(ct) => ct.eq_ignore_ascii_case("Games"),
+        None => true,
+    }
+}
+
 fn select_top_playing_sort_id(root: &Value) -> Option<String> {
     let sorts = root.get("sorts")?.as_array()?;
     let preferred = [
@@ -96,6 +104,9 @@ fn select_top_playing_sort_id(root: &Value) -> Option<String> {
     ];
     for wanted in preferred {
         for s in sorts {
+            if !is_game_sort(s) {
+                continue;
+            }
             let sid = s.get("sortId").and_then(Value::as_str).unwrap_or("");
             let title = s.get("sortDisplayName").and_then(Value::as_str).unwrap_or("");
             if !sid.is_empty()
@@ -109,6 +120,7 @@ fn select_top_playing_sort_id(root: &Value) -> Option<String> {
     }
     sorts
         .iter()
+        .filter(|s| is_game_sort(s))
         .find_map(|s| s.get("sortId").and_then(Value::as_str))
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
@@ -231,5 +243,16 @@ mod tests {
         assert_eq!(items[0].root_place_id, 2753915549);
         assert_eq!(items[1].rank, 2);
         Ok(())
+    }
+
+    #[test]
+    fn ignores_non_game_filter_sorts_and_falls_back_to_top_playing_now() {
+        let filter_only = serde_json::json!({
+            "sorts": [
+                { "sortId": "filters_v5", "contentType": "Filters", "sortDisplayName": "" },
+                { "sortId": "music-top-100", "contentType": "Songs", "sortDisplayName": "Music Top 100" }
+            ]
+        });
+        assert_eq!(select_top_playing_sort_id(&filter_only), None);
     }
 }

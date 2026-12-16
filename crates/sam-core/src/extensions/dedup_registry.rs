@@ -1,7 +1,8 @@
 //! BLAKE3 content deduplication, write-after-validate extension registry, and 1-to-1 unpacked pruning.
 //!
-//! @version 1.0.0
+//! @version 1.0.1
 //! Changelog:
+//! - 1.0.1 (2026-12-16): Persist per-extension disabled_keys with clean removal pruning.
 //! - 1.0.0 (2026-12-16): Initial ExtensionDedupRegistry with BLAKE3 file/directory hashing and strict write-after-validate persistence.
 
 use crate::error::{SamError, SamResult};
@@ -43,6 +44,9 @@ pub struct ExtensionDedupRegistry {
     /// Active unpacked entries mapped 1-to-1 by tracking key.
     #[serde(default)]
     pub entries: BTreeMap<String, TrackedUnpackedExtension>,
+    /// Tracking keys explicitly disabled by the user (excluded from Chromium launch flags).
+    #[serde(default)]
+    pub disabled_keys: BTreeSet<String>,
 }
 
 impl ExtensionDedupRegistry {
@@ -83,6 +87,20 @@ impl ExtensionDedupRegistry {
         self.entries.insert(entry.key.clone(), entry);
     }
 
+    /// Returns true if `key` has been explicitly disabled by the user.
+    pub fn is_disabled(&self, key: &str) -> bool {
+        self.disabled_keys.contains(key)
+    }
+
+    /// Marks `key` as disabled (`true`) or enabled (`false`).
+    pub fn set_disabled(&mut self, key: &str, disabled: bool) {
+        if disabled {
+            self.disabled_keys.insert(key.to_owned());
+        } else {
+            self.disabled_keys.remove(key);
+        }
+    }
+
     /// Removes entries no longer present in `active_keys` and deletes their unpacked folders inside `unpacked_root`.
     pub fn prune_stale_entries(
         &mut self,
@@ -97,6 +115,7 @@ impl ExtensionDedupRegistry {
             .collect();
         let mut removed = 0usize;
         for key in stale {
+            self.disabled_keys.remove(&key);
             if let Some(old) = self.entries.remove(&key) {
                 // Only delete directories managed under `unpacked_root`; never delete user unpacked folders in `Extensions/`.
                 if old.unpacked_dir.starts_with(unpacked_root) && old.unpacked_dir.exists() {
@@ -202,6 +221,8 @@ mod tests {
             version: "1.0".to_owned(),
             manifest_version: 3,
             description: None,
+            icon_data_uri: None,
+            derived_id: None,
         };
         reg.record_validated(
             TrackedUnpackedExtension {

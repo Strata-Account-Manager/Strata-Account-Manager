@@ -1,7 +1,8 @@
 //! Typed Tauri commands for client channel discovery, multi-instance, 773-Fix, FastFlags, and launching.
 //!
-//! @version 1.0.7
+//! @version 1.0.8
 //! Changelog:
+//! - 1.0.8 (2026-12-16): Auto-enable Windows 773-Fix when Multi: ON (graceful warning if RobloxCookies.dat is busy), dispatch mobile launches natively via SamMobileBrowserPlugin (zero WebView ERR_UNKNOWN_URL_SCHEME), and validate canonical tracker IDs before launch.
 //! - 1.0.7 (2026-12-15): Compact boilerplate cfg arms in launcher_commands so file stays comfortably below 300 lines.
 //! - 1.0.6 (2026-12-15): Support 5-OS Deep Link dispatch (`ShareLinkFallback` on desktop, `dispatch_uri`/`fallback_uri` on Android & iOS with package selection).
 //! - 1.0.5 (2026-12-15): Update last_used_utc atomically on successful game launches to track rolling session activity.
@@ -11,6 +12,8 @@
 //! - 1.0.1 (2026-12-13): Align AuthTicketClient::request_ticket and RwLock ConfigRegistry access.
 //! - 1.0.0 (2026-12-13): Initial launcher_commands wired to native PlatformClientRuntime and BatchLaunchCoordinator.
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use crate::commands::mobile_deep_link_commands::dispatch_mobile_target_native;
 use crate::state::{SamAppState, SamCommandResponse};
 use sam_core::config::ConfigValue;
 use sam_core::diagnostics::AuditLevel;
@@ -19,7 +22,7 @@ use sam_core::launcher::{
     ClientChannelInfo, LaunchTarget, MultiInstanceStatus, RunningSessionInfo, WindowRect,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use sam_core::launcher::{LaunchRequest, PlatformClientRuntime};
+use sam_core::launcher::{LaunchRequest, PlatformClientRuntime, TrackerIdGuard};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use sam_core::roblox_api::auth::AuthTicketClient;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -28,7 +31,7 @@ use sam_core::storage::VaultRepository;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 /// Launch preview or execution result returned to the frontend.
@@ -73,12 +76,43 @@ async fn persist_launch_bool(state: &SamAppState, key: &str, enabled: bool) {
 pub async fn launcher_set_multi_instance(state: State<'_, SamAppState>, enabled: bool) -> Result<SamCommandResponse<MultiInstanceStatus>, ()> {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let res = state.platform_runtime.set_multi_instance(enabled);
-        if res.is_ok() {
-            persist_launch_bool(&state, "launch.multi_instance_enabled", enabled).await;
-            state.record_audit(AuditLevel::Info, "launcher", &format!("Multi-instance mode set to {enabled} (saved to SAMData/config.toml)")).await;
+        let mut status = match state.platform_runtime.set_multi_instance(enabled) {
+            Ok(s) => s,
+            Err(err) => return Ok(SamCommandResponse::failure(err)),
+        };
+        persist_launch_bool(&state, "launch.multi_instance_enabled", enabled).await;
+
+        #[cfg(target_os = "windows")]
+        {
+            let (auto_lock, manual_773) = {
+                let cfg = state.config.read().await;
+                (
+                    cfg.get_bool("launch.auto_lock_cookies_on_multi").unwrap_or(true),
+                    cfg.get_bool("launch.cookies_773_lock_enabled").unwrap_or(false),
+                )
+            };
+            if enabled && auto_lock {
+                match state.platform_runtime.set_cookies_773_lock(true) {
+                    Ok(locked) => status.cookies_773_locked = locked,
+                    Err(_) => {
+                        status.cookies_773_locked = false;
+                        let warn = "Multi-Instance enabled, but RobloxCookies.dat is locked by an already-running Roblox client. Close existing Roblox windows to activate Error 773 Fix.";
+                        status.warning = Some(warn.to_owned());
+                        state.record_audit(AuditLevel::Warn, "launcher", warn).await;
+                    }
+                }
+            } else if !enabled && auto_lock && !manual_773 {
+                let _ = state.platform_runtime.set_cookies_773_lock(false);
+                status.cookies_773_locked = false;
+            }
         }
-        Ok(SamCommandResponse::from_result(res))
+
+        state.record_audit(
+            AuditLevel::Info,
+            "launcher",
+            &format!("Multi-instance={enabled} (handler={}, 773_lock={})", status.active_handler.as_deref().unwrap_or("default"), status.cookies_773_locked),
+        ).await;
+        Ok(SamCommandResponse::success(status))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -95,7 +129,7 @@ pub async fn launcher_multi_instance_status(state: State<'_, SamAppState>) -> Re
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = state;
-        Ok(SamCommandResponse::success(MultiInstanceStatus { supported: false, enabled: false, singleton_guard_active: false, closed_remote_handles: 0 }))
+        Ok(SamCommandResponse::success(MultiInstanceStatus::default()))
     }
 }
 
@@ -151,11 +185,14 @@ pub async fn launcher_patch_fast_flags(
 /// Launches a single account into `target` using the native 5-OS launch adapter.
 #[tauri::command]
 pub async fn launcher_launch_account(
+    app: AppHandle,
     state: State<'_, SamAppState>,
     account_id: Uuid,
     target: LaunchTarget,
     preferred_executable: Option<String>,
     android_package: Option<String>,
+    use_chooser: Option<bool>,
+    launch_adjacent: Option<bool>,
 ) -> Result<SamCommandResponse<LaunchOutcomeDto>, ()> {
     let store = match state.require_vault().await {
         Ok(s) => s,
@@ -173,49 +210,46 @@ pub async fn launcher_launch_account(
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = preferred_executable;
-        let dispatch = match sam_platform_mobile::build_mobile_deep_link_dispatch(
+        let effective_pkg = android_package
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| rec.preferred_android_package.clone());
+        let outcome = match dispatch_mobile_target_native(
+            &app,
             &target,
-            android_package.as_deref(),
-            cfg!(target_os = "ios"),
+            effective_pkg.as_deref(),
+            use_chooser.unwrap_or(false),
+            launch_adjacent.unwrap_or(false),
         ) {
-            Ok(d) => d,
+            Ok(o) => o,
             Err(err) => return Ok(SamCommandResponse::failure(err)),
         };
+        if !outcome.launched {
+            return Ok(SamCommandResponse::failure(SamError::process_launch(
+                outcome.error_detail.unwrap_or_else(|| "Failed launching mobile Roblox client".to_owned()),
+            )));
+        }
         rec.last_used_utc = Some(chrono::Utc::now());
         rec.last_checked_utc = Some(chrono::Utc::now());
         let _ = store.upsert_atomic(rec.clone()).await;
-        let channel = dispatch.android_package.unwrap_or(dispatch.target_os);
-        state
-            .record_audit(
-                AuditLevel::Info,
-                "launcher",
-                &format!("Built mobile deep link for @{} via {channel}", rec.username),
-            )
-            .await;
+        let channel = outcome.resolved_package.unwrap_or(outcome.method);
+        state.record_audit(AuditLevel::Info, "launcher", &format!("Dispatched native mobile launch for @{} via {channel}", rec.username)).await;
         return Ok(SamCommandResponse::success(LaunchOutcomeDto {
-            account_id,
-            username: rec.username,
-            pid: 0,
-            channel_label: channel,
-            redacted_uri_preview: dispatch.primary_uri.clone(),
-            dispatch_uri: Some(dispatch.primary_uri),
-            fallback_uri: Some(dispatch.fallback_uri),
+            account_id, username: rec.username, pid: 0, channel_label: channel,
+            redacted_uri_preview: outcome.primary_uri, dispatch_uri: None, fallback_uri: Some(outcome.fallback_uri),
         }));
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let _ = android_package;
-        let ticket = if matches!(target, LaunchTarget::ShareLinkFallback { .. }) {
+        let _ = (app, android_package, use_chooser, launch_adjacent);
+        if !TrackerIdGuard::is_valid_canonical(&rec.browser_tracker_id) {
+            rec.browser_tracker_id = sam_core::account::generate_browser_tracker_id();
+        }
+        let skip_ticket = cfg!(target_os = "linux") || matches!(target, LaunchTarget::ShareLinkFallback { .. });
+        let ticket = if skip_ticket {
             SecretString::new(String::new())
         } else {
-            let auth_url = state
-                .config
-                .read()
-                .await
-                .get_str("roblox.auth_base_url")
-                .unwrap_or("https://auth.roblox.com")
-                .to_owned();
+            let auth_url = state.config.read().await.get_str("roblox.auth_base_url").unwrap_or("https://auth.roblox.com").to_owned();
             match AuthTicketClient::new(auth_url).request_ticket(&state.pipeline, &rec).await {
                 Ok(t) => t,
                 Err(err) => return Ok(SamCommandResponse::failure(err)),
@@ -237,37 +271,18 @@ pub async fn launcher_launch_account(
                 rec.last_used_utc = Some(chrono::Utc::now());
                 rec.last_checked_utc = Some(chrono::Utc::now());
                 let _ = store.upsert_atomic(rec.clone()).await;
-                state
-                    .record_audit(
-                        AuditLevel::Info,
-                        "launcher",
-                        &format!("Launched @{} via {} (PID {})", rec.username, handle.channel_label, handle.pid),
-                    )
-                    .await;
+                state.record_audit(AuditLevel::Info, "launcher", &format!("Launched @{} via {} (PID {})", rec.username, handle.channel_label, handle.pid)).await;
                 Ok(SamCommandResponse::success(LaunchOutcomeDto {
-                    account_id,
-                    username: rec.username,
-                    pid: handle.pid,
-                    channel_label: handle.channel_label,
-                    redacted_uri_preview: handle.redacted_uri_preview,
-                    dispatch_uri: None,
-                    fallback_uri: None,
+                    account_id, username: rec.username, pid: handle.pid, channel_label: handle.channel_label,
+                    redacted_uri_preview: handle.redacted_uri_preview, dispatch_uri: None, fallback_uri: None,
                 }))
             }
             Err(err) => Ok(SamCommandResponse::failure(err)),
         }
     }
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android",
-        target_os = "ios"
-    )))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android", target_os = "ios")))]
     {
-        let _ = (target, preferred_executable, android_package);
-        Ok(SamCommandResponse::failure(SamError::platform_unsupported(
-            "No launch adapter registered for this target OS",
-        )))
+        let _ = (app, target, preferred_executable, android_package, use_chooser, launch_adjacent);
+        Ok(SamCommandResponse::failure(SamError::platform_unsupported("No launch adapter registered for this target OS")))
     }
 }

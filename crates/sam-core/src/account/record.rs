@@ -1,7 +1,8 @@
 //! Canonical encrypted-at-rest `AccountRecord` domain model.
 //!
-//! @version 1.0.3
+//! @version 1.0.4
 //! Changelog:
+//! - 1.0.4 (2026-12-16): Add backward-compatible `preferred_android_package` field for per-account Android OS-native package / profile routing.
 //! - 1.0.3 (2026-12-15): Add backward-compatible HBA P-256 private key, companion session cookies, session IP country, and cookie_updated_utc fields with merge helpers.
 //! - 1.0.2 (2026-12-14): Add AccountRecord::is_authenticated_live() and require_authenticated_live() to block tools and game launches on failed, unverified, or cookie-less accounts.
 //! - 1.0.1 (2026-12-13): Remove internal task and cross-project parity references from doc comments.
@@ -82,6 +83,9 @@ pub struct AccountRecord {
     pub saved_job_id: Option<String>,
     /// Optional per-account launcher/channel override (`Official`, `Bloxstrap`, `Fishstrap`, `Sober`).
     pub preferred_channel: Option<String>,
+    /// Optional per-account Android Roblox package override (`com.roblox.client`, `com.roblox.client.vnggames`, or `__CHOOSER__`).
+    #[serde(default)]
+    pub preferred_android_package: Option<String>,
     /// Opt-out flag preventing automatic >20-day cookie refresh.
     pub no_cookie_refresh: bool,
     /// Saved window position and dimensions for multi-instance layout restoration.
@@ -130,6 +134,7 @@ impl AccountRecord {
             saved_place_id: None,
             saved_job_id: None,
             preferred_channel: None,
+            preferred_android_package: None,
             no_cookie_refresh: false,
             window_rect: None,
             custom_fields: BTreeMap::new(),

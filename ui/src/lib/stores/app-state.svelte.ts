@@ -1,8 +1,10 @@
 /**
  * Reactive Svelte 5 Runes application store for Strata Account Manager (SAM).
  *
- * @version 1.0.14
+ * @version 1.0.16
  * Changelog:
+ * - 1.0.16 (2026-12-16): Remove WebView window.location.href mobile navigation (zero ERR_UNKNOWN_URL_SCHEME), wire native Kotlin/Swift mobileLaunchDeepLink with Chooser & Split-Screen prefs, add desktop batch launch controller (sam://batch-launch-progress + Cancel), and hydrate protocolHandler + 773-lock state.
+ * - 1.0.15 (2026-12-16): Add Desktop-only 'extensions' WorkspaceTab, ExtensionErrorModal state, Desktop startup extensions hydration, sam://extensions-updated listener, and surface Chrome 137+ cdp_blocked warnings in ExtensionErrorModal.
  * - 1.0.14 (2026-12-16): Add reactive extensionsStatus, Chrome 137+ lastExtensionWarning banner state, refreshExtensionsStatus, and VietnamGuard-enforced openExternalChromiumBrowser.
  * - 1.0.13 (2026-12-15): Add reactive themePreset, live deviceName for dynamic greetings, silent 150x150 accountAvatars cache, SponsorModal, one-time-per-version GitHub UpdateAvailableModal state, and 5-OS universal launchGameUniversal dispatcher.
  * - 1.0.12 (2026-12-15): Silence yellow toasts on sync offline errors (console + Live Console only), add focus/online debounced VPN region refresh, add openMultiBrowser + expectedLoginSource forwarding, and hold RAM-only pendingPasswordTargets for Security Key handoff.
@@ -27,12 +29,16 @@ import {
   type AccountLoginSource,
   type AccountViewDto,
   type AuditEntry,
+  type BatchLaunchItemInput,
+  type BatchLaunchProgressEvent,
   type ChallengeReplayResultDto,
   type ClientChannelInfo,
   type ConfigItemDto,
+  type ExtensionFailureDetailDto,
   type ExtensionsStatusDto,
   type MultiInstanceStatus,
   type PendingChallengeDto,
+  type ProtocolHandlerDto,
   type ProxyViewDto,
   type RuntimeSummaryDto,
   type ToolMetadata,
@@ -49,11 +55,18 @@ export type WorkspaceTab =
   | 'signin'
   | 'servers'
   | 'tools'
+  | 'extensions'
   | 'proxies'
   | 'remote'
   | 'settings'
   | 'console'
   | 'debug';
+
+export interface ExtensionErrorModalPayload {
+  title: string;
+  subtitle: string;
+  failures: ExtensionFailureDetailDto[];
+}
 
 export interface ConfirmDialogRequest {
   title: string;
@@ -149,6 +162,9 @@ class SamAppStore {
     closed_remote_handles: 0,
   });
   cookies773Locked = $state(false);
+  protocolHandler = $state<ProtocolHandlerDto | null>(null);
+  batchLaunchProgress = $state<BatchLaunchProgressEvent | null>(null);
+  batchLaunching = $state(false);
   autostartEnabled = $state(false);
   externalBrowsers = $state<string[]>([]);
   extensionsStatus = $state<ExtensionsStatusDto | null>(null);
@@ -162,6 +178,8 @@ class SamAppStore {
   deviceName = $state<string>(readUiPref('deviceName', ''));
   accountAvatars = $state<Record<string, string>>({});
   androidSelectedPackage = $state<string>(readUiPref('androidPackage', 'com.roblox.client'));
+  androidUseChooser = $state<boolean>(readUiPref('androidUseChooser', '0') === '1');
+  androidLaunchAdjacent = $state<boolean>(readUiPref('androidLaunchAdjacent', '0') === '1');
   sponsorModalOpen = $state(false);
   updateNotice = $state<UpdateNoticeDto | null>(null);
   updatePopupVisible = $state(false);
@@ -170,6 +188,7 @@ class SamAppStore {
   // Active overlays and modals
   commandPaletteOpen = $state(false);
   activeToolModal = $state<{ tool: ToolMetadata; autoRun: boolean } | null>(null);
+  extensionErrorModal = $state<ExtensionErrorModalPayload | null>(null);
   vietnamAdvisory = $state<VietnamLoginAdvisory | null>(null);
   vietnamPendingCallback = $state<((overrideTokenId?: string) => Promise<void>) | null>(null);
   vietnamPendingUses = $state<number>(1);
@@ -263,6 +282,16 @@ class SamAppStore {
     writeUiPref('androidPackage', cleaned);
   }
 
+  setAndroidUseChooser(enabled: boolean): void {
+    this.androidUseChooser = enabled;
+    writeUiPref('androidUseChooser', enabled ? '1' : '0');
+  }
+
+  setAndroidLaunchAdjacent(enabled: boolean): void {
+    this.androidLaunchAdjacent = enabled;
+    writeUiPref('androidLaunchAdjacent', enabled ? '1' : '0');
+  }
+
   async hydrateAccountAvatars(forceRefresh = false): Promise<void> {
     const ids = this.accounts
       .map((a) => a.user_id)
@@ -320,36 +349,66 @@ class SamAppStore {
   ): Promise<boolean> {
     const os = (this.runtimeSummary?.os_platform ?? '').toLowerCase();
     const isMobile = os === 'android' || os === 'ios';
-    const pkg = os === 'android' ? this.androidSelectedPackage : undefined;
+    const acc = accountId ? this.accounts.find((a) => a.account_id === accountId) : null;
+    const effectiveAndroidPkg =
+      os === 'android'
+        ? acc?.preferred_android_package || this.androidSelectedPackage
+        : undefined;
+    const useChooser =
+      os === 'android'
+        ? this.androidUseChooser || effectiveAndroidPkg === '__CHOOSER__'
+        : false;
+    const launchAdjacent = os === 'android' ? this.androidLaunchAdjacent : false;
 
     if (accountId) {
-      const res = await samApi.launcherLaunchAccount(accountId, target, undefined, pkg);
+      const res = await samApi.launcherLaunchAccount(
+        accountId,
+        target,
+        undefined,
+        effectiveAndroidPkg,
+        useChooser,
+        launchAdjacent,
+      );
       if (!res.ok || !res.data) {
         this.pushToast('error', res.error?.message ?? 'Failed launching game.');
         return false;
       }
-      if (res.data.dispatch_uri && typeof window !== 'undefined') {
-        window.location.href = res.data.dispatch_uri;
-      }
       this.pushToast(
         'success',
         isMobile
-          ? `Dispatched Roblox deep link for @${res.data.username} (${res.data.channel_label}).`
+          ? `Launched Roblox for @${res.data.username} (${res.data.channel_label}).`
           : `Launched @${res.data.username} via ${res.data.channel_label}.`,
       );
       return true;
     }
 
-    // Account-less universal deep link (e.g. clicking Join on Top 20 or Link before selecting an account)
-    const built = await samApi.mobileDispatchLaunchTarget(target, pkg);
+    // Account-less universal deep link (Top 20 Playing or Link Join without selecting an account).
+    if (isMobile) {
+      const res = await samApi.mobileLaunchDeepLink(
+        target,
+        effectiveAndroidPkg,
+        useChooser,
+        launchAdjacent,
+      );
+      if (!res.ok || !res.data || !res.data.launched) {
+        this.pushToast(
+          'error',
+          res.data?.error_detail ?? res.error?.message ?? 'Failed launching mobile Roblox client.',
+        );
+        return false;
+      }
+      this.pushToast(
+        res.data.used_fallback ? 'warn' : 'success',
+        res.data.error_detail ??
+          `Opened Roblox (${res.data.resolved_package ?? res.data.method}).`,
+      );
+      return true;
+    }
+
+    const built = await samApi.mobileDispatchLaunchTarget(target);
     if (!built.ok || !built.data) {
       this.pushToast('error', built.error?.message ?? 'Failed building launch link.');
       return false;
-    }
-    if (isMobile) {
-      if (typeof window !== 'undefined') window.location.href = built.data.primary_uri;
-      this.pushToast('success', `Opened Roblox deep link (${built.data.android_package ?? built.data.target_os}).`);
-      return true;
     }
     const opened = await samApi.systemOpenExternalUrl(built.data.primary_uri);
     if (!opened.ok) {
@@ -358,6 +417,48 @@ class SamAppStore {
     }
     this.pushToast('success', 'Dispatched native Roblox deep link.');
     return true;
+  }
+
+  async launchAccountsBatch(
+    items: BatchLaunchItemInput[],
+    delayMs?: number,
+  ): Promise<boolean> {
+    if (items.length === 0) return false;
+    const os = (this.runtimeSummary?.os_platform ?? '').toLowerCase();
+    const isMobile = os === 'android' || os === 'ios';
+    if (isMobile || items.length === 1) {
+      return this.launchGameUniversal(items[0].target, items[0].account_id);
+    }
+
+    this.batchLaunching = true;
+    this.batchLaunchProgress = null;
+    try {
+      const res = await samApi.launcherLaunchBatch(items, delayMs);
+      if (!res.ok || !res.data) {
+        this.pushToast('error', res.error?.message ?? 'Batch game launch failed.');
+        return false;
+      }
+      const s = res.data;
+      if (s.cancelled) {
+        this.pushToast('warn', `Batch launch cancelled (${s.succeeded}/${s.total} launched).`);
+      } else if (s.failed > 0) {
+        this.pushToast('warn', `Launched ${s.succeeded}/${s.total} account(s) (${s.failed} failed — see Live Console).`);
+      } else {
+        this.pushToast('success', `Launched all ${s.succeeded} account(s) cleanly.`);
+      }
+      void this.refreshLogs();
+      return s.succeeded > 0;
+    } finally {
+      this.batchLaunching = false;
+      this.batchLaunchProgress = null;
+    }
+  }
+
+  async cancelActiveBatchLaunch(): Promise<void> {
+    const res = await samApi.launcherCancelBatch();
+    if (res.ok && res.data) {
+      this.pushToast('info', 'Stopping batch game launch…');
+    }
   }
 
   toggleAccountSelection(accountId: string): void {
@@ -505,14 +606,25 @@ class SamAppStore {
       void Promise.all([
         samApi.launcherDiscoverChannels(),
         samApi.launcherMultiInstanceStatus(),
+        samApi.launcherGetProtocolHandler(),
         samApi.systemGetAutostart(),
         samApi.systemDiscoverExternalBrowsers(),
-      ]).then(([channelsRes, miRes, autoRes, extRes]) => {
+        samApi.extensionsGetStatus(),
+      ]).then(([channelsRes, miRes, handlerRes, autoRes, extRes, extStatusRes]) => {
         if (channelsRes.ok && channelsRes.data) this.clientChannels = channelsRes.data;
-        if (miRes.ok && miRes.data) this.multiInstance = miRes.data;
+        if (miRes.ok && miRes.data) {
+          this.multiInstance = miRes.data;
+          if (typeof miRes.data.cookies_773_locked === 'boolean') {
+            this.cookies773Locked = miRes.data.cookies_773_locked;
+          }
+        }
+        if (handlerRes.ok && handlerRes.data) this.protocolHandler = handlerRes.data;
         if (autoRes.ok && autoRes.data !== null) this.autostartEnabled = autoRes.data;
         if (extRes.ok && extRes.data) this.externalBrowsers = extRes.data;
+        if (extStatusRes.ok && extStatusRes.data) this.extensionsStatus = extStatusRes.data;
       });
+    } else if (this.activeTab === 'extensions') {
+      this.activeTab = 'accounts';
     }
 
     if (this.vaultStatus.unlocked) {
@@ -561,6 +673,15 @@ class SamAppStore {
       await listen('sam://challenge-queue-updated', () => {
         this.recordDebugEvent('sam://challenge-queue-updated', 'Interactive 2FA challenge queued');
         void this.refreshChallengeQueue();
+      });
+      await listen('sam://extensions-updated', () => {
+        this.recordDebugEvent('sam://extensions-updated', 'Extensions folder synchronized');
+        void this.refreshExtensionsStatus();
+      });
+      await listen<BatchLaunchProgressEvent>('sam://batch-launch-progress', (event) => {
+        if (event.payload) {
+          this.batchLaunchProgress = event.payload;
+        }
       });
       await listen<boolean>('sam://debug-mode-reload', (event) => {
         const enable = Boolean(event.payload);
@@ -653,6 +774,15 @@ class SamAppStore {
 
   openToolModal(tool: ToolMetadata, autoRun = false): void {
     this.activeToolModal = { tool, autoRun };
+  }
+
+  openExtensionErrorModal(title: string, subtitle: string, failures: ExtensionFailureDetailDto[]): void {
+    if (failures.length === 0) return;
+    this.extensionErrorModal = { title, subtitle, failures };
+  }
+
+  closeExtensionErrorModal(): void {
+    this.extensionErrorModal = null;
   }
 
   async refreshPendingChallenges(): Promise<void> {
@@ -754,6 +884,14 @@ class SamAppStore {
     this.lastExtensionWarning = res.data.extension_warning ?? null;
     if (res.data.extension_warning) {
       this.pushToast('warn', res.data.extension_warning);
+      this.openExtensionErrorModal('Extension Loading Blocked by Browser', `${res.data.browser_name}`, [
+        {
+          source_label: res.data.browser_name,
+          category: 'load_blocked',
+          message: res.data.extension_warning,
+          hint: 'Select Microsoft Edge, Brave, Chromium, or Chrome for Testing inside SAM Extensions Hub for guaranteed CLI extension loading.',
+        },
+      ]);
     } else {
       const extLabel =
         res.data.loaded_extensions.length > 0

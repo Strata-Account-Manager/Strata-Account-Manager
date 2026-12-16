@@ -1,7 +1,8 @@
 //! End-to-end Chromium extension synchronizer orchestrating archives, link lists, downloads, and unpacked folders.
 //!
-//! @version 1.0.1
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Track disabled_count separately from active_dirs/active_launch_paths and log disabled count in sync summary.
 //! - 1.0.1 (2026-12-16): Delegate archive/folder unpacking and path normalization to source_processor.rs to keep orchestrator compact.
 //! - 1.0.0 (2026-12-16): Initial ExtensionSyncCoordinator wiring README bootstrap, multi-format link reader, CRX downloader, magic-byte unpacker, BLAKE3 dedup, and 1-to-1 cleanup.
 
@@ -175,7 +176,10 @@ impl ExtensionSyncCoordinator {
         registry.save(&registry_path)?;
 
         for item in &summary.items {
-            if item.status == ExtensionItemStatus::Active
+            if item.status == ExtensionItemStatus::Disabled {
+                summary.disabled_count += 1;
+            } else if item.status == ExtensionItemStatus::Active
+                && item.enabled
                 && let Some(dir_str) = &item.unpacked_dir
                 && !summary.active_launch_paths.contains(dir_str)
             {
@@ -184,8 +188,9 @@ impl ExtensionSyncCoordinator {
             }
         }
         summary.logs.push(ExtensionLogEntry::info(format!(
-            "Extension sync complete: {} active, {} downloaded, {} unpacked, {} cleaned, {} duplicate(s), {} error(s)",
+            "Extension sync complete: {} active, {} disabled, {} downloaded, {} unpacked, {} cleaned, {} duplicate(s), {} error(s)",
             summary.active_dirs.len(),
+            summary.disabled_count,
             summary.downloaded_count,
             summary.unpacked_count,
             summary.removed_count,

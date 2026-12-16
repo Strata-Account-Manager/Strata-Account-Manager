@@ -1,8 +1,9 @@
 <!--
   Purpose-built Mobile Settings view (iOS & Android) exposing only mobile-relevant controls:
   Account Export/Import (6 formats), Android Multi-Instance Package Slots, Theme Presets, and Vault Hygiene.
-  @version 1.0.5
+  @version 1.0.6
   Changelog:
+  - 1.0.6 (2026-12-16): Add Android installed Roblox package scanner, Work/Dual Profile detection badge, Split-Screen (LAUNCH_ADJACENT) & System Chooser toggles, collapsible Play-Integrity-safe AndroidMultiGuideCard, and iOS Single-Instance clarity note.
   - 1.0.5 (2026-12-16): Add official Discord Community quick link inside About, Legal & Third-Party Media Notice card.
   - 1.0.4 (2026-12-15): Sync 3 Strata Liquid Glass themes with appStore, add Software Updates toggle & manual check, and include Third-Party Media Copyright Notice in About card.
   - 1.0.3 (2026-12-15): Add Auto Cookie Refresh (>20d), Use System VPN / Proxy toggle, and RAMTheme.ini import for full 5-OS feature parity on iOS & Android.
@@ -13,10 +14,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { EN } from '../../lib/i18n/en';
-  import { samApi, type AndroidPackageSlotDto } from '../../lib/api/tauri-client';
+  import {
+    samApi,
+    type AndroidInstalledScanDto,
+    type AndroidPackageSlotDto,
+  } from '../../lib/api/tauri-client';
   import { appStore } from '../../lib/stores/app-state.svelte';
   import { THEME_PRESETS, importLegacyThemeIni } from '../../lib/theme/theme-engine';
   import AccountTransferCard from '../../views/settings/AccountTransferCard.svelte';
+  import AndroidMultiGuideCard from '../components/AndroidMultiGuideCard.svelte';
   import { deviceProfile } from '../device-profile.svelte';
 
   let legacyIni = $state('');
@@ -24,9 +30,44 @@
   let respectSystemProxy = $state(true);
   let updateChecksEnabled = $state(true);
   let androidSlots = $state<AndroidPackageSlotDto[]>([]);
+  let androidScan = $state<AndroidInstalledScanDto | null>(null);
+  let scanningPackages = $state(false);
   let newSlotLabel = $state('');
   let newSlotPkg = $state('');
   let newSlotNotes = $state('');
+
+  const installedPkgSet = $derived(
+    new Set((androidScan?.packages ?? []).filter((p) => p.installed).map((p) => p.package_name.toLowerCase())),
+  );
+
+  async function scanAndroidPackages(showToast = false) {
+    if (deviceProfile.osPlatform !== 'android') return;
+    scanningPackages = true;
+    const scanRes = await samApi.mobileDetectInstalledPackages();
+    scanningPackages = false;
+    if (scanRes.ok && scanRes.data) {
+      androidScan = scanRes.data;
+      // Auto-register any newly discovered installed Roblox packages into android_slots.json.
+      for (const detected of scanRes.data.packages) {
+        if (!androidSlots.some((s) => s.package_name.toLowerCase() === detected.package_name.toLowerCase())) {
+          const up = await samApi.mobileUpsertAndroidSlot(
+            detected.label || detected.package_name,
+            detected.package_name,
+            'Auto-detected via Android PackageManager',
+          );
+          if (up.ok && up.data) androidSlots = up.data;
+        }
+      }
+      if (showToast) {
+        appStore.pushToast(
+          'success',
+          `Detected ${scanRes.data.packages.length} installed Roblox package(s)${scanRes.data.has_multiple_user_profiles ? ' + Work/Dual Profile active' : ''}.`,
+        );
+      }
+    } else if (showToast) {
+      appStore.pushToast('warn', scanRes.error?.message ?? 'Could not scan installed Android packages.');
+    }
+  }
 
   onMount(async () => {
     await appStore.refreshConfig();
@@ -38,6 +79,9 @@
     if (typeof updCfg?.value === 'boolean') updateChecksEnabled = updCfg.value;
     const res = await samApi.mobileListAndroidSlots();
     if (res.ok && res.data) androidSlots = res.data;
+    if (deviceProfile.osPlatform === 'android') {
+      void scanAndroidPackages(false);
+    }
   });
 
   const DISCORD_URL = 'https://discord.com/invite/nhgSPAjbrb';
@@ -124,34 +168,83 @@
 
   {#if deviceProfile.osPlatform === 'android'}
     <article class="card">
-      <h2>Android Multi-Instance Package Slots</h2>
+      <div class="android-head">
+        <h2>Android OS-Native Multi-Instance</h2>
+        {#if androidScan?.has_multiple_user_profiles}
+          <span class="badge profile-pill">Work / Dual Profile ({androidScan.user_profile_count})</span>
+        {/if}
+      </div>
       <p class="sub">
-        Launch multiple Roblox accounts simultaneously using separate official/cloned Android packages
-        (Global, VNG, MIUI Dual Apps, Samsung Secure Folder, Island Work Profile) with Android Split-Screen or Freeform Windows.
+        Launch official Roblox clients cleanly via Android native <code>Intent.ACTION_VIEW</code>
+        (Global, VNG, OEM Dual Apps, Samsung Secure Folder, or Shelter Work Profile) — 100% Play Integrity safe.
       </p>
+
+      <button
+        type="button"
+        class="btn primary touch-48"
+        disabled={scanningPackages}
+        onclick={() => void scanAndroidPackages(true)}
+      >
+        {scanningPackages ? 'Scanning Installed Roblox Apps…' : 'Scan Installed Roblox Apps'}
+      </button>
+
+      <label class="toggle-row touch-row">
+        <input
+          type="checkbox"
+          checked={appStore.androidUseChooser}
+          onchange={(e) => appStore.setAndroidUseChooser(e.currentTarget.checked)}
+        />
+        <span>Always Ask Profile (System Chooser — pick Personal vs Work / Dual App in 1 tap)</span>
+      </label>
+      <label class="toggle-row touch-row">
+        <input
+          type="checkbox"
+          checked={appStore.androidLaunchAdjacent}
+          onchange={(e) => appStore.setAndroidLaunchAdjacent(e.currentTarget.checked)}
+        />
+        <span>Split-Screen Launch (<code>FLAG_ACTIVITY_LAUNCH_ADJACENT</code>)</span>
+      </label>
 
       <div class="slot-list">
         {#each androidSlots as slot (slot.slot_id)}
+          {@const detected = installedPkgSet.has(slot.package_name.toLowerCase())}
           <div class="slot-row">
             <div class="slot-info">
               <strong>{slot.label}</strong>
               <code>{slot.package_name}</code>
             </div>
-            {#if !slot.builtin}
-              <button type="button" class="mini danger" onclick={() => removeSlot(slot.slot_id)}>Remove</button>
-            {:else}
-              <span class="badge">Official</span>
-            {/if}
+            <div class="slot-right">
+              {#if androidScan}
+                <span class="badge" class:missing={!detected}>
+                  {detected ? 'Installed' : 'Not Found'}
+                </span>
+              {:else if slot.builtin}
+                <span class="badge">Official</span>
+              {/if}
+              {#if !slot.builtin}
+                <button type="button" class="mini danger" onclick={() => removeSlot(slot.slot_id)}>Remove</button>
+              {/if}
+            </div>
           </div>
         {/each}
       </div>
 
       <div class="slot-form">
-        <input class="in" type="text" bind:value={newSlotLabel} placeholder="Label (e.g. Dual App Clone 1)" />
-        <input class="in" type="text" bind:value={newSlotPkg} placeholder="Package ID (e.g. com.roblox.client.clone1)" />
+        <input class="in" type="text" bind:value={newSlotLabel} placeholder="Label (e.g. Dual App Slot)" />
+        <input class="in" type="text" bind:value={newSlotPkg} placeholder="Package ID (e.g. com.roblox.client)" />
         <input class="in" type="text" bind:value={newSlotNotes} placeholder="Optional note (e.g. Secure Folder)" />
-        <button type="button" class="btn primary" onclick={addAndroidSlot}>Add Android Slot</button>
+        <button type="button" class="btn ghost touch-48" onclick={addAndroidSlot}>Save Custom Package Slot</button>
       </div>
+
+      <AndroidMultiGuideCard />
+    </article>
+  {:else if deviceProfile.osPlatform === 'ios'}
+    <article class="card">
+      <h2>iOS Game Launching (Single-Instance)</h2>
+      <p class="sub">
+        iOS enforces single-instance sandboxing natively across all apps. SAM launches Roblox cleanly via
+        native iOS <code>roblox://</code> URL schemes with automatic HTTPS Universal Link fallback.
+      </p>
     </article>
   {/if}
 
@@ -297,7 +390,13 @@
   }
   .slot-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .slot-info strong { font-size: 13px; }
-  .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(48, 209, 88, 0.14); color: var(--sam-green); }
+  .slot-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .android-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .badge { font-size: 10.5px; padding: 3px 8px; border-radius: 999px; background: rgba(48, 209, 88, 0.14); color: var(--sam-green); white-space: nowrap; }
+  .badge.missing { background: rgba(255, 255, 255, 0.08); color: var(--sam-muted); }
+  .badge.profile-pill { background: rgba(127, 178, 255, 0.18); color: var(--sam-blue); }
+  .touch-48 { min-height: 48px; }
+  .touch-row { min-height: 44px; padding: 4px 0; }
 
   .in, .area {
     width: 100%;

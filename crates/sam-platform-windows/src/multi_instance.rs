@@ -1,7 +1,13 @@
-//! Pure-Rust Windows multi-instance engine managing `ROBLOX_singletonMutex` and `ROBLOX_singletonEvent`.
+//! Pure-Rust Windows multi-instance engine holding `ROBLOX_singletonMutex` and remotely
+//! closing `ROBLOX_singletonEvent` handles inside `RobloxPlayerBeta.exe` processes.
 //!
-//! @version 1.0.1
+//! Important Windows invariant: `SAM` deliberately holds **only** `ROBLOX_singletonMutex` and
+//! NEVER pre-creates `ROBLOX_singletonEvent`, because newer Roblox clients call `CreateEventW`
+//! and exit if `ROBLOX_singletonEvent` already exists.
+//!
+//! @version 1.0.2
 //! Changelog:
+//! - 1.0.2 (2026-12-16): Remove `CreateEventW("ROBLOX_singletonEvent")` hold; hold only `ROBLOX_singletonMutex` and add targeted `release_singleton_event_handles_in_processes`.
 //! - 1.0.1 (2026-12-13): Scope unsafe_code lint strictly to isolated Win32 mutex/event FFI helpers.
 //! - 1.0.0 (2026-12-13): Initial Win32MultiInstanceEngine with RAII mutex guard and NT singleton event cleanup.
 
@@ -22,8 +28,6 @@ struct EngineState {
     enabled: bool,
     #[cfg(windows)]
     mutex_handle: Option<SafeWinHandle>,
-    #[cfg(windows)]
-    event_handle: Option<SafeWinHandle>,
     closed_remote_handles: usize,
 }
 
@@ -62,13 +66,13 @@ impl Win32MultiInstanceEngine {
             #[cfg(windows)]
             {
                 guard.mutex_handle = None;
-                guard.event_handle = None;
             }
             return Ok(MultiInstanceStatus {
                 supported: cfg!(windows),
                 enabled: false,
                 singleton_guard_active: false,
                 closed_remote_handles: guard.closed_remote_handles,
+                ..Default::default()
             });
         }
 
@@ -77,16 +81,13 @@ impl Win32MultiInstanceEngine {
             if guard.mutex_handle.is_none() {
                 guard.mutex_handle = Some(create_named_mutex(&self.mutex_name)?);
             }
-            if guard.event_handle.is_none() {
-                guard.event_handle = Some(create_named_event(&self.event_name)?);
-            }
             guard.enabled = true;
             Ok(MultiInstanceStatus {
                 supported: true,
                 enabled: true,
-                singleton_guard_active: guard.mutex_handle.is_some()
-                    && guard.event_handle.is_some(),
+                singleton_guard_active: guard.mutex_handle.is_some(),
                 closed_remote_handles: guard.closed_remote_handles,
+                ..Default::default()
             })
         }
 
@@ -98,18 +99,40 @@ impl Win32MultiInstanceEngine {
         }
     }
 
-    /// Closes `ROBLOX_singletonEvent` and `ROBLOX_singletonMutex` handles inside `target_pids`.
+    /// Closes ONLY `ROBLOX_singletonEvent` handles inside `target_pids` (safe pre-launch & periodic sweep).
+    pub fn release_singleton_event_handles_in_processes(
+        &self,
+        target_pids: &[u32],
+    ) -> SamResult<usize> {
+        let mut total_closed = 0usize;
+        for &pid in target_pids {
+            total_closed += nt_handle_closer::close_named_sync_handles(pid, &self.event_name)?;
+        }
+        if total_closed > 0 {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| SamError::internal("Multi-instance state mutex poisoned"))?;
+            guard.closed_remote_handles += total_closed;
+        }
+        Ok(total_closed)
+    }
+
+    /// Closes both `ROBLOX_singletonEvent` and `ROBLOX_singletonMutex` handles inside `target_pids`
+    /// (used once when enabling Multi-Instance while a Roblox client was already running).
     pub fn release_singleton_handles_in_processes(&self, target_pids: &[u32]) -> SamResult<usize> {
         let mut total_closed = 0usize;
         for &pid in target_pids {
             total_closed += nt_handle_closer::close_named_sync_handles(pid, &self.event_name)?;
             total_closed += nt_handle_closer::close_named_sync_handles(pid, &self.mutex_name)?;
         }
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| SamError::internal("Multi-instance state mutex poisoned"))?;
-        guard.closed_remote_handles += total_closed;
+        if total_closed > 0 {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| SamError::internal("Multi-instance state mutex poisoned"))?;
+            guard.closed_remote_handles += total_closed;
+        }
         Ok(total_closed)
     }
 
@@ -118,14 +141,12 @@ impl Win32MultiInstanceEngine {
         let Ok(guard) = self.state.lock() else {
             return MultiInstanceStatus {
                 supported: cfg!(windows),
-                enabled: false,
-                singleton_guard_active: false,
-                closed_remote_handles: 0,
+                ..Default::default()
             };
         };
 
         #[cfg(windows)]
-        let active = guard.mutex_handle.is_some() && guard.event_handle.is_some();
+        let active = guard.mutex_handle.is_some();
         #[cfg(not(windows))]
         let active = false;
 
@@ -134,6 +155,7 @@ impl Win32MultiInstanceEngine {
             enabled: guard.enabled,
             singleton_guard_active: active,
             closed_remote_handles: guard.closed_remote_handles,
+            ..Default::default()
         }
     }
 }
@@ -156,32 +178,22 @@ fn create_named_mutex(name: &str) -> SamResult<SafeWinHandle> {
     })
 }
 
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn create_named_event(name: &str) -> SamResult<SafeWinHandle> {
-    use windows_sys::Win32::System::Threading::CreateEventW;
-
-    let wide = to_wide_null(name);
-    // SAFETY: `wide` is a valid NUL-terminated UTF-16 string and security attrs are NULL.
-    let raw = unsafe { CreateEventW(core::ptr::null(), 1, 0, wide.as_ptr()) };
-    SafeWinHandle::new(raw).ok_or_else(|| {
-        SamError::process_launch(format!("CreateEventW failed for singleton '{name}'"))
-    })
-}
-
 #[cfg(all(test, windows))]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateEventW;
 
     #[test]
-    fn acquires_and_releases_named_singleton_handles_cleanly()
+    fn holds_mutex_only_and_closes_external_singleton_event_cleanly()
     -> Result<(), Box<dyn std::error::Error>> {
         let suffix = Uuid::new_v4().simple().to_string();
         let mutex_name = format!("SAM_TEST_MUTEX_{suffix}");
         let event_name = format!("SAM_TEST_EVENT_{suffix}");
 
-        let engine = Win32MultiInstanceEngine::new(mutex_name.clone(), event_name.clone());
+        let engine = Win32MultiInstanceEngine::new(mutex_name, event_name.clone());
         assert!(!engine.status().enabled);
 
         let enabled = engine.set_enabled(true)?;
@@ -189,8 +201,20 @@ mod tests {
         assert!(enabled.enabled);
         assert!(enabled.singleton_guard_active);
 
-        // Verify NT handle closer can locate and close our own test event handle cleanly.
-        let closed = nt_handle_closer::close_named_sync_handles(std::process::id(), &event_name)?;
+        // Verify engine did NOT pre-create `event_name` (`GetLastError` must NOT be `ERROR_ALREADY_EXISTS`).
+        let wide_ev = to_wide_null(&event_name);
+        // SAFETY: Test creates a fresh named event to simulate a newly spawned Roblox client.
+        let raw_ev = unsafe { CreateEventW(core::ptr::null(), 1, 0, wide_ev.as_ptr()) };
+        let last_err = unsafe { GetLastError() };
+        assert_ne!(
+            last_err, ERROR_ALREADY_EXISTS,
+            "Win32MultiInstanceEngine must never pre-create ROBLOX_singletonEvent"
+        );
+        let _simulated_roblox_event =
+            SafeWinHandle::new(raw_ev).ok_or("failed creating simulated test event")?;
+
+        // Verify NT handle closer locates and closes the simulated Roblox singleton event handle.
+        let closed = engine.release_singleton_event_handles_in_processes(&[std::process::id()])?;
         assert!(closed >= 1);
 
         let disabled = engine.set_enabled(false)?;
